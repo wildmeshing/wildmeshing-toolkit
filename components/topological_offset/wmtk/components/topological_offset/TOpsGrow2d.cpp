@@ -2212,16 +2212,22 @@ void TopoOffsetTriMesh::t_ops_grow()
                (m_vertex_attribute[a].m_sizing_scalar + m_vertex_attribute[b].m_sizing_scalar);
     };
     const double fdelta = deltas[0], ftol = tols[0]; // the one entry's
-    // The edges of the tracked curves (the envelope check, below), and R3's substructure for O:
-    // O's edges in at most one triangle of O (its boundary, the domain wall included, and its
-    // one-dimensional parts).
+    // The edges of the tracked curves (the envelope check, below), and R3's substructure for O and
+    // for I ("the substructure of I, defined as that of O with I in place of O", main.tex,
+    // Implementation): the edges of the complex in at most one of its triangles (its boundary, the
+    // domain wall included, and its one-dimensional parts). of_i: I, the label 1, else O, any
+    // label.
     const auto curve_e = [&](const size_t a, const size_t b) {
         return feature_dim[size_t(feature_e(a, b))] == 1;
     };
-    const auto o_edge_e = [&](const size_t a, const size_t b) {
-        if (!inO_e(a, b)) return false;
+    const auto in_c = [](const bool of_i, const int label) {
+        return of_i ? label == 1 : label != 0;
+    };
+    const auto sub_edge = [&](const bool of_i, const size_t a, const size_t b) {
+        if (!in_c(of_i, m_edge_extra[eid_of(a, b)].label)) return false;
         size_t n = 0;
-        for (const size_t f : get_incident_fids_for_edge(a, b)) n += inO_f(f);
+        for (const size_t f : get_incident_fids_for_edge(a, b))
+            n += in_c(of_i, m_face_extra[f].label);
         return n <= 1;
     };
     // The engine's substructure link condition (TriMesh::substructure_link_condition(), after
@@ -2291,13 +2297,14 @@ void TopoOffsetTriMesh::t_ops_grow()
         size_t splits = 0, collapses = 0, short_left = 0, swaps = 0;
         // R3b's refusals by the loop's rules, over its pass (the collapse hooks count them): O (a
         // vertex of O on no edge of O; a vertex of O's boundary or one-dimensional part off them;
-        // their link condition), the level set (b newly on the front off the level set; Rule V),
-        // a new triangle flat. The engine's own refusals are not counted here.
-        size_t c_o_alone = 0, c_off_o = 0, c_o_link = 0, c_join = 0, c_flat = 0;
+        // their link condition), the same rules read for I (c_i), the level set (b newly on the
+        // front off the level set; Rule V), a new triangle flat. The engine's own refusals are not
+        // counted here.
+        size_t c_o_alone = 0, c_off_o = 0, c_o_link = 0, c_i = 0, c_join = 0, c_flat = 0;
         // R3c's refusals by the loop's rules (the swap hook counts them): an edge of O's boundary
-        // or one-dimensional part; two triangles of different tracked features; of different
-        // labels; a new triangle flat.
-        size_t s_o = 0, s_feature = 0, s_label = 0, s_flat = 0;
+        // or one-dimensional part; of I's (s_i); two triangles of different tracked features; of
+        // different labels; a new triangle flat.
+        size_t s_o = 0, s_i = 0, s_feature = 0, s_label = 0, s_flat = 0;
         size_t c_after = 0; // front vertices breaking (C) with diameter >= l_k after R3
         // O's boundary held (R3b): a vertex of O's boundary or one-dimensional part with other
         // than two of their edges; with two not exactly collinear and not both on O's boundary; on
@@ -2437,46 +2444,40 @@ void TopoOffsetTriMesh::t_ops_grow()
         split_all_edges();
         return get_vertices().size() - before;
     };
-    // The loop's rules for a collapse a -> b on O (o_rules_sub(), o_rules_link()) and the rule on
-    // f (o_rules_front()), which the collapse hooks ask inside the engine's collapse;
+    // The loop's rules for a collapse a -> b on O and on I (rules_sub(), rules_link()) and the
+    // rule on f (o_rules_front()), which the collapse hooks ask inside the engine's collapse;
     // each refusal counted in rs.
-    const auto o_rules_sub = [&](const size_t a, const size_t b, RemeshStats& rs) {
+    const auto rules_sub = [&](const bool of_i, const size_t a, const size_t b, RemeshStats& rs) {
         // The rules on a collapse of (a, b) into b (main.tex, Implementation): it "does not remove
         // a vertex a of O that lies on no edge of O"; "If a is in the substructure, then (a,b) is
         // an edge of the substructure, and a curve edge if a lies on one; the curve edges at a are
         // none, or two that lie in the same number of triangles of the substructure". For d = 2
         // the substructure of O is its edges in at most one triangle of O and its simplices in no
         // triangle of O, with their faces; it has no triangle, so all its edges are curve edges
-        // (o_edge_e()). The substructure link condition is o_rules_link().
-        if (inO_v(a)) {
-            bool on_edge = false;
-            std::vector<size_t> sub; // the curve edges at a
-            for (const size_t y : link(a)) {
-                if (!inO_e(a, y)) continue;
-                on_edge = true;
-                if (o_edge_e(a, y)) sub.push_back(y);
-            }
-            if (!on_edge) {
-                ++rs.c_o_alone;
-                return false;
-            }
-            if (!sub.empty() && !o_edge_e(a, b)) {
-                ++rs.c_off_o;
-                return false;
-            }
-            if (!sub.empty() && sub.size() != 2) {
-                ++rs.c_o_branch;
-                return false;
-            }
+        // (sub_edge()). "A collapse also satisfies the rules above on a collapse with I in place
+        // of O" (of_i). The substructure link condition is rules_link().
+        const auto refuse = [&](size_t& n) {
+            ++(of_i ? rs.c_i : n);
+            return false;
+        };
+        if (!in_c(of_i, m_vertex_extra[a].label)) return true;
+        bool on_edge = false;
+        std::vector<size_t> sub; // the curve edges at a
+        for (const size_t y : link(a)) {
+            if (!in_c(of_i, m_edge_extra[eid_of(a, y)].label)) continue;
+            on_edge = true;
+            if (sub_edge(of_i, a, y)) sub.push_back(y);
         }
+        if (!on_edge) return refuse(rs.c_o_alone);
+        if (!sub.empty() && !sub_edge(of_i, a, b)) return refuse(rs.c_off_o);
+        if (!sub.empty() && sub.size() != 2) return refuse(rs.c_o_branch);
         return true;
     };
-    const auto o_rules_link = [&](const size_t a, const size_t b, RemeshStats& rs) {
-        if (!sub_link_ok(a, b, o_edge_e)) {
-            ++rs.c_o_link;
-            return false;
-        }
-        return true;
+    const auto rules_link = [&](const bool of_i, const size_t a, const size_t b, RemeshStats& rs) {
+        const auto in_sub = [&](const size_t x, const size_t y) { return sub_edge(of_i, x, y); };
+        if (sub_link_ok(a, b, in_sub)) return true;
+        ++(of_i ? rs.c_i : rs.c_o_link);
+        return false;
     };
     const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
         // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
@@ -2538,12 +2539,13 @@ void TopoOffsetTriMesh::t_ops_grow()
     // (m_t_ops_grow_collapse_vertex: the first of the component's rules in collapse_edge_before(),
     // after the base's; it starts with the test for a new triangle flat, amips_q() >= MAX_ENERGY,
     // which the engine's AMIPS rule admits where a is un-rounded; m_t_ops_grow_collapse_last: O's
-    // link condition, last in collapse_edge_before()), counting into hook_rs. The vertex hook also
-    // sets the collapse's label writes (r3_fixup, collapse_fixup()), which 2D's operations do not
-    // carry, from a and b. The hooks keep state and the engine screens with dry runs only in its
-    // parallel passes: the loop runs at num_threads 0 only (thrown where it starts). Each rule only
-    // reads the mesh, so where it runs decides only which guard counts a refusal. As 3D's.
-    // MEASURED: outputs byte-identical to the same rules ahead of the engine's call in all 65.
+    // and I's link conditions, last in collapse_edge_before()), counting into hook_rs. The vertex
+    // hook also sets the collapse's label writes (r3_fixup, collapse_fixup()), which 2D's
+    // operations do not carry, from a and b. The hooks keep state and the engine screens with dry
+    // runs only in its parallel passes: the loop runs at num_threads 0 only (thrown where it
+    // starts). Each rule only reads the mesh, so where it runs decides only which guard counts a
+    // refusal. As 3D's. MEASURED: outputs byte-identical to the same rules ahead of the engine's
+    // call in all 65.
     m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
         if (hook_rs == nullptr) return true;
         c_pending = false;
@@ -2560,7 +2562,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 return false;
             }
         }
-        hook_refused = !(o_rules_sub(a, b, *hook_rs) && o_rules_front(a, b, *hook_rs));
+        hook_refused =
+            !(rules_sub(false, a, b, *hook_rs) && rules_sub(true, a, b, *hook_rs) &&
+              o_rules_front(a, b, *hook_rs));
         if (!hook_refused) collapse_fixup(a, b); // the label writes, for the (C) check
         if (!hook_refused) { // the feature memo's entries it makes untrue, for the (C) check
             r3_images.clear();
@@ -2580,7 +2584,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
         if (hook_rs == nullptr) return true;
-        hook_refused = !o_rules_link(a, b, *hook_rs);
+        hook_refused = !(rules_link(false, a, b, *hook_rs) && rules_link(true, a, b, *hook_rs));
         return !hook_refused;
     };
     // R3b, length collapses: the engine's collapse pass (collapse_all_edges(true)), as TriWild's
@@ -2699,8 +2703,13 @@ void TopoOffsetTriMesh::t_ops_grow()
         const auto opps = t.switch_faces(*this);
         if (opps.size() != 1) return true; // the engine's (TriMesh::swap_edge())
         const size_t v1 = t.vid(*this), v2 = t.switch_vertex(*this).vid(*this);
-        if (o_edge_e(v1, v2)) {
+        if (sub_edge(false, v1, v2)) {
             ++swap_hook_rs->s_o;
+            return false;
+        }
+        // "A swap removes no simplex of the substructure of I" (main.tex, Implementation).
+        if (sub_edge(true, v1, v2)) {
+            ++swap_hook_rs->s_i;
             return false;
         }
         const size_t g1 = t.fid(*this), g2 = opps[0].fid(*this);
@@ -3595,9 +3604,11 @@ void TopoOffsetTriMesh::t_ops_grow()
                 "boundary or one-dimensional part off them {}, vertex of them with other than two "
                 "of their edges {}, vertex of them where they are not straight 0, vertex of O's "
                 "boundary whose new front edge leaves the tolerance band 0, link condition of "
-                "O {}, b newly on the front off the level set {}, Rule V 0, a new triangle flat "
+                "O {}, the same rules read for I {}, b newly on the front off the level set {}, "
+                "Rule V 0, a new triangle flat "
                 "{}, a front vertex newly breaking (C) 0; R3c swaps {}, refused: O's boundary or "
-                "one-dimensional part {}, two tracked features {}, two labels {}, a new triangle "
+                "one-dimensional part {}, I's {}, two tracked features {}, two labels {}, a new "
+                "triangle "
                 "flat {}, a front vertex newly breaking (C) 0; front vertices breaking (C) with "
                 "diameter >= l_k after R3 {}; vertices whose (C) state as R3 kept it disagrees "
                 "with a fresh reading 0 (must be 0); tracked curve edges, the wall left out, {}, "
@@ -3611,10 +3622,12 @@ void TopoOffsetTriMesh::t_ops_grow()
                 rs.c_off_o,
                 rs.c_o_branch,
                 rs.c_o_link,
+                rs.c_i,
                 rs.c_join,
                 rs.c_flat,
                 rs.swaps,
                 rs.s_o,
+                rs.s_i,
                 rs.s_feature,
                 rs.s_label,
                 rs.s_flat,

@@ -3666,47 +3666,51 @@ void TopoOffsetTetMesh::t_ops_grow()
     // line (the cross product of the exact differences 0). 2D's collinear test (is_inverted() of
     // a triangle both ways round) for the faces and the edges of 3D.
     // The domain wall: the faces with one tet (untracked in the engine, as 2D's wall edges; the
-    // envelope check, below). R3's substructure for O: its faces in at most one tet of O (its
-    // boundary, the wall included, and its two-dimensional part) and its edges in no face of O
-    // (its one-dimensional part); 2D's o_edge_e() (O's edges in at most one triangle of O) one
-    // dimension up.
+    // envelope check, below). R3's substructure for O and for I ("the substructure of I, defined
+    // as that of O with I in place of O", main.tex, Implementation): the faces of the complex in at
+    // most one of its tets (its boundary, the wall included, and its two-dimensional part) and its
+    // edges in none of its faces (its one-dimensional part); 2D's sub_edge() (the edges in at most
+    // one triangle) one dimension up. of_i: I, the label 1, else O, any label.
     const auto wall_f = [&](const F3& f) { return tids_at_face(f).size() == 1; };
-    const auto o_tets_at = [&](const F3& f) {
-        size_t n = 0;
-        for (const size_t t : tids_at_face(f)) n += inO_t(t);
-        return n;
+    const auto in_c = [](const bool of_i, const int label) {
+        return of_i ? label == 1 : label != 0;
     };
-    const auto o_face = [&](const F3& f) { return inO_f(f) && o_tets_at(f) <= 1; };
-    const auto o_edge1 = [&](const size_t a, const size_t b) {
-        if (!inO_e(a, b)) return false;
+    const auto sub_face = [&](const bool of_i, const F3& f) {
+        if (!in_c(of_i, m_face_extra[fid_of(f)].label)) return false;
+        size_t n = 0;
+        for (const size_t t : tids_at_face(f)) n += in_c(of_i, m_tet_attribute[t].label);
+        return n <= 1;
+    };
+    const auto sub_edge1 = [&](const bool of_i, const size_t a, const size_t b) {
+        if (!in_c(of_i, m_edge_attribute[eid_of(a, b)].label)) return false;
         for (const F3& f : faces_at_edge(a, b)) {
-            if (inO_f(f)) return false;
+            if (in_c(of_i, m_face_extra[fid_of(f)].label)) return false;
         }
         return true;
     };
     // The substructure orders (TetMesh's: 0 off it, 1 on a surface, 2 on a curve, 3 a point) the
-    // engine's link condition reads (m_t_ops_grow_sub), for O: an edge is of order 2 on O's
-    // one-dimensional part, else by how many faces of O's substructure it is in (0: 0, 2: 1, else
-    // 2, TetMesh::get_order_of_edge()); a vertex of order 3 on no edge of O (O's zero-dimensional
-    // part), else the engine's order from O's substructure faces (TetMesh::compute_vertex_order(),
-    // through the hook), raised by the edges of the one-dimensional part at it as the engine
-    // raises it by its feature edges (two: at least 2; one or three and more: 3;
-    // TetOptimizerMesh::substructure_order_of_vertex()).
+    // engine's link condition reads (m_t_ops_grow_sub), for O, and for I the same way (of_i): an
+    // edge is of order 2 on O's one-dimensional part, else by how many faces of O's substructure it
+    // is in (0: 0, 2: 1, else 2, TetMesh::get_order_of_edge()); a vertex of order 3 on no edge of O
+    // (O's zero-dimensional part), else the engine's order from O's substructure faces
+    // (TetMesh::compute_vertex_order(), through the hook), raised by the edges of the
+    // one-dimensional part at it as the engine raises it by its feature edges (two: at least 2; one
+    // or three and more: 3; TetOptimizerMesh::substructure_order_of_vertex()).
     using SubFn = std::function<size_t(int, const std::array<size_t, 3>&)>;
-    const auto o_order_e = [&](const size_t a, const size_t b) -> size_t {
-        if (o_edge1(a, b)) return 2;
+    const auto sub_order_e = [&](const bool of_i, const size_t a, const size_t b) -> size_t {
+        if (sub_edge1(of_i, a, b)) return 2;
         size_t n = 0;
-        for (const F3& f : faces_at_edge(a, b)) n += o_face(f);
+        for (const F3& f : faces_at_edge(a, b)) n += sub_face(of_i, f);
         return n == 0 ? 0 : n == 2 ? 1 : 2;
     };
-    const auto o_order_v = [&](const size_t v) -> size_t {
-        if (!inO_v(v)) return 0;
+    const auto sub_order_v = [&](const bool of_i, const size_t v) -> size_t {
+        if (!in_c(of_i, m_vertex_extra[v].label)) return 0;
         bool on_edge = false;
         size_t n1 = 0;
         for (const size_t u : link(v)) {
-            if (!inO_e(v, u)) continue;
+            if (!in_c(of_i, m_edge_attribute[eid_of(v, u)].label)) continue;
             on_edge = true;
-            n1 += o_edge1(v, u);
+            n1 += sub_edge1(of_i, v, u);
         }
         if (!on_edge) return 3;
         size_t o = compute_vertex_order(v);
@@ -3714,9 +3718,15 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (n1 == 1 || n1 >= 3) o = 3;
         return o;
     };
-    const SubFn o_sub = [&](const int dim, const std::array<size_t, 3>& x) -> size_t {
-        if (dim == 2) return o_face({{x[0], x[1], x[2]}}) ? 1 : 0;
-        return dim == 1 ? o_order_e(x[0], x[1]) : o_order_v(x[0]);
+    const auto sub_order = [&](const bool of_i, const int dim, const std::array<size_t, 3>& x) {
+        if (dim == 2) return sub_face(of_i, x) ? size_t(1) : size_t(0);
+        return dim == 1 ? sub_order_e(of_i, x[0], x[1]) : sub_order_v(of_i, x[0]);
+    };
+    const SubFn o_sub = [&](const int dim, const std::array<size_t, 3>& x) {
+        return sub_order(false, dim, x);
+    };
+    const SubFn i_sub = [&](const int dim, const std::array<size_t, 3>& x) {
+        return sub_order(true, dim, x);
     };
     // The engine's substructure link condition (TetMesh::substructure_link_condition(), after
     // Vivodtzev et al.) on edge (a, b) with the substructure sub. Each answer of sub, and of
@@ -3759,9 +3769,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             return r;
         };
     };
-    struct Kept2 // O's answers (R3b's tries)
+    struct Kept2 // O's answers and I's (R3b's tries)
     {
-        SubKept o;
+        SubKept o, i;
     };
     // Exact (12-16 night): R3b keeps the answers through its pass
     // (nothing but its collapses changes the mesh there), and a collapse a -> b drops only those
@@ -3774,7 +3784,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (their keys are sorted vertex ids, not tet ids), so it drops none.
     // MEASURED (macOS sample, n44 wall, round 1 R3b): the link conditions 19% of the pass, most
     // of it reading again, after each collapse, answers far from it. It also keeps O's vertex
-    // order (o_order_v(): St(v) alone; MEASURED, n42 wall, round 1 R3b: compute_vertex_order()
+    // order (sub_order_v(): St(v) alone; MEASURED, n42 wall, round 1 R3b: compute_vertex_order()
     // 16% of the pass, inside O's link condition).
     const auto kept_drop =
         [&](Kept2& k, const std::vector<T4>& removed, const size_t a, const size_t b) {
@@ -3796,12 +3806,14 @@ void TopoOffsetTetMesh::t_ops_grow()
                 put(tkey(m));
             }
             const size_t none = size_t(-1);
-            for (const size_t v : vs) {
-                k.o.on.erase(v);
-                k.o.sub.erase({0, {{v, none, none}}});
+            for (SubKept* s : {&k.o, &k.i}) {
+                for (const size_t v : vs) {
+                    s->on.erase(v);
+                    s->sub.erase({0, {{v, none, none}}});
+                }
+                for (const E2& e : es) s->sub.erase({1, {{e[0], e[1], none}}});
+                for (const F3& f : fs) s->sub.erase({2, f});
             }
-            for (const E2& e : es) k.o.sub.erase({1, {{e[0], e[1], none}}});
-            for (const F3& f : fs) k.o.sub.erase({2, f});
         };
     const auto sub_clear = [&]() {
         m_t_ops_grow_sub = nullptr;
@@ -3824,18 +3836,18 @@ void TopoOffsetTetMesh::t_ops_grow()
         // R3b's refusals by the loop's own rules, over its pass (the collapse hooks count them):
         // O (a vertex of O on no edge of O; a vertex of O's substructure off it, of order 3 in it,
         // or where it is not kept (not straight, or a face neither kept in its plane nor of O's
-        // boundary); a new front face off the tolerance band; the link condition of O), the level
-        // set (b newly on the front off the level set; Rule V), a new tet flat; and, for the
-        // quality step's collapses, the engine's refusals (c_engine). The engine counts its own
-        // (m_collapse_reject).
-        size_t c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_o_link = 0, c_join = 0,
-               c_flat = 0;
+        // boundary); a new front face off the tolerance band; the link condition of O), the same
+        // rules read for I (c_i), the level set (b newly on the front off the level set; Rule V), a
+        // new tet flat; and, for the quality step's collapses, the engine's refusals (c_engine).
+        // The engine counts its own (m_collapse_reject).
+        size_t c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_o_link = 0, c_i = 0,
+               c_join = 0, c_flat = 0;
         // R3c's and the quality step's swap refusals by the swap hook: the removed edge, off a
         // tracked surface, of stored order other than 0 or on the box, or on one, between two
-        // tracked triangles of unlike tags; in O's substructure. The
+        // tracked triangles of unlike tags; in O's substructure; in I's (s_i). The
         // quality step's swaps also count the engine's refusals (its rules, its AMIPS rule, an
         // inverted tet, the new simplex already there).
-        size_t s_tracked = 0, s_o = 0;
+        size_t s_tracked = 0, s_o = 0, s_i = 0;
         size_t c_after = 0; // front vertices breaking (C) with size >= l_k after R3
         // Tracked curve edges and tracked surface faces, the wall left out, after R3: all of
         // them, and those the held collapse does not test (a curve edge with no engine tags, so
@@ -4070,9 +4082,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             m_split_order_waits.load() - waits0);
         return get_vertices().size() - before;
     };
-    // The loop's rules for a collapse a -> b on O (o_rules_sub(), o_rules_link()) and the rule on
-    // f (o_rules_front()), which the collapse hooks ask inside the engine's collapse. Each returns
-    // false and counts the rule that refused. As 2D's.
+    // The loop's rules for a collapse a -> b on O and on I (rules_sub(), rules_link()) and the
+    // rule on f (o_rules_front()), which the collapse hooks ask inside the engine's collapse. Each
+    // returns false and counts the rule that refused. As 2D's.
     const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
         // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
         // only if it was already a vertex of O with f > delta + tau before the operation, and the
@@ -4085,32 +4097,37 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return true;
     };
-    const auto o_rules_sub = [&](const size_t a, const size_t b, RemeshStats& rs) {
+    const auto rules_sub = [&](const bool of_i, const size_t a, const size_t b, RemeshStats& rs) {
         // The rules on a collapse of (a, b) into b (main.tex, Implementation): it "does not remove
         // a vertex a of O that lies on no edge of O"; "If a is in the substructure, then (a,b) is
         // an edge of the substructure, and a curve edge if a lies on one; the curve edges at a are
         // none, or two that lie in the same number of triangles of the substructure; and the
         // triangles of the substructure at a are connected through their edges at a". The
-        // substructure of O: its faces in at most one tet of O (o_face()) and its simplices in no
-        // tet of O, with their faces; an edge of O in no tet of O lies in a face of the
-        // substructure or in no face of O (o_edge1()). Its curve edges: its edges in a number of
+        // substructure of O: its faces in at most one tet of O (sub_face()) and its simplices in
+        // no tet of O, with their faces; an edge of O in no tet of O lies in a face of the
+        // substructure or in no face of O (sub_edge1()). Its curve edges: its edges in a number of
         // its triangles other than two. Every curve edge at a is counted, those of O's
-        // one-dimensional part and those on its faces alike. The substructure link condition is
-        // o_rules_link().
-        if (!inO_v(a)) return true;
-        bool on_edge = false;
-        for (const size_t y : link(a)) on_edge = on_edge || inO_e(a, y);
-        if (!on_edge) {
-            ++rs.c_o_alone;
+        // one-dimensional part and those on its faces alike. "A collapse also satisfies the rules
+        // above on a collapse with I in place of O" (of_i). The substructure link condition is
+        // rules_link().
+        const auto refuse = [&](size_t& n) {
+            ++(of_i ? rs.c_i : n);
             return false;
-        }
+        };
+        const auto in_e = [&](const size_t x, const size_t y) {
+            return in_c(of_i, m_edge_attribute[eid_of(x, y)].label);
+        };
+        if (!in_c(of_i, m_vertex_extra[a].label)) return true;
+        bool on_edge = false;
+        for (const size_t y : link(a)) on_edge = on_edge || in_e(a, y);
+        if (!on_edge) return refuse(rs.c_o_alone);
         const auto sub_tris = [&](const size_t x, const size_t y) {
             size_t n = 0;
-            for (const F3& f : faces_at_edge(x, y)) n += o_face(f);
+            for (const F3& f : faces_at_edge(x, y)) n += sub_face(of_i, f);
             return n;
         };
         const auto in_sub_e = [&](const size_t x, const size_t y) {
-            return inO_e(x, y) && (o_edge1(x, y) || sub_tris(x, y) > 0);
+            return in_e(x, y) && (sub_edge1(of_i, x, y) || sub_tris(x, y) > 0);
         };
         std::vector<std::pair<size_t, size_t>> curve; // (y, its number of substructure triangles)
         bool a_in_sub = false;
@@ -4121,26 +4138,18 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (n != 2) curve.push_back({y, n});
         }
         if (!a_in_sub) return true;
-        if (!in_sub_e(a, b)) {
-            ++rs.c_off_o;
-            return false;
-        }
+        if (!in_sub_e(a, b)) return refuse(rs.c_off_o);
         if (!curve.empty()) {
             bool ab_curve = false;
             for (const auto& [y, n] : curve) ab_curve = ab_curve || y == b;
-            if (!ab_curve) {
-                ++rs.c_off_o;
-                return false;
-            }
-            if (curve.size() != 2 || curve[0].second != curve[1].second) {
-                ++rs.c_o_branch;
-                return false;
-            }
+            if (!ab_curve) return refuse(rs.c_off_o);
+            if (curve.size() != 2 || curve[0].second != curve[1].second)
+                return refuse(rs.c_o_branch);
         }
         // The triangles of the substructure at a, connected through their edges at a.
         std::vector<F3> ts;
         for (const F3& f : faces_at(a))
-            if (o_face(f)) ts.push_back(f);
+            if (sub_face(of_i, f)) ts.push_back(f);
         if (ts.size() > 1) {
             const auto other = [&](const F3& f, const size_t y) {
                 return std::find(f.begin(), f.end(), y) != f.end();
@@ -4162,25 +4171,22 @@ void TopoOffsetTetMesh::t_ops_grow()
                     stack.push_back(j);
                 }
             }
-            if (reached != ts.size()) {
-                ++rs.c_o_bend;
-                return false;
-            }
+            if (reached != ts.size()) return refuse(rs.c_o_bend);
         }
         return true;
     };
-    const auto o_rules_link = [&](const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
-        if (inO_v(a) && !link_ok_with(a, b, o_sub, kept.o)) {
-            ++rs.c_o_link;
+    const auto rules_link =
+        [&](const bool of_i, const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
+            if (!in_c(of_i, m_vertex_extra[a].label)) return true;
+            if (link_ok_with(a, b, of_i ? i_sub : o_sub, of_i ? kept.i : kept.o)) return true;
+            ++(of_i ? rs.c_i : rs.c_o_link);
             return false;
-        }
-        return true;
-    };
+        };
     // The rules above run inside the engine's collapse, through its application hooks
     // (m_t_ops_grow_collapse_vertex: the first of the component's rules in collapse_edge_before(),
     // after the base's; it starts with the test for a new tet flat, get_quality() >= MAX_ENERGY,
     // which the engine's AMIPS rule admits where a is un-rounded or its star holds one;
-    // m_t_ops_grow_collapse_last: O's link condition, last in collapse_edge_before()), counting
+    // m_t_ops_grow_collapse_last: O's and I's link conditions, last there), counting
     // into hook_rs (declared with the (C) check). The vertex hook also records the try (r3_removed,
     // a, b) for the (C) check, whose accept path drops the kept answers the collapse changes. The
     // hooks keep state (brk_c, the memo, the kept answers) and the engine screens with dry runs
@@ -4203,7 +4209,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 return false;
             }
         }
-        hook_refused = !(o_rules_front(a, b, *hook_rs) && o_rules_sub(a, b, *hook_rs));
+        hook_refused =
+            !(o_rules_front(a, b, *hook_rs) && rules_sub(false, a, b, *hook_rs) &&
+              rules_sub(true, a, b, *hook_rs));
         // The try, for the (C) check (r3_removed: the engine's hook forgets their entries,
         // memo_forget()) and its accept path (the kept answers).
         if (!hook_refused) {
@@ -4226,7 +4234,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
         if (hook_rs == nullptr) return true;
-        hook_refused = !o_rules_link(a, b, *hook_rs, *hook_kept);
+        hook_refused =
+            !(rules_link(false, a, b, *hook_rs, *hook_kept) &&
+              rules_link(true, a, b, *hook_rs, *hook_kept));
         return !hook_refused;
     };
     // R3b, length collapses: the engine's collapse pass (collapse_all_edges(true)), as TetWild's
@@ -4386,13 +4396,45 @@ void TopoOffsetTetMesh::t_ops_grow()
                     return false;
                 }
             }
-            if (o_order_e(common[0], common[1]) != 0) {
+            if (sub_order_e(false, common[0], common[1]) != 0) {
                 ++swap_hook_rs->s_o;
                 return false;
             }
-        } else if (common.size() == 3 && o_face(F3{{common[0], common[1], common[2]}})) {
-            ++swap_hook_rs->s_o;
-            return false;
+            // "A swap removes no simplex of the substructure of I, except that, for d = 3, in a
+            // replacement of two triangles of a tracked surface, it may remove two triangles uvx,
+            // uvy of the substructure of I and their edge (u,v), if it removes no other simplex of
+            // the substructure of I and (x,y) is not an edge of I before the swap" (main.tex,
+            // Implementation). A swap of (u,v) removes the edge and the triangles at it.
+            if (sub_order_e(true, common[0], common[1]) != 0) {
+                std::vector<size_t> xy; // the apexes of the substructure's triangles at (u,v)
+                bool replaced = surface; // each of them one of the two tracked triangles
+                for (const F3& f : faces_at_edge(common[0], common[1])) {
+                    if (!sub_face(true, f)) continue;
+                    replaced = replaced && m_face_attribute[fid_of(f)].m_is_surface_fs;
+                    for (const size_t v : f)
+                        if (v != common[0] && v != common[1]) xy.push_back(v);
+                }
+                bool ok = replaced && xy.size() == 2;
+                if (ok) {
+                    const std::vector<size_t> lx = link(xy[0]);
+                    ok = !std::binary_search(lx.begin(), lx.end(), xy[1]) ||
+                         m_edge_attribute[eid_of(xy[0], xy[1])].label != 1;
+                }
+                if (!ok) {
+                    ++swap_hook_rs->s_i;
+                    return false;
+                }
+            }
+        } else if (common.size() == 3) {
+            const F3 f{{common[0], common[1], common[2]}};
+            if (sub_face(false, f)) {
+                ++swap_hook_rs->s_o;
+                return false;
+            }
+            if (sub_face(true, f)) {
+                ++swap_hook_rs->s_i;
+                return false;
+            }
         }
         r3_removed.clear();
         for (const size_t t : tids) r3_removed.push_back(sorted_tet(t));
@@ -5547,10 +5589,12 @@ void TopoOffsetTetMesh::t_ops_grow()
                 "still shorter than 4/5 l s {}, refused by the loop's rules (over the pass, per "
                 "try): vertex of O on no edge of O {}, vertex of O's substructure off it {}, at a "
                 "point of it {}, where it would not be kept {}, a new front face off the tolerance "
-                "band 0, link condition of O {}, b newly on the front off the level set {}, Rule "
+                "band 0, link condition of O {}, the same rules read for I {}, b newly on the "
+                "front off the level set {}, Rule "
                 "V 0, a new tet flat {}, a front vertex newly breaking (C) 0; R3c swaps of edges "
                 "{}, of faces {}, refused: the removed edge off a tracked surface of stored order "
-                "other than 0 or on the box {}, in O's substructure {}, a front vertex newly "
+                "other than 0 or on the box, or between two tracked faces of unlike tags {}, in "
+                "O's substructure {}, in I's {}, a front vertex newly "
                 "breaking (C) 0; front vertices "
                 "breaking (C) with size >= l_k after R3 {}; vertices whose (C) state as R3 kept it "
                 "disagrees with a fresh reading 0 (must be 0); tracked curve edges, the wall left "
@@ -5567,12 +5611,14 @@ void TopoOffsetTetMesh::t_ops_grow()
                 rs.c_o_branch,
                 rs.c_o_bend,
                 rs.c_o_link,
+                rs.c_i,
                 rs.c_join,
                 rs.c_flat,
                 rs.swaps,
                 rs.face_swaps,
                 rs.s_tracked,
                 rs.s_o,
+                rs.s_i,
                 rs.c_after,
                 rs.env_edges,
                 rs.env_faces,
