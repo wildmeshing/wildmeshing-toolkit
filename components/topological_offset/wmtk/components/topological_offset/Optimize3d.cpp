@@ -2046,6 +2046,16 @@ void TopoOffsetTetMesh::split_after_vertex(const size_t v_id, const bool is_edge
 
 bool TopoOffsetTetMesh::split_adjust_position(const size_t v_id, const std::vector<Tuple>& children)
 {
+    // The grow loop's remeshing (m_t_ops_grow_check is set around it alone): "A vertex that a
+    // split makes, in a gap cut, a cut or the remeshing, takes an index larger than that of every
+    // other vertex of the mesh" (main.tex, Implementation). Growth's own splits throw on the same
+    // test (split_mid(), split_cells()).
+    if (m_t_ops_grow_check && v_id + 1 != vert_capacity())
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: a split of the remeshing gave its vertex the index {}, not "
+            "the largest of the mesh ({})",
+            v_id,
+            vert_capacity() - 1);
     // Label growth's split (growth_splits()): the new vertex at the bisection's fraction s of the
     // edge from u, exactly. On the edge, no child inverts: a child's signed volume is s or 1 - s
     // times its parent's. Rounded where the rounding inverts no child, else kept exact, as the

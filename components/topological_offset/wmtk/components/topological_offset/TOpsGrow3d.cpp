@@ -1003,7 +1003,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     const auto split_cells = [&](const Tuple& t, const std::vector<size_t>& tids) {
         std::map<std::array<size_t, 2>, FeatureEdgeAttributes> cache;
         if (m_track_feature_edges) feature_edges_cache(tids, cache);
-        const size_t m = vert_capacity();
+        const size_t m = vert_capacity(); // as split_mid()'s
         reserve_free_slots(cell_slot_bound(t), 1);
         std::vector<Tuple> made;
         if (!split_face(t, made) || vert_capacity() != m + 1) return size_t(-1);
@@ -1063,6 +1063,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             beyond_t.push_back({ekey(cd[0], cd[1]), band_t(t)});
         }
         const Tuple t = tuple_from_edge({{a, b}});
+        // "A vertex that a split makes ... takes an index larger than that of every other vertex of
+        // the mesh" (main.tex, Implementation): m is the first index never used; a split that gave
+        // another throws.
         const size_t m = vert_capacity();
         reserve_free_slots(cell_slot_bound(t), 1);
         m_edge_split_mode = EdgeSplitMode::Midpoint;
@@ -3994,28 +3997,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     // edge's points at 1/3 and 2/3, and the new edges, under the lowered sizing, stayed over the
     // gate. It also brings the engine's containment check on a tracked face's halves, which
     // throws. Returns the splits. As 2D's.
-    // Log only (EXPERIMENTAL step 8, seventh try): each vertex the last R3a made, with the two
-    // neighbours whose midpoint it is closest to (its split edge; a split keeps positions).
     const auto r3a_split = [&]() {
         m_edge_split_mode = EdgeSplitMode::Optimization;
         r3_removed.clear();
         const size_t before = get_vertices().size();
         const long waits0 = m_split_order_waits.load();
-        const size_t cap0 = vert_capacity();
         split_all_edges();
-        for (size_t m = cap0; m < vert_capacity(); ++m) {
-            if (!tuple_from_vertex(m).is_valid(*this)) continue;
-            const std::vector<size_t> ns = link(m);
-            double best = std::numeric_limits<double>::infinity();
-            for (size_t i = 0; i < ns.size(); ++i) {
-                for (size_t j = i + 1; j < ns.size(); ++j) {
-                    const double e = (P(m) - 0.5 * (P(ns[i]) + P(ns[j]))).norm();
-                    if (e < best) {
-                        best = e;
-                    }
-                }
-            }
-        }
         logger().info(
             "\t[grow] R3a: {} splits refused by the longest-edge order",
             m_split_order_waits.load() - waits0);

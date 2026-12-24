@@ -512,6 +512,9 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
         }
         const Tuple t = edge_tuple(a, b);
+        // "A vertex that a split makes ... takes an index larger than that of every other vertex of
+        // the mesh" (main.tex, Implementation): m is the first index never used; a split that gave
+        // another throws.
         const size_t m = vert_capacity();
         reserve_free_slots(cell_slot_bound(t), 1);
         m_edge_split_mode = EdgeSplitMode::Midpoint;
