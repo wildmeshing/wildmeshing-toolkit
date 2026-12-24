@@ -273,4 +273,19 @@ int sign_sum_sqrt(
 Rational volume(const std::array<Vector2r, 3>& tri);
 Rational volume(const std::array<Vector3r, 4>& tet);
 
+/**
+ * The rule on Psi (sec:termination): "Let Delta V and Delta n be the changes of the total volume
+ * and of the number of the d-simplices counted in Psi; then Psi is larger after than before exactly
+ * when 2 Delta V - Delta n omega_d (l/2)^d > 0, with omega_d equal to 2, pi, 4 pi / 3 for d = 1, 2,
+ * 3. If Delta n = 0 this is the sign of the rational number Delta V, and for d = 1 the number is
+ * rational. For d = 2, 3 and Delta n != 0 it is not zero, as pi is irrational, so finitely many
+ * digits of pi decide its sign." Returns that sign (> 0: the operation raises Psi).
+ */
+int psi_change_sign(int d, const Rational& dV, int64_t dn, const Rational& l);
+
+/// Certified rational bounds lo < pi < hi from Machin's formula pi = 16 atan(1/5) - 4 atan(1/239),
+/// each atan by its alternating series cut after n and after n + 1 terms (n even: lower, odd:
+/// upper bound).
+std::pair<Rational, Rational> pi_bounds(int n);
+
 } // namespace wmtk::components::topological_offset::grow_exact

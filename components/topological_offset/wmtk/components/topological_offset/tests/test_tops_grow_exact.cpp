@@ -292,3 +292,32 @@ TEST_CASE("grow-exact-size", "[grow_exact]")
     CHECK(sign_sum_sqrt(Q(0), {Q(1), Q(1), Q(-1)}, {Q(2), Q(3), Q(9)}) > 0);
     CHECK(sign_sum_sqrt(Q(-3), {Q(1), Q(1)}, {Q(1), Q(4)}) == 0);
 }
+
+// ---- the rule on Psi.
+
+TEST_CASE("grow-exact-psi", "[grow_exact]")
+{
+    // Equal counts: the sign of Delta V.
+    CHECK(psi_change_sign(2, Q(1, 7), 0, Q(1)) > 0);
+    CHECK(psi_change_sign(3, Q(-1, 7), 0, Q(1)) < 0);
+    CHECK(psi_change_sign(2, Q(0), 0, Q(1)) == 0);
+    // The example after thm:gapcuts-rounds: a collapse that undoes the gap cut's split of a large
+    // counted triangle merges two counted triangles into one, Delta V = 0, Delta n = -1, and
+    // raises Psi.
+    CHECK(psi_change_sign(2, Q(0), -1, Q(1, 10)) > 0);
+    // Different counts, decided by bounds on pi: d = 2, l = 2, Delta n = 1: the sign of
+    // 2 Delta V - pi. 355/113 > pi > 333/106.
+    CHECK(psi_change_sign(2, Q(355, 226), 1, Q(2)) > 0);
+    CHECK(psi_change_sign(2, Q(333, 212), 1, Q(2)) < 0);
+    // d = 3, l = 2: 2 Delta V - 4 pi / 3.
+    CHECK(psi_change_sign(3, Q(2 * 355, 3 * 113), 1, Q(2)) > 0);
+    CHECK(psi_change_sign(3, Q(2 * 333, 3 * 106), 1, Q(2)) < 0);
+    // d = 1: rational, 2 Delta V - Delta n l.
+    CHECK(psi_change_sign(1, Q(1, 2), 1, Q(1)) == 0);
+    const auto [lo, hi] = pi_bounds(6);
+    CHECK(lo < Q(355, 113));
+    CHECK(hi > Q(333, 106));
+    CHECK(lo > Q(314159265, 100000000));
+    CHECK(hi < Q(314159266, 100000000));
+    CHECK(lo < hi);
+}
