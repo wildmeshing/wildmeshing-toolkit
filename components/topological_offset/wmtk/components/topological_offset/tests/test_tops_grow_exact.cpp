@@ -55,6 +55,49 @@ TEST_CASE("grow-exact-sq-dist-3d-triangle", "[grow_exact]")
     CHECK(I.sq_dist(P3(Q(1, 3), Q(1, 7), Q(-1, 5))) == Q(1, 25));
 }
 
+// f is the distance to |I_0|, so 0 in a tetrahedron of I_0, not the distance to its faces.
+TEST_CASE("grow-exact-tetrahedron-of-the-input", "[grow_exact]")
+{
+    const std::vector<Vector3r> V{
+        P3(Q(0), Q(0)),
+        P3(Q(10), Q(0)),
+        P3(Q(0), Q(10)),
+        P3(Q(0), Q(0), Q(10)),
+        P3(Q(10), Q(10), Q(10))};
+    const InputComplex I(V, {{0, 1, 2, 3}});
+    CHECK(I.sq_dist(P3(Q(2), Q(2), Q(2))) == Q(0));
+    CHECK(I.sq_dist(P3(Q(-2), Q(1), Q(1))) == Q(4));
+    CHECK(I.sq_dist(P3(Q(12), Q(0), Q(0))) == Q(4));
+    // Two tetrahedra that share the triangle (1, 2, 3), which is inside their union.
+    const InputComplex J(V, {{0, 1, 2, 3}, {1, 2, 3, 4}, {1, 2, 3}, {1, 2}, {1}});
+    CHECK(J.faces().size() == 5 + 9 + 6 + 2); // every vertex and edge is on the boundary
+    CHECK(J.sq_dist(P3(Q(4), Q(4), Q(4))) == Q(0));
+    CHECK(J.sq_dist(P3(Q(10, 3), Q(10, 3), Q(10, 3))) == Q(0)); // on the shared triangle
+    CHECK(J.sq_dist(P3(Q(2), Q(2), Q(-3))) == Q(9));
+
+    // From below the tetrahedron to a point above its slanted face, through the inside: the
+    // distance to its faces reaches 2 there, f stays below delta + max_tol = 3/2.
+    const CutParams p = params(Q(1), Q(1, 4), Q(1, 2), Q(1, 8));
+    const Vector3r a = P3(Q(2), Q(2), Q(-1)), b = P3(Q(2), Q(2), Q(7));
+    CHECK(I.sq_dist(a) == Q(1));
+    CHECK(I.sq_dist(b) == Q(1, 3));
+    CHECK_FALSE(edge_max_ge(I, a, b, Q(3, 2)));
+    CHECK(edge_max_ge(I, a, b, Q(1)));
+    CHECK_FALSE(rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p).has_value());
+    const InputComplex faces(V, {{0, 1, 2}, {0, 1, 3}, {0, 2, 3}, {1, 2, 3}});
+    CHECK(rise_on_edge(faces, a, b, Q(1), Q(1, 3), p).has_value());
+
+    // A triangle inside the tetrahedron, its edges closer than 3/2 to the faces, its middle not.
+    const Vector3r u = P3(Q(1, 2), Q(1, 2), Q(2)), v = P3(Q(7), Q(1, 2), Q(2)),
+                   w = P3(Q(1, 2), Q(7), Q(2));
+    CHECK(rise_on_triangle(I, u, v, w, Q(0), Q(0), Q(0), p).rule == TriangleRule::NotApplies);
+    CHECK(
+        rise_on_triangle(faces, u, v, w, Q(1, 4), Q(1, 12), Q(1, 12), p).rule ==
+        TriangleRule::CutsTriangle);
+    CHECK(simplex_min_sq(I, {u, v, w}).first == Q(0));
+    CHECK_FALSE(simplex_beyond(I, {u, v, w}, Q(0)));
+}
+
 TEST_CASE("grow-exact-side-and-order", "[grow_exact]")
 {
     const auto p = params(Q(2), Q(1, 4), Q(1), Q(1, 8));

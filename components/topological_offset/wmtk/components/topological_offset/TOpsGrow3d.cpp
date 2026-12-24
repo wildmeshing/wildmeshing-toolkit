@@ -593,8 +593,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         return d;
     };
     // I_0, "the input complex at the start" (main.tex, sec:offset), read from the labels before
-    // Growth changes the mesh: the simplices of label 1, at their exact positions. A tetrahedron of
-    // I_0 is given by its faces.
+    // Growth changes the mesh: the simplices of label 1, at their exact positions.
     //
     // The run is refused where O could meet the boundary of the domain: "|Omega| is a d-manifold
     // with boundary, and its boundary is far enough from I that O never meets it. So every simplex
@@ -617,6 +616,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                 S.back().push_back(at[v]);
             }
         };
+        for (const Tuple& t : get_tets())
+            if (m_tet_attribute[t.tid(*this)].label == 1) add(oriented_tet_vids(t));
         for (const Tuple& t : get_faces())
             if (m_face_extra[t.fid(*this)].label == 1) add(get_face_vids(t));
         for (const Tuple& t : get_edges())
@@ -686,8 +687,40 @@ void TopoOffsetTetMesh::t_ops_grow()
     // vertex tests and the units of the logs that read it.
     std::vector<double> vtols(nb, tol);
     const std::vector<double> tols0 = vtols;
-    const auto within_k = [&](const int k, const size_t v) {
-        return (nb == 1 ? dist(v) : dist_k(k, P(v))) <= deltas[size_t(k)] + vtols[size_t(k)];
+    // f^2 at a vertex, exact: "At a vertex they compare f^2, a rational number (lem:exact-edge),
+    // with the square of the rational bound when the bound is positive; a bound that is not
+    // positive decides alone" (main.tex, Implementation). Kept with the exact position it was read
+    // at. cp: the constants of the tests, exact values of the numbers given. dist() and dist_k(),
+    // in doubles, are for the log and the pictures.
+    const grow_exact::CutParams cp{
+        Rational(delta),
+        Rational(tol),
+        Rational(m_offset_params.t_ops_grow_max_tol),
+        Rational(m_offset_params.t_ops_grow_tau_prime)};
+    struct F2Memo
+    {
+        bool read = false;
+        Vector3r p;
+        Rational f2;
+    };
+    std::vector<F2Memo> f2_memo;
+    const auto f2 = [&](const size_t v) -> Rational {
+        if (v >= f2_memo.size()) f2_memo.resize(std::max(v + 1, 2 * f2_memo.size()));
+        F2Memo& m = f2_memo[v];
+        const VertexAttributes& at = m_vertex_attribute[v];
+        bool same = m.read;
+        for (int i = 0; i < 3 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
+        if (!same) {
+            m.p = at.pos();
+            m.f2 = I0.sq_dist(m.p);
+            m.read = true;
+        }
+        return m.f2;
+    };
+    // "A point is beyond if f > delta + tau, on the level set if |f - delta| <= tau, and inside if
+    // f < delta - tau" (main.tex, sec:offset).
+    const auto beyond = [&](const size_t v) {
+        return grow_exact::side(f2(v), cp) == grow_exact::Side::Beyond;
     };
 
     std::vector<CellTag> out_ids_k(nb);
@@ -3066,7 +3099,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                           const TakeMode mode,
                           std::vector<size_t>& claimed_vs) -> bool {
         const int k = band_v(s);
-        const auto within = [&](const size_t v) { return within_k(k, v); };
+        const auto within = [&](const size_t v) { return !beyond(v); };
         // Framework, the permission for this take, as 2D's: a simplex is forbidden if a tagged
         // object forbids it to the band, or if the band has no contact with itself and the simplex
         // is in O but not in Cl St_O(s). In 3D a link simplex rho is in Cl St_O(s) iff s * rho is
@@ -4090,8 +4123,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         // only if it was already a vertex of O with f > delta + tau before the operation, and the
         // operation did not raise f at it" (main.tex, Implementation). A collapse of (a, b) into b
         // moves no vertex, and the only vertex whose membership in O it can change is b, which
-        // is in O after it exactly when a or b was before. fvtol is tau.
-        if (inO_v(a) && !inO_v(b) && dist(b) > fdelta + fvtol) {
+        // is in O after it exactly when a or b was before.
+        if (inO_v(a) && !inO_v(b) && beyond(b)) {
             ++rs.c_join;
             return false;
         }
@@ -4538,13 +4571,12 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.d_off_before = front_off();
         const size_t nv = vert_capacity();
         std::vector<char> role(nv, 0), side(nv, 0);
-        std::vector<double> f0(nv, 0.);
+        std::vector<Rational> f2_was(nv); // f^2 before the pass, at a vertex of O
         std::vector<Vector3d> was(nv);
         // The front faces at v, each by its two other vertices.
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             was[v] = P(v);
-            f0[v] = dist(v);
             const bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
             const int fd = feature_dim_v(v);
             if (wall) {
@@ -4561,14 +4593,15 @@ void TopoOffsetTetMesh::t_ops_grow()
                 // main.tex states none of them. As 2D's.
                 role[v] = 1;
                 side[v] = inO_v(v) ? 1 : 0;
+                if (side[v]) f2_was[v] = f2(v);
                 rs.d_ball += fd == 0; // an anchored tracked point
             }
         }
         m_t_ops_grow_smooth_role = [&](const size_t v) { return v < nv ? int(role[v]) : 0; };
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector3d& p) {
             if (v >= nv || side[v] == 0) return true;
-            const double f = bx->distance(p);
-            const bool up_ok = f <= std::max(fdelta + fvtol, f0[v]);
+            const Rational q = I0.sq_dist(Vector3r(Rational(p[0]), Rational(p[1]), Rational(p[2])));
+            const bool up_ok = grow_exact::f_le(q, cp.delta + cp.tau) || q <= f2_was[v];
             rs.d_side += up_ok ? 0 : 1;
             return up_ok;
         };
@@ -4865,9 +4898,19 @@ void TopoOffsetTetMesh::t_ops_grow()
     // not smaller than l (breaks_c()). So a front vertex fails when it is beyond or a gap cut is
     // due at it; a tested midpoint or centroid fails when f > delta + max_tol there. settle_mark
     // "edge" tests the midpoints of the front edges, "face" the centroids of the front faces. No
-    // excuse, no split, no change of the sizing. tols[0] is max_tol and vtols[0] is tau.
+    // excuse, no split, no change of the sizing.
     const auto exit_front = [&]() {
         ExitFront x;
+        // f > delta + max_tol at the mean of the vertices of a front edge or face, exact.
+        const auto past_max_tol = [&](const std::vector<size_t>& vs) {
+            Vector3r m(Rational(0), Rational(0), Rational(0));
+            for (const size_t v : vs) {
+                const Vector3r p = m_vertex_attribute[v].pos();
+                for (int i = 0; i < 3; ++i) m[i] = m[i] + p[i];
+            }
+            for (int i = 0; i < 3; ++i) m[i] = m[i] / Rational(double(vs.size()));
+            return grow_exact::f_gt(I0.sq_dist(m), cp.delta + cp.max_tol);
+        };
         const auto front_at = [&](const std::vector<size_t>& ts) {
             for (const size_t t : ts)
                 if (band_t(t) < 0) return true;
@@ -4876,20 +4919,20 @@ void TopoOffsetTetMesh::t_ops_grow()
         for (const E2& e : (settle_level == 1 ? all_edges() : std::vector<E2>{})) {
             if (band_e(e[0], e[1]) < 0 || !front_at(tids_at_edge(e[0], e[1]))) continue;
             ++x.edges;
-            x.e_fail += dist_k(0, 0.5 * (P(e[0]) + P(e[1]))) > deltas[0] + tols[0];
+            x.e_fail += past_max_tol({e[0], e[1]});
         }
         for (const F3& f : (settle_level == 2 ? all_faces() : std::vector<F3>{})) {
             if (band_f(f) < 0 || !front_at(tids_at_face(f))) continue;
             ++x.faces;
-            x.f_fail += dist_k(0, (P(f[0]) + P(f[1]) + P(f[2])) / 3.) > deltas[0] + tols[0];
+            x.f_fail += past_max_tol({f[0], f[1], f[2]});
         }
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
             ++x.verts;
-            const bool beyond = dist_k(0, P(v)) > deltas[0] + vtols[0];
-            x.v_beyond += beyond;
-            x.v_fail += beyond || breaks_c(v);
+            const bool out = beyond(v);
+            x.v_beyond += out;
+            x.v_fail += out || breaks_c(v);
         }
         return x;
     };
@@ -5030,41 +5073,30 @@ void TopoOffsetTetMesh::t_ops_grow()
             sheet_tipf_memo.size(),
             d_edge_memo.size(),
             d_face_memo.size());
-        struct FrontV
-        {
-            double q, f;
-            int k;
-            size_t v;
-        };
-        std::vector<FrontV> F;
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            if (!on_front(v)) continue;
-            const int k = band_v(v);
-            const double f = dist_k(k, P(v));
-            F.push_back({f / deltas[size_t(k)], f, k, v});
-        }
-        std::sort(F.begin(), F.end(), [&](const FrontV& p, const FrontV& q) {
-            if (p.q != q.q) return p.q < q.q;
-            if (p.k != q.k) return p.k < q.k;
-            if (p.f != q.f) return p.f < q.f;
-            return p.v < q.v;
-        });
+        std::vector<size_t> F; // the front vertices at the round's start
+        for (const Tuple& t : get_vertices())
+            if (on_front(t.vid(*this))) F.push_back(t.vid(*this));
         size_t batches = 0;
         TakeStats st;
         std::vector<size_t> claimed_vs;
         size_t q1_takes = 0, q1_after_q2 = 0, q2_takes = 0;
         std::set<size_t> q2_pushed, q2_no_restore;
         {
-            using Key = std::tuple<double, int, double, size_t>;
-            const auto key = [&](const size_t v) {
-                const int k = band_v(v);
-                const double f = dist_k(k, P(v));
-                return Key{f / deltas[size_t(k)], k, f, v};
+            // "The loop takes the vertices of Q1, and those of Q2, by the smallest f first,
+            // compared exactly through f^2, which is rational at a vertex, then by the vertex
+            // index" (main.tex, Implementation).
+            using Key = std::pair<Rational, size_t>; // (f^2, index)
+            const auto key = [&](const size_t v) { return Key{f2(v), v}; };
+            const auto before = [](const Key& x, const Key& y) {
+                return grow_exact::f_order_less(
+                    x.first,
+                    int64_t(x.second),
+                    y.first,
+                    int64_t(y.second));
             };
-            std::set<Key> queue1, queue2;
+            std::set<Key, decltype(before)> queue1(before), queue2(before);
             std::set<size_t> restored;
-            for (const FrontV& x : F) queue1.insert(key(x.v));
+            for (const size_t v : F) queue1.insert(key(v));
             std::vector<size_t> pre_ring;
             size_t pre_vcap = 0;
             const auto note_pre = [&](const size_t s) {
@@ -5119,7 +5151,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                             round,
                             q1_pops,
                             vert_capacity());
-                    const size_t s = std::get<3>(*queue1.begin());
+                    const size_t s = queue1.begin()->second;
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
                     // A beyond front vertex is taken as every other: the offset step at it cuts,
@@ -5179,7 +5211,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             };
             const auto any_restorable = [&]() {
                 for (const Key& q : queue2)
-                    if (restorable(std::get<3>(q))) return true;
+                    if (restorable(q.second)) return true;
                 return false;
             };
             size_t r1_passes = 1, r2_passes = 0, n_restored = 0, n_nothing = 0;
@@ -5199,7 +5231,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 const std::vector<Key> q2(queue2.begin(), queue2.end());
                 for (const Key& q : q2) {
                     if (stopped) break;
-                    const size_t s = std::get<3>(q);
+                    const size_t s = q.second;
                     if (!queue2.count(q) || !restorable(s)) continue;
                     queue2.erase(q);
                     restored.insert(s);

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -123,6 +124,15 @@ double box_ub2(
 std::pair<Rational, bool> face_q(const InputComplex::Face& F, const Vector3r& p)
 {
     const Vector3r d0 = sub(p, F.o);
+    if (F.n == 4) {
+        Rational s0(1);
+        for (const Vector3r& e : F.e) {
+            const Rational l = dot(e, d0);
+            if (sgn(l) < 0) return {Rational(0), false};
+            s0 = s0 - l;
+        }
+        return {Rational(0), sgn(s0) >= 0};
+    }
     Rational q = dot(d0, d0);
     if (F.n == 1) return {q, true};
     if (F.n == 2) {
@@ -219,7 +229,7 @@ void InputComplex::build(const std::vector<std::vector<int64_t>>& simplices)
     // The closure: every face of every given simplex, once.
     std::set<std::vector<int64_t>> closed;
     for (const auto& s : simplices) {
-        if (s.empty() || s.size() > 3) throw std::invalid_argument("grow_exact: I_0 simplex size");
+        if (s.empty() || s.size() > 4) throw std::invalid_argument("grow_exact: I_0 simplex size");
         const int n = int(s.size());
         for (int mask = 1; mask < (1 << n); ++mask) {
             std::vector<int64_t> f;
@@ -230,13 +240,42 @@ void InputComplex::build(const std::vector<std::vector<int64_t>>& simplices)
             closed.insert(f);
         }
     }
+    // The faces of the tetrahedra inside |I_0| (see the class comment): in_tets counts, for each
+    // face of a tetrahedron, the tetrahedra that hold it; on_boundary holds the faces of the
+    // triangles in one of them or none.
+    std::map<std::vector<int64_t>, int> in_tets;
+    std::set<std::vector<int64_t>> on_boundary;
+    const auto each_face = [](const std::vector<int64_t>& s, const auto& fn) {
+        for (int mask = 1; mask < (1 << s.size()); ++mask) {
+            std::vector<int64_t> f;
+            for (size_t i = 0; i < s.size(); ++i)
+                if (mask & (1 << i)) f.push_back(s[i]);
+            fn(f);
+        }
+    };
+    for (const auto& s : closed)
+        if (s.size() == 4) each_face(s, [&](const std::vector<int64_t>& f) { ++in_tets[f]; });
+    for (const auto& s : closed) {
+        const auto it = in_tets.find(s);
+        if (s.size() == 3 && (it == in_tets.end() || it->second == 1))
+            each_face(s, [&](const std::vector<int64_t>& f) { on_boundary.insert(f); });
+    }
     for (const auto& f : closed) {
+        if (f.size() < 4 && in_tets.count(f) && !on_boundary.count(f)) continue;
         Face F;
         F.n = int(f.size());
         for (int i = 0; i < F.n; ++i) F.v[i] = f[i];
         F.o = m_V[f[0]];
         for (int i = 1; i < F.n; ++i) F.e[i - 1] = sub(m_V[f[i]], F.o);
-        if (F.n == 2) {
+        if (F.n == 4) {
+            const std::array<Vector3r, 3> w = F.e;
+            const Rational det = dot(w[0], cross(w[1], w[2]));
+            if (sgn(det) == 0) continue; // a flat tetrahedron: its triangles cover it
+            for (int i = 0; i < 3; ++i) {
+                F.e[i] = cross(w[(i + 1) % 3], w[(i + 2) % 3]);
+                for (int k = 0; k < 3; ++k) F.e[i][k] = F.e[i][k] / det;
+            }
+        } else if (F.n == 2) {
             const Rational g = dot(F.e[0], F.e[0]);
             if (sgn(g) == 0) continue; // a zero-length edge: its vertices cover it
             F.Ginv[0][0] = Rational(1) / g;
@@ -347,6 +386,15 @@ face_along(const InputComplex::Face& F, const Vector3r& a, const Vector3r& u)
     const Vector3r d0 = sub(a, F.o);
     std::array<Rational, 3> q{{dot(d0, d0), Rational(2) * dot(d0, u), dot(u, u)}};
     std::vector<std::array<Rational, 2>> lam;
+    if (F.n == 4) {
+        std::array<Rational, 2> s0{{Rational(1), Rational(0)}};
+        for (const Vector3r& e : F.e) {
+            lam.push_back({{dot(e, d0), dot(e, u)}});
+            for (int k = 0; k < 2; ++k) s0[k] = s0[k] - lam.back()[k];
+        }
+        lam.push_back(s0);
+        return {lam, {{Rational(0), Rational(0), Rational(0)}}};
+    }
     if (F.n == 1) return {lam, q};
     std::array<std::array<Rational, 2>, 2> g; // g_i = e_i . (d0 + t u)
     for (int i = 0; i + 1 < F.n; ++i) g[i] = {{dot(F.e[i], d0), dot(F.e[i], u)}};
@@ -666,12 +714,19 @@ min_sq_over(const InputComplex& I, const std::vector<int>& faces, const std::vec
     // points of their affine hulls, kept if it is unique and lies in A x B. A minimizer of the
     // distance lies in the relative interior of some pair, where it is such a point; if that
     // pair's hulls have no unique nearest pair, the minimizers there reach a smaller face pair.
+    // A tetrahedron B of I_0 is read at the vertices of rho alone: if rho meets it and has no
+    // vertex in the tetrahedra, rho crosses their boundary, which the triangles cover.
     for (int amask = 1; amask < (1 << nr); ++amask) {
         std::vector<Vector3r> A;
         for (int i = 0; i < nr; ++i)
             if (amask & (1 << i)) A.push_back(rho[i]);
         for (const int fi : faces) {
             const auto& F = I.faces()[fi];
+            if (F.n == 4) {
+                if (A.size() == 1 && face_q(F, A[0]).second)
+                    return std::make_pair(Rational(0), A[0]);
+                continue;
+            }
             // P(z) = A0 + sum s_i (A_i - A0) - (o + sum t_j e_j)
             std::vector<Vector3r> dirs;
             for (size_t i = 1; i < A.size(); ++i) dirs.push_back(sub(A[i], A[0]));
@@ -985,6 +1040,18 @@ face_on_plane(const InputComplex::Face& F, const Vector3r& a, const Vector3r& u,
 {
     const Vector3r d0 = sub(a, F.o);
     PlaneFace out;
+    if (F.n == 4) { // q = 0
+        Lin s0{Rational(1), Rational(0), Rational(0)};
+        for (const Vector3r& e : F.e) {
+            const Lin li{dot(e, d0), dot(e, u), dot(e, v)};
+            s0.c0 = s0.c0 - li.c0;
+            s0.cx = s0.cx - li.cx;
+            s0.cy = s0.cy - li.cy;
+            out.lam.push_back(li);
+        }
+        out.lam.push_back(s0);
+        return out;
+    }
     // |d0 + x u + y v|^2
     out.q.c[0] = dot(d0, d0);
     out.q.c[1] = Rational(2) * dot(d0, u);

@@ -24,12 +24,12 @@
  * complex in the plane z = 0 is the same, so both dimensions use one set of functions.
  *
  * f is the Euclidean distance to |I_0|, I_0 the input complex at the start (sec:offset). For a
- * face phi of I_0 (a vertex, an edge or a triangle) let q_phi(x) be the squared distance from x to
- * the affine hull of phi, and call phi active at x when the point of that hull nearest to x lies
- * in phi. Then f(x)^2 = min of q_phi(x) over the faces of I_0 active at x (proof of
- * lem:exact-triangle, "Deciding": the nearest point of a simplex lies in the relative interior of
- * one of its faces and is then the nearest point of that face's hull; every active face gives a
- * point of |I_0|). Every function below reads f through this identity.
+ * face phi of I_0 (a vertex, an edge, a triangle or a tetrahedron) let q_phi(x) be the squared
+ * distance from x to the affine hull of phi (0 for a tetrahedron), and call phi active at x when
+ * the point of that hull nearest to x lies in phi. Then f(x)^2 = min of q_phi(x) over the faces of
+ * I_0 active at x (proof of lem:exact-triangle, "Deciding": the nearest point of a simplex lies in
+ * the relative interior of one of its faces and is then the nearest point of that face's hull;
+ * every active face gives a point of |I_0|). Every function below reads f through this identity.
  */
 namespace wmtk::components::topological_offset::grow_exact {
 
@@ -65,11 +65,16 @@ Side side(const Rational& f2, const CutParams& p);
 bool f_order_less(const Rational& f2a, int64_t a, const Rational& f2b, int64_t b);
 
 /**
- * I_0 as loaded: rational vertices and its simplices of dimension 0, 1 and 2 (an isolated point,
- * a segment, a triangle). The complex is closed here: every face of every given simplex is a face
- * of I_0. A face whose affine hull has a lower dimension than the face (a zero-length edge, a
- * triangle with collinear corners) is dropped: its own faces cover the same points, so f does not
- * change.
+ * I_0 as loaded: rational vertices and its simplices (a point, a segment, a triangle, and in 3D a
+ * tetrahedron). The complex is closed here: every face of every given simplex is a face of I_0. A
+ * face whose affine hull has a lower dimension than the face (a zero-length edge, a triangle with
+ * collinear corners, a flat tetrahedron) is dropped: its own faces cover the same points, so f does
+ * not change.
+ *
+ * Of the faces of the tetrahedra those inside |I_0| are left out: a triangle in two of them, and an
+ * edge or a vertex in one of them and in no triangle that is kept. f is 0 in the tetrahedra; at a
+ * point outside them the nearest point of a tetrahedron lies on the boundary of their union, which
+ * the triangles in one tetrahedron cover. So leaving them out changes no result.
  *
  * Certified filter: each face keeps a box rounded outward from its rational coordinates. For a
  * query on the convex hull H of some points, R is an upper bound of f on H (the largest distance
@@ -80,7 +85,7 @@ bool f_order_less(const Rational& f2a, int64_t a, const Rational& f2b, int64_t b
 class InputComplex
 {
 public:
-    /// simplices: each 1, 2 or 3 indices into V.
+    /// simplices: each 1, 2, 3 or 4 indices into V.
     InputComplex(std::vector<Vector3r> V, const std::vector<std::vector<int64_t>>& simplices);
     /// 2D: (x, y) is read as (x, y, 0).
     InputComplex(
@@ -92,13 +97,14 @@ public:
     Rational sq_dist(const Vector2r& p) const { return sq_dist(lift(p)); }
 
     /// A face of I_0 with the data of its affine hull: origin o = its first vertex, directions
-    /// e[i] = w_{i+1} - o, and the inverse of their Gram matrix.
+    /// e[i] = w_{i+1} - o, and the inverse of their Gram matrix. For a tetrahedron e holds the dual
+    /// basis instead: the barycentric coordinate of x at w_{i+1} is e[i] . (x - o); Ginv is unused.
     struct Face
     {
-        int n = 0; ///< 1, 2 or 3 vertices
-        std::array<int64_t, 3> v{{-1, -1, -1}};
+        int n = 0; ///< 1, 2, 3 or 4 vertices
+        std::array<int64_t, 4> v{{-1, -1, -1, -1}};
         Vector3r o;
-        std::array<Vector3r, 2> e;
+        std::array<Vector3r, 3> e;
         std::array<std::array<Rational, 2>, 2> Ginv;
         std::array<double, 3> box_lo, box_hi;
     };

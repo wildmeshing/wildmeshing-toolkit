@@ -268,13 +268,45 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (const int r : pieces[size_t(k)]) d = std::min(d, band_exact_for(r)->distance(q));
         return d;
     };
-    const auto within_k = [&](const int k, const size_t v) {
-        return dist_k(k, P(v)) <= deltas[size_t(k)] + tols[size_t(k)];
-    };
     // max_tol > tau, the tolerance of the exit test and of the rise and dip cut rules, one value
     // fixed for the run (main.tex, sec:brief), read by the cut rules (cr_at()), by the rise side
     // of the exit's in_band() and by IL1's (ii) and (iii).
     const double max_tol = m_offset_params.t_ops_grow_max_tol;
+    // f^2 at a vertex, exact: "At a vertex they compare f^2, a rational number (lem:exact-edge),
+    // with the square of the rational bound when the bound is positive; a bound that is not
+    // positive decides alone" (main.tex, Implementation). Kept with the exact position it was read
+    // at. cp: the constants of the tests, exact values of the numbers given. dist() and dist_k(),
+    // in doubles, are for the log and the pictures.
+    const grow_exact::CutParams cp{
+        Rational(delta),
+        Rational(tol),
+        Rational(max_tol),
+        Rational(m_offset_params.t_ops_grow_tau_prime)};
+    struct F2Memo
+    {
+        bool read = false;
+        Vector2r p;
+        Rational f2;
+    };
+    std::vector<F2Memo> f2_memo;
+    const auto f2 = [&](const size_t v) -> Rational {
+        if (v >= f2_memo.size()) f2_memo.resize(std::max(v + 1, 2 * f2_memo.size()));
+        F2Memo& m = f2_memo[v];
+        const VertexAttributes& at = m_vertex_attribute[v];
+        bool same = m.read;
+        for (int i = 0; i < 2 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
+        if (!same) {
+            m.p = at.pos();
+            m.f2 = I0.sq_dist(m.p);
+            m.read = true;
+        }
+        return m.f2;
+    };
+    // "A point is beyond if f > delta + tau, on the level set if |f - delta| <= tau, and inside if
+    // f < delta - tau" (main.tex, sec:offset).
+    const auto beyond = [&](const size_t v) {
+        return grow_exact::side(f2(v), cp) == grow_exact::Side::Beyond;
+    };
 
     std::vector<CellTag> out_ids_k(nb);
     CellTag out_ids; // every band's
@@ -1697,7 +1729,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                           const TakeMode mode,
                           std::vector<size_t>& claimed_vs) -> bool {
         const int k = band_v(s);
-        const auto within = [&](const size_t v) { return within_k(k, v); };
+        const auto within = [&](const size_t v) { return !beyond(v); };
         const auto ok_edge = [&](const size_t a, const size_t b) {
             return allowed_edge_k(k, a, b);
         };
@@ -2139,36 +2171,21 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return false;
     };
-    // The claim-first round order (Uday 12-13, "we can try this"; R1 and R2
-    // run it): every take that can run without restoring (C) runs before any restoring. queue1
-    // holds takes without restoring, queue2 vertices that need restoring, each lowest (f_k /
-    // delta_k, k, f_k, id) first. A round starts with queue1 = its front. Pop v from queue1: off
-    // the front, drop it; a simplex of St(v) breaks (C) with diameter >= l_k, push v to queue2
-    // (once per round); else its take (metric cut and claim, unchanged). After every take that
-    // changed the mesh, the vertices of O in Cl St(s) go to queue1 (and leave queue2). Only when
-    // queue1 is empty, the first vertex of queue2, re-checked: its take without restoring if (C)
-    // now holds, else restoring (C) and the take (none if (C) still breaks after the pass); then
-    // queue1 is drained again. The round ends when both queues are empty; the takes run one at a
-    // time. Why: in the scene at delta 1.0, round 1, take 6
+    // The round (R1 and R2, below): the two queues of main.tex, Implementation. queue1 (Q1) starts
+    // with the front and holds the vertices where the operation runs if the pre-condition holds,
+    // queue2 (Q2) those where it does not; each is taken by the smallest f first, compared through
+    // f^2, then by the vertex index. Why every operation that can run without a gap cut runs
+    // before any gap cut: in the scene at delta 1.0, round 1, take 6
     // (runs_12-13/C_frames/takes5_6_red_green.png), (x, s, w) broke (C) at s = 90 but lay in D(w)
     // for w = 256, which had joined O at take 3 of the same round and so waited for round 2; the
     // restoring pass at s left pieces no take could claim, and the slit grew from them. Claimed
-    // first by w, (x, s, w) puts x in Cl St_O(s), and s claims (x, s, y) with no split. Draining
-    // queue1 ends: a take queues vertices only after a claim or a split, framework splits come
-    // only from queue2 (each vertex once per round), and the metric cut (the contract) is assumed
-    // to split finitely; a safety count stops the run if queue1 pops exceed 100 x the vertices in
-    // a round.
-    // Remeshing between rounds (12-13). A round: R1 and R2 in the round order (Uday 12-16; see
-    // it, after the first drain); then the exit check; if it fails, R3 and the after-R3 splits.
-    // R1: queue1 = the front, drained as the claim-first order drains it (above), a vertex past
-    // the level set (f_k > delta_k + tol_k) skipped. R2: each restorable vertex of queue2 once
-    // (re-checked; restoring (C) if it still breaks; the take). R3: remeshing of the whole mesh at
-    // the old loop's target length l s (TOpsLoop2d.cpp, t_ops_loop()): length splits (R3a), length
-    // collapses (R3b), swaps (R3c) and one smoothing pass (R3d), below. Every R3 operation keeps
-    // (C) at the front vertices it touches (brk_c, below); the round logs how many front vertices
-    // break (C) with a simplex not smaller than l_k after R3. One entry only: R3 changes O's
-    // simplices through the engine's operations, which carry the labels (membership in O) but not
-    // the band maps.
+    // first by w, (x, s, w) puts x in Cl St_O(s), and s claims (x, s, y) with no split.
+    // Remeshing between rounds (12-13). A round: R1 and R2; then the exit check; if it fails, R3:
+    // remeshing of the whole mesh at the old loop's target length l s (TOpsLoop2d.cpp,
+    // t_ops_loop()): length splits (R3a), length collapses (R3b), swaps (R3c) and one smoothing
+    // pass (R3d), below. The round logs how many front vertices break (C) with a simplex not
+    // smaller than l_k after R3. One entry only: R3 changes O's simplices through the engine's
+    // operations, which carry the labels (membership in O) but not the band maps.
     if (nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
     logger().info(
@@ -2485,7 +2502,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // operation did not raise f at it" (main.tex, Implementation). A collapse of (a, b) into b
         // moves no vertex, and the only vertex whose membership in O it can change is b, which
         // is in O after it exactly when a or b was before.
-        if (inO_v(a) && !inO_v(b) && dist(b) > fdelta + ftol) {
+        if (inO_v(a) && !inO_v(b) && beyond(b)) {
             ++rs.c_join;
             return false;
         }
@@ -2819,12 +2836,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         // f and position.
         const size_t nv = vert_capacity();
         std::vector<char> role(nv, 0), side(nv, 0);
-        std::vector<double> f0(nv, 0.);
+        std::vector<Rational> f2_was(nv); // f^2 before the pass, at a vertex of O
         std::vector<Vector2d> was(nv);
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             was[v] = P(v);
-            f0[v] = dist(v);
             const bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
             const int fd = feature_dim_v(v);
             if (wall) {
@@ -2838,6 +2854,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 // as every other vertex, on a tracked curve by the engine's held move.
                 role[v] = 1;
                 side[v] = inO_v(v) ? 1 : 0;
+                if (side[v]) f2_was[v] = f2(v);
                 rs.d_ball += fd == 0; // an anchored tracked point
             }
         }
@@ -2847,8 +2864,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         // operation did not raise f at it" (main.tex, Implementation); side[v] 1 at a vertex of O.
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector2d& p) {
             if (v >= nv || side[v] == 0) return true;
-            const double f = bx->distance(p);
-            const bool ok = f <= std::max(fdelta + ftol, f0[v]);
+            const Rational q = I0.sq_dist(Vector2r(Rational(p[0]), Rational(p[1])));
+            const bool ok = grow_exact::f_le(q, cp.delta + cp.tau) || q <= f2_was[v];
             rs.d_side += ok ? 0 : 1;
             return ok;
         };
@@ -3018,15 +3035,17 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const size_t f : get_incident_fids_for_edge(a, b)) front = front || band_f(f) < 0;
             if (!front) continue;
             ++x.edges;
-            x.e_fail += dist_k(0, 0.5 * (P(a) + P(b))) > deltas[0] + max_tol;
+            const Vector2r pa = m_vertex_attribute[a].pos(), pb = m_vertex_attribute[b].pos();
+            const Vector2r mid((pa[0] + pb[0]) / Rational(2), (pa[1] + pb[1]) / Rational(2));
+            x.e_fail += grow_exact::f_gt(I0.sq_dist(mid), cp.delta + cp.max_tol);
         }
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
             ++x.verts;
-            const bool beyond = dist_k(0, P(v)) > deltas[0] + tols[0];
-            x.v_beyond += beyond;
-            x.v_fail += beyond || breaks_c(v);
+            const bool out = beyond(v);
+            x.v_beyond += out;
+            x.v_fail += out || breaks_c(v);
         }
         return x;
     };
@@ -3194,29 +3213,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         RemeshStats rs;
         bool r12_exit = false; // the exit check before R3 passed
         double t_r3 = 0;
-        // F_i: the front at the round's start (the vertices of O whose star holds a simplex in no
-        // entry's band), in the order (f_k / delta_k, k, f_k, vertex id). A vertex that joins a
-        // front during the round waits for the next round.
-        struct FrontV
-        {
-            double q, f;
-            int k;
-            size_t v;
-        };
-        std::vector<FrontV> F;
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            if (!on_front(v)) continue;
-            const int k = band_v(v);
-            const double f = dist_k(k, P(v));
-            F.push_back({f / deltas[size_t(k)], f, k, v});
-        }
-        std::sort(F.begin(), F.end(), [&](const FrontV& p, const FrontV& q) {
-            if (p.q != q.q) return p.q < q.q;
-            if (p.k != q.k) return p.k < q.k;
-            if (p.f != q.f) return p.f < q.f;
-            return p.v < q.v;
-        });
+        std::vector<size_t> F; // the front vertices at the round's start
+        for (const Tuple& t : get_vertices())
+            if (on_front(t.vid(*this))) F.push_back(t.vid(*this));
         size_t batches = 0;
         TakeStats st;
         std::vector<size_t> claimed_vs;
@@ -3227,15 +3226,21 @@ void TopoOffsetTriMesh::t_ops_grow()
         size_t q1_takes = 0, q1_after_q2 = 0, q2_takes = 0;
         std::set<size_t> q2_pushed, q2_no_restore;
         {
-            using Key = std::tuple<double, int, double, size_t>;
-            const auto key = [&](const size_t v) {
-                const int k = band_v(v);
-                const double f = dist_k(k, P(v));
-                return Key{f / deltas[size_t(k)], k, f, v};
+            // "The loop takes the vertices of Q1, and those of Q2, by the smallest f first,
+            // compared exactly through f^2, which is rational at a vertex, then by the vertex
+            // index" (main.tex, Implementation).
+            using Key = std::pair<Rational, size_t>; // (f^2, index)
+            const auto key = [&](const size_t v) { return Key{f2(v), v}; };
+            const auto before = [](const Key& x, const Key& y) {
+                return grow_exact::f_order_less(
+                    x.first,
+                    int64_t(x.second),
+                    y.first,
+                    int64_t(y.second));
             };
-            std::set<Key> queue1, queue2; // each vertex at most once while queued
+            std::set<Key, decltype(before)> queue1(before), queue2(before);
             std::set<size_t> restored;
-            for (const FrontV& x : F) queue1.insert(key(x.v));
+            for (const size_t v : F) queue1.insert(key(v));
             std::vector<size_t> pre_ring;
             size_t pre_vcap = 0;
             const auto note_pre = [&](const size_t s) {
@@ -3291,7 +3296,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                             round,
                             q1_pops,
                             vert_capacity());
-                    const size_t s = std::get<3>(*queue1.begin());
+                    const size_t s = queue1.begin()->second;
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
                     // A beyond front vertex is taken as every other: the offset step at it cuts,
@@ -3326,7 +3331,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             };
             const auto any_restorable = [&]() {
                 for (const Key& q : queue2)
-                    if (restorable(std::get<3>(q))) return true;
+                    if (restorable(q.second)) return true;
                 return false;
             };
             size_t r1_passes = 1, r2_passes = 0, n_restored = 0, n_nothing = 0;
@@ -3344,7 +3349,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const std::vector<Key> q2(queue2.begin(), queue2.end());
                 for (const Key& q : q2) {
                     if (stopped) break;
-                    const size_t s = std::get<3>(q);
+                    const size_t s = q.second;
                     if (!queue2.count(q) || !restorable(s)) continue;
                     queue2.erase(q);
                     restored.insert(s);
