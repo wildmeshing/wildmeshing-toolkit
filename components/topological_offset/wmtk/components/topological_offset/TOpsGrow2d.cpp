@@ -2051,21 +2051,19 @@ void TopoOffsetTriMesh::t_ops_grow()
     struct RemeshStats
     {
         size_t splits = 0, collapses = 0, short_left = 0, swaps = 0;
-        // R3b's refusals by the loop's rules, over its pass (the collapse hooks count them): O (a
-        // vertex of O on no edge of O; a vertex of O's boundary or one-dimensional part off them;
-        // their link condition), the same rules read for I (c_i), the level set (b newly on the
-        // front off the level set; Rule V), a new triangle flat. The engine's own refusals are not
-        // counted here.
-        size_t c_o_alone = 0, c_off_o = 0, c_o_link = 0, c_i = 0, c_join = 0, c_flat = 0;
+        // R3b's refusals by the loop's rules, over its pass (the collapse hooks count them): a
+        // front vertex removed (c_front), O's link condition, the rules on a collapse read for I
+        // (c_i), the level set (b newly on the front off the level set; Rule V), a new triangle
+        // flat. The engine's own refusals are not counted here.
+        size_t c_front = 0, c_o_link = 0, c_i = 0, c_join = 0, c_flat = 0;
         // R3c's refusals by the loop's rules (the swap hook counts them): an edge of O's boundary
-        // or one-dimensional part; of I's (s_i); two triangles of different tracked features; of
-        // different labels; a new triangle flat.
+        // or one-dimensional part, that is, a front edge; of I's (s_i); two triangles of different
+        // tracked features; of different labels; a new triangle flat.
         size_t s_o = 0, s_i = 0, s_feature = 0, s_label = 0, s_flat = 0;
         size_t c_after = 0; // front vertices where the pre-condition fails after R3
-        // O's boundary held (R3b): a vertex of O's boundary or one-dimensional part with other
-        // than two of their edges; with two not exactly collinear and not both on O's boundary; on
-        // O's boundary with the new front edge off the tolerance band.
-        size_t c_o_branch = 0, c_band = 0;
+        // R3b, EXPERIMENTAL_t_ops_grow_collapse_front_band: the new front edge off the tolerance
+        // band.
+        size_t c_band = 0;
         // Tracked curve edges, the wall left out, after R3: all of them, and those the held
         // collapse's after-check does not test (no stored tracking, an end off the stored surface,
         // or no tube), per curve.
@@ -2074,11 +2072,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         // Seconds: R3a, R3b and R3c alone (the (C) readings, the orientation check and the
         // counts after them left out).
         double t_passes = 0;
-        // R3d, the smoothing pass: vertices moved, of them on the front, on a tracked curve, a
-        // tracked point; frozen (the domain wall); refused by the side rule; the
-        // engine's counts (smooth_vertex_2d()); front vertices off the level set by more than tol
-        // before and after; seconds.
-        size_t d_moved = 0, d_moved_front = 0, d_moved_curve = 0, d_moved_point = 0, d_wall = 0,
+        // R3d, the smoothing pass: vertices moved, of them on a tracked curve, a tracked point; not
+        // moved (the front vertices, the domain wall); refused by the side rule; the engine's
+        // counts (smooth_vertex_2d()); front vertices off the level set by more than tol before and
+        // after; seconds.
+        size_t d_moved = 0, d_front = 0, d_moved_curve = 0, d_moved_point = 0, d_wall = 0,
                d_side = 0, d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0,
                d_quality = 0, d_off_before = 0, d_off_after = 0;
         double t_smooth = 0;
@@ -2196,10 +2194,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         split_all_edges();
         return get_vertices().size() - before;
     };
-    // The loop's rules for a collapse a -> b on O and on I (rules_sub(), rules_link()) and the
+    // The loop's rules for a collapse a -> b on I and on O (rules_sub_i(), rules_link()) and the
     // rule on f (o_rules_front()), which the collapse hooks ask inside the engine's collapse;
     // each refusal counted in rs.
-    const auto rules_sub = [&](const bool of_i, const size_t a, const size_t b, RemeshStats& rs) {
+    const auto rules_sub_i = [&](const size_t a, const size_t b, RemeshStats& rs) {
         // The rules on a collapse of (a, b) into b (main.tex, Implementation): it "does not remove
         // a vertex a of O that lies on no edge of O"; "If a is in the substructure, then (a,b) is
         // an edge of the substructure, and a curve edge if a lies on one; the curve edges at a are
@@ -2207,22 +2205,22 @@ void TopoOffsetTriMesh::t_ops_grow()
         // the substructure of O is its edges in at most one triangle of O and its simplices in no
         // triangle of O, with their faces; it has no triangle, so all its edges are curve edges
         // (sub_edge()). "A collapse also satisfies the rules above on a collapse with I in place
-        // of O" (of_i). The substructure link condition is rules_link().
-        const auto refuse = [&](size_t& n) {
-            ++(of_i ? rs.c_i : n);
-            return false;
-        };
-        if (!in_c(of_i, m_vertex_extra[a].label)) return true;
+        // of O": read here for I alone. For O they cannot refuse, as no collapse removes a front
+        // vertex (m_t_ops_grow_collapse_vertex): a vertex of O off the front is off dOmega with
+        // every edge and triangle at it in O, so it lies on edges of O and on no edge of O's
+        // substructure. The substructure link condition is rules_link(). As 3D's.
+        if (!in_c(true, m_vertex_extra[a].label)) return true;
         bool on_edge = false;
         std::vector<size_t> sub; // the curve edges at a
         for (const size_t y : link(a)) {
-            if (!in_c(of_i, m_edge_extra[eid_of(a, y)].label)) continue;
+            if (!in_c(true, m_edge_extra[eid_of(a, y)].label)) continue;
             on_edge = true;
-            if (sub_edge(of_i, a, y)) sub.push_back(y);
+            if (sub_edge(true, a, y)) sub.push_back(y);
         }
-        if (!on_edge) return refuse(rs.c_o_alone);
-        if (!sub.empty() && !sub_edge(of_i, a, b)) return refuse(rs.c_off_o);
-        if (!sub.empty() && sub.size() != 2) return refuse(rs.c_o_branch);
+        if (!on_edge || (!sub.empty() && (!sub_edge(true, a, b) || sub.size() != 2))) {
+            ++rs.c_i;
+            return false;
+        }
         return true;
     };
     const auto rules_link = [&](const bool of_i, const size_t a, const size_t b, RemeshStats& rs) {
@@ -2322,10 +2320,25 @@ void TopoOffsetTriMesh::t_ops_grow()
     // starts). Each rule only reads the mesh, so where it runs decides only which guard counts a
     // refusal. As 3D's. MEASURED: outputs byte-identical to the same rules ahead of the engine's
     // call in all 65.
+    //
+    // The front does not change in the remeshing (decided 12-24): a collapse does not remove a
+    // front vertex (on_front(), the exit test's), a swap neither removes nor makes a front edge
+    // (the swap hook), a smoothing move does not move a front vertex (R3d); splits as before, so
+    // a split of a front edge adds a front vertex. A collapse a -> b with a off the front, onto
+    // any b, changes no front edge and moves no vertex. The Growth phase is not restricted. Why:
+    // MEASURED (remesh_minimal, 18 runs, 2D and 3D, one run each, against the same code without
+    // the rule): converged 11 against 5, 13 with the exit test read again after the remeshing; in
+    // all 407 remeshings each front vertex where the remeshing started was, at its end, a front
+    // vertex at the same exact position. As 3D's.
     m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
         if (hook_rs == nullptr) return true;
         c_pending = false;
         r3_removed.clear();
+        if (on_front(a)) {
+            ++hook_rs->c_front;
+            hook_refused = true;
+            return false;
+        }
         for (const size_t f : get_one_ring_fids_for_vertex(a)) {
             std::array<size_t, 3> ws = oriented_tri_vids(f);
             if (std::find(ws.begin(), ws.end(), b) != ws.end()) continue;
@@ -2338,9 +2351,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 return false;
             }
         }
-        hook_refused =
-            !(rules_sub(false, a, b, *hook_rs) && rules_sub(true, a, b, *hook_rs) &&
-              o_rules_front(a, b, *hook_rs));
+        hook_refused = !(rules_sub_i(a, b, *hook_rs) && o_rules_front(a, b, *hook_rs));
         if (!hook_refused) collapse_fixup(a, b); // the label writes, for the (C) check
         if (!hook_refused) { // the feature memo's entries it makes untrue, for the (C) check
             r3_images.clear();
@@ -2479,6 +2490,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         const auto opps = t.switch_faces(*this);
         if (opps.size() != 1) return true; // the engine's (TriMesh::swap_edge())
         const size_t v1 = t.vid(*this), v2 = t.switch_vertex(*this).vid(*this);
+        // An edge of O's boundary or one-dimensional part (sub_edge()) is exactly a front edge (an
+        // edge of O in a triangle not in O, or on dOmega: exit_front()'s), so this keeps the front
+        // (m_t_ops_grow_collapse_vertex). A swap makes no front edge: its two triangles have one
+        // label, which the new edge takes (fx_made), and the rim edges keep their triangles'
+        // labels. MEASURED (the 407 remeshings above, 2D and 3D): no swap made a front simplex.
         if (sub_edge(false, v1, v2)) {
             ++swap_hook_rs->s_o;
             return false;
@@ -2552,13 +2568,12 @@ void TopoOffsetTriMesh::t_ops_grow()
     //  - the domain wall frozen; a tracked point moves inside its anchor's ball; a vertex of a
     //    tracked curve moves by the engine's held move, inside its tube (the per-tag tubes,
     //    eps), as in the old loop;
-    //  - every other vertex, on the front or not, moves as one vertex: the rule on f at a vertex
-    //    of O (side[v] 1; main.tex, Implementation), a vertex off O has no such rule;
+    //  - a front vertex does not move (m_t_ops_grow_collapse_vertex says why);
+    //  - every other vertex moves as one vertex: the rule on f at a vertex of O (side[v] 1;
+    //    main.tex, Implementation), a vertex off O has no such rule;
     //  - every move refused if a triangle inverts, by the engine's quality veto, or by the
     //    after-check (invariants(), m_t_ops_grow_check: the forbidden-face rule); a move off the
     //    tracked curves whose full step is refused tries shorter steps. As 3D's.
-    // No slide along the level set, no front rule on the front edges at a moved vertex (G') and
-    // no freeze of a front vertex on a tracked curve: main.tex states none of them.
     // Its moves are not changes for convergence (the exit check reads none of R3's changes).
     // R3 reads the engine's stored state: a vertex's feature dimension is 2 minus its stored
     // order (TriOptimizerMesh::substructure_order_of_vertex(); 3D's 3 minus), and the wall is the
@@ -2591,11 +2606,13 @@ void TopoOffsetTriMesh::t_ops_grow()
             const bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
             if (wall) {
                 ++rs.d_wall;
+            } else if (on_front(v)) {
+                ++rs.d_front;
             } else {
                 // A smoothing move answers to the rules on smoothing moves of main.tex,
                 // Implementation (the rule on f below, the forbidden-face rule and the inversion
-                // test in the after-check, the engine's tubes and anchors); a front vertex moves
-                // as every other vertex, on a tracked curve by the engine's held move.
+                // test in the after-check, the engine's tubes and anchors); on a tracked curve by
+                // the engine's held move.
                 role[v] = 1;
                 side[v] = inO_v(v) ? 1 : 0;
                 if (side[v]) f2_was[v] = f2(v);
@@ -2672,7 +2689,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             const size_t v = t.vid(*this);
             if (v >= nv || P(v) == was[v]) continue;
             ++rs.d_moved;
-            rs.d_moved_front += on_front(v);
             const int fd = feature_dim_v(v);
             rs.d_moved_curve += fd == 1;
             rs.d_moved_point += fd == 0;
@@ -2681,7 +2697,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         rs.t_smooth = elapsed() - t0;
         logger().info(
             "\t[grow] round {} (R3d): one smoothing pass, vertices moved {}, of "
-            "them on the front {}, on a tracked curve {}, tracked points {}; frozen: "
+            "them on the front 0, on a tracked curve {}, tracked points {}; frozen: "
             "the domain wall {}, front vertices on a curve 0; refused: the "
             "side of the level set {}, a "
             "front vertex newly breaking (C) 0, a front edge further outside delta +- tol than "
@@ -2695,7 +2711,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             "quality {}; front vertices off the level set by more than tol {} -> {}; R3d {:.3f} s",
             round,
             rs.d_moved,
-            rs.d_moved_front,
             rs.d_moved_curve,
             rs.d_moved_point,
             rs.d_wall,
@@ -2825,6 +2840,13 @@ void TopoOffsetTriMesh::t_ops_grow()
         rs.t_passes += elapsed() - t0;
         r3d_smooth(rs);
         r3_end();
+        logger().info(
+            "\t[grow] round {} (R3): the front kept: collapses refused for removing a front vertex "
+            "{}, swaps refused for removing a front edge {}, front vertices not smoothed {}",
+            round,
+            rs.c_front,
+            rs.s_o,
+            rs.d_front);
         envelope_reach(rs);
         oriented_from = 0;
         if (!positively_oriented(round, 0)) stopped = true;
@@ -3404,12 +3426,12 @@ void TopoOffsetTriMesh::t_ops_grow()
                 "\t[grow] round {} (R3): R3a length splits {}, split "
                 "attempts refused for a front vertex newly breaking (C) 0; R3b length "
                 "collapses {}, edges still shorter than 4/5 l s {}, refused by the loop's rules "
-                "(over the pass, per try): vertex of O on no edge of O {}, vertex of O's "
-                "boundary or one-dimensional part off them {}, vertex of them with other than two "
-                "of their edges {}, vertex of them where they are not straight 0, vertex of O's "
-                "boundary whose new front edge leaves the tolerance band {}, link condition of "
-                "O {}, the same rules read for I {}, b newly on the front off the level set {}, "
-                "Rule V 0, a new triangle flat "
+                "(over the pass, per try): vertex of O on no edge of O 0, vertex of O's boundary "
+                "or one-dimensional part off them 0, vertex of them with other than two of their "
+                "edges 0, vertex of them where they are not straight 0, vertex of O's boundary "
+                "whose new front edge leaves the tolerance band {}, link condition of O {}, the "
+                "same rules read for I {}, b newly on the front off the level set {}, Rule V 0, a "
+                "new triangle flat "
                 "{}, a front vertex newly breaking (C) 0; R3c swaps {}, refused: O's boundary or "
                 "one-dimensional part {}, I's {}, two tracked features {}, two labels {}, a new "
                 "triangle "
@@ -3422,9 +3444,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 rs.splits,
                 rs.collapses,
                 rs.short_left,
-                rs.c_o_alone,
-                rs.c_off_o,
-                rs.c_o_branch,
                 rs.c_band,
                 rs.c_o_link,
                 rs.c_i,
