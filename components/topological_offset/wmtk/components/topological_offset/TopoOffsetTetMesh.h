@@ -484,6 +484,10 @@ public:
     std::vector<int64_t> m_phi_seg_region; ///< per m_phi_E row: region index, -1 unknown
     /// per m_phi_E row: an edge of an input's edge tag, which the edge tags hold
     std::vector<bool> m_phi_seg_held;
+    /// The edge tags with an edge off the input complex (label 1), by EdgeAttributes::feature_inputs;
+    /// and whether one of `tags` is none of them, so that its tube lies around the complex.
+    LabelIds edge_tags_off_input() const;
+    static bool held_by_edge_tag(const LabelIds& tags, const LabelIds& off);
     std::vector<int64_t> m_phi_face_region; ///< per m_phi_F row: region index, -1 unknown
     std::vector<int64_t> m_phi_point_region; ///< per m_phi_P entry: region index, -1 unknown
     std::vector<int> m_cell_region; ///< per tet: band's region, -1 none, -2 reached from two

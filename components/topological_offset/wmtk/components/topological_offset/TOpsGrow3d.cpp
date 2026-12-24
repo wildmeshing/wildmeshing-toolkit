@@ -1484,6 +1484,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         f << "  </Collection>\n</VTKFile>\n";
     };
 
+    // "Every point of a tracked complex is within env of the set that this complex covered at the
+    // start" (main.tex, sec:brief): an envelope of its own for each, not one around all of them.
+    if (!m_params.per_input_envelopes)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow needs per_input_envelopes");
     // ---- Setup: O = I (labels 1, as the construction left them). As 2D's.
     for (const Tuple& t : get_vertices()) {
         int& l = m_vertex_extra[t.vid(*this)].label;
@@ -1500,6 +1504,53 @@ void TopoOffsetTetMesh::t_ops_grow()
     for (const size_t tid : all_tids()) {
         int& l = m_tet_attribute[tid].label;
         if (l != 0) l = 1;
+    }
+    // The rule on the envelope for I: "after a collapse, a swap or a smoothing move, every point of
+    // |I| is within env of |I_0|" (main.tex, Implementation). The engine holds a tracked face in
+    // the envelopes around the start of the boundaries whose labels it carries. So the rule holds
+    // at a face of I with a label that no tracked face off I carries, as every point of that
+    // boundary is in |I_0|, and at one between two tets of I, where f = 0. Any other face of I (I
+    // an intersection or a difference of tags) gets one more label, whose envelope is around the
+    // tracked faces of I_0. As 2D's.
+    {
+        const LabelId l_I = LabelId(m_input_envelopes.size());
+        std::vector<char> off(l_I, 0); // per label: a tracked face off I carries it
+        std::vector<Eigen::Vector3i> tube;
+        std::vector<size_t> open;
+        for (const bool in_I : {false, true}) {
+            for (const F3& f : all_faces()) {
+                const size_t fid = fid_of(f);
+                if (!m_face_attribute[fid].m_is_surface_fs) continue;
+                if ((m_face_extra[fid].label == 1) != in_I) continue;
+                const LabelIds& ls = m_face_attribute[fid].labels();
+                if (!in_I) {
+                    for (const LabelId l : ls) off[l] = 1;
+                    continue;
+                }
+                tube.emplace_back(int(f[0]), int(f[1]), int(f[2]));
+                const auto ts = tids_at_face(f);
+                if (std::any_of(ls.begin(), ls.end(), [&](const LabelId l) { return !off[l]; }) ||
+                    std::all_of(ts.begin(), ts.end(), [&](const size_t t) {
+                        return m_tet_attribute[t].label == 1;
+                    }))
+                    continue;
+                open.push_back(fid);
+            }
+        }
+        if (!open.empty()) {
+            for (const size_t fid : open) m_face_attribute[fid].labels_mut().insert(l_I);
+            std::vector<Eigen::Vector3d> V(vert_capacity());
+            for (size_t i = 0; i < V.size(); ++i) V[i] = P(i);
+            std::vector<std::shared_ptr<Envelope>> members;
+            for (size_t l = 0; l < l_I; ++l) members.push_back(m_input_envelopes.member(l));
+            members.push_back(std::make_shared<Envelope>(/*exact=*/true));
+            members.back()->init(V, tube, m_envelope_eps);
+            m_input_envelopes.set(std::move(members));
+        }
+        logger().info(
+            "\t[grow] envelope of I: {} of its {} faces in an envelope around I_0 of its own",
+            open.size(),
+            tube.size());
     }
     assign_bands();
     std::string bands_str;
@@ -3030,12 +3081,12 @@ void TopoOffsetTetMesh::t_ops_grow()
         // (after R3d: remesh_state()), and the time of each of the three.
         double q_start = 0, q_a = 0, q_b = 0, q_c = 0, t_a = 0, t_b = 0, t_c = 0;
         // R3d, the smoothing pass, as 2D's: vertices moved, of them on the front, on a tracked
-        // curve or surface, tracked points; frozen (the domain wall, tracked points); refused by
+        // curve or surface, tracked points; frozen (the domain wall); refused by
         // the side rule; the engine's counts; front vertices off the level set by more than tol
         // before and after.
-        size_t d_moved = 0, d_moved_feature = 0, d_moved_point = 0, d_wall = 0, d_point = 0,
-               d_side = 0, d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0,
-               d_quality = 0, d_off_before = 0, d_off_after = 0;
+        size_t d_moved = 0, d_moved_feature = 0, d_moved_point = 0, d_wall = 0, d_side = 0,
+               d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0, d_quality = 0,
+               d_off_before = 0, d_off_after = 0;
         double t_smooth = 0;
         // The vertices R3d's rounding sweep rounded, and the un-rounded left after it; anchored
         // tracked points R3d gave a move.
@@ -3099,6 +3150,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // with v_l the volume of a ball of diameter l" (main.tex, sec:brief); "it restricts no split".
     // Why: a gap cut leaves such a simplex at s, each time smaller, and a collapse that undoes the
     // cut would let the two repeat for ever.
+    //
     // Whether tet tid has such a simplex at the front vertex s. A simplex that contains s is
     // forbidden relative to s only by its tags (lem:cone). forb[m]: whether the face of s and of
     // the vertices of the bits of m is forbidden. As 2D's.
@@ -3148,8 +3200,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         return n;
     };
     // The operation under way, set by its hook before it: the vertices of the tets it removes or
-    // moves, the one it removes (a collapse's), and the tets counted at the others. A split has
-    // no such hook: psi_vs is empty.
+    // moves, the vertex a collapse removes, and the tets counted before it at front vertices among
+    // them. A split has no such hook: psi_vs is empty.
     std::vector<size_t> psi_vs;
     size_t psi_gone = size_t(-1);
     PsiCount psi_before;
@@ -3753,7 +3805,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // the frames off, m_t_ops on as in the old loop. The vertex rules read the grow loop's O
     // (on_front(), the labels) through m_t_ops_grow_smooth_role and m_t_ops_grow_side_ok, not the
     // loop's cell-label sides, as 2D's (which says what measured each):
-    //  - the domain wall frozen, and a tracked point with no anchor (below); a
+    //  - the domain wall frozen; a tracked point moves inside its anchor's ball; a
     //    vertex of a tracked curve or surface moves by the engine's held move, inside its tube or
     //    envelope, as in the old loop;
     //  - a vertex of O off the front, or a front vertex off the level set, may not end with f
@@ -3773,26 +3825,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // planes alone (on_bbox_faces; the engine's smooth_before() refuses those vertices too).
     const auto feature_dim_v = [&](const size_t v) {
         return 3 - int(substructure_order_of_vertex(v));
-    };
-    // Whether v has a feature point anchor, the engine's ball (feature_point_ball_contains()). An
-    // anchored tracked point (stored order 3) off the wall and off the front moves as any vertex
-    // of its side: the engine's smoother holds it inside its anchor's ball
-    // (smoothing_position_is_allowed()) and its tracked curves and faces in their tubes and
-    // envelopes. A tracked point with no anchor has no ball and stays frozen. Why: decided (Uday,
-    // step 4), the engine's tracked-feature rules (the point ball) in place of the freeze.
-    // MEASURED (s42 against s41, the freeze, the 8 cases, every tracked point anchored, off the
-    // wall and the front): moved per round one_edge 3, 1 of 4; wall 1, 1, 0 of 2;
-    // double_sphere_through 3, 4, 3, 1, 0 of 40; two_segments 2, 0, 0 of 4; none in point,
-    // r10_sphere_convex_a_in, r10_sphere_convex_d_in, r2_sphere_convex_c (outputs identical
-    // there). Most refusals are the engine's position checks (its envelope count: the ball, a
-    // tube, containment): per round 2 of 2 in r10_sphere_convex_a_in, r10_sphere_convex_d_in and
-    // r2_sphere_convex_c, 1 of 3 in point (the other 2 its quality veto). The ball's radius is the
-    // envelope's eps, l / 50, and the smoother refuses a solve that ends outside it rather than
-    // shortening the step. Rounds unchanged, c_stale 0, every anchor kept within its radius
-    // (feature_retention()).
-    const auto anchored_v = [&](const size_t v) {
-        return m_track_feature_points &&
-               m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT;
     };
     // Log only: vert_capacity() where the last R3 started and ended (new vertices since).
     const auto r3d_smooth = [&](RemeshStats& rs) {
@@ -3815,11 +3847,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             const size_t v = t.vid(*this);
             was[v] = P(v);
             const bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
-            const int fd = feature_dim_v(v);
             if (wall) {
                 ++rs.d_wall;
-            } else if (fd == 0 && !anchored_v(v)) {
-                ++rs.d_point;
             } else {
                 // A smoothing move answers to the rules on smoothing moves of main.tex,
                 // Implementation (the rule on f below, the forbidden-face rule and the inversion
@@ -3831,7 +3860,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 role[v] = 1;
                 side[v] = inO_v(v) ? 1 : 0;
                 if (side[v]) f2_was[v] = f2(v);
-                rs.d_ball += fd == 0; // an anchored tracked point
+                rs.d_ball += feature_dim_v(v) == 0; // a tracked point, held in its anchor's ball
             }
         }
         m_t_ops_grow_smooth_role = [&](const size_t v) { // called where the move of v starts
@@ -3915,7 +3944,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         logger().info(
             "\t[grow] round {} (R3d): one smoothing pass, vertices moved {}, of "
             "them on the front 0, on a tracked curve or surface {}, tracked points {}; frozen: "
-            "the domain wall {}, tracked points {}, front vertices on a curve or a surface 0; "
+            "the domain wall {}, front vertices on a curve or a surface 0; "
             "refused: the side of the level set {}, a front vertex newly breaking (C) 0, a front "
             "face further outside delta +- tol than before the slide (change G') 0 positions (of "
             "them AMIPS moves of front vertices off the level set 0), the sliding vertices it "
@@ -3929,7 +3958,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             rs.d_moved_feature,
             rs.d_moved_point,
             rs.d_wall,
-            rs.d_point,
             rs.d_side,
             rs.d_accepted,
             rs.d_pre_inverted,

@@ -6,6 +6,8 @@
 #include <wmtk/components/simwild/expression_parser/Parser.hpp>
 #include <wmtk/utils/Rational.hpp>
 
+#include <algorithm>
+
 using ExpressionPtr = wmtk::components::simwild::expression_parser::ExpressionPtr;
 
 namespace wmtk::components::topological_offset {
@@ -786,11 +788,14 @@ struct Parameters : public wmtk::OptimizerParameters
         // The parameters of the growth loop, rational (main.tex, sec:offset): every double is the
         // rational number it stores, and the conditions are decided on those numbers exactly.
         // "max_tol > tau", "0 < tau' < min(tau, max_tol - tau)", "0 <= env < delta - tau" (env:
-        // envelope_size, resolved above; delta: each entry's target_distance) and the guard l > 0.
+        // the largest half-width that holds a tracked complex, envelope_size, resolved above, or
+        // its multiple for the curves and points; delta: each entry's target_distance) and the
+        // guard l > 0.
         if (t_ops_grow) {
+            const double held =
+                envelope_size * std::max({1.0, order2_envelope_ratio, feature_envelope_ratio});
             const Rational tau(t_ops_grow_tau), max_tol(t_ops_grow_max_tol),
-                tau_p(t_ops_grow_tau_prime), env(envelope_size), l(t_ops_growth_termination_len),
-                zero(0);
+                tau_p(t_ops_grow_tau_prime), env(held), l(t_ops_growth_termination_len), zero(0);
             if (!(tau_p > zero && tau_p < tau && tau_p < max_tol - tau && max_tol > tau))
                 log_and_throw_error(
                     "EXPERIMENTAL_t_ops_grow: needs max_tol > tau and 0 < tau' < min(tau, max_tol "
@@ -806,9 +811,9 @@ struct Parameters : public wmtk::OptimizerParameters
             for (const Offset& o : offsets) {
                 if (!(env >= zero && env < Rational(o.target_distance) - tau))
                     log_and_throw_error(
-                        "EXPERIMENTAL_t_ops_grow: needs 0 <= env < delta - tau (envelope_size {}, "
+                        "EXPERIMENTAL_t_ops_grow: needs 0 <= env < delta - tau (env {}, "
                         "target_distance {}, EXPERIMENTAL_t_ops_grow_tau {})",
-                        envelope_size,
+                        held,
                         o.target_distance,
                         t_ops_grow_tau);
             }

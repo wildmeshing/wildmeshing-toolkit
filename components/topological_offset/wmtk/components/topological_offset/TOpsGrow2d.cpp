@@ -921,6 +921,60 @@ void TopoOffsetTriMesh::t_ops_grow()
     for (const size_t fid : all_fids()) {
         if (m_face_extra[fid].label != 0) m_face_extra[fid].label = 1;
     }
+    // The rule on the envelope for I: "after a collapse, a swap or a smoothing move, every point of
+    // |I| is within env of |I_0|" (main.tex, Implementation). The engine holds a tracked edge in
+    // the envelopes around the start of the boundaries whose labels it carries. So the rule holds
+    // at an edge of I with a label that no tracked edge off I carries, as every point of that
+    // boundary is in |I_0|, and at one between two triangles of I, where f = 0. Any other edge of I
+    // (I an intersection or a difference of tags) gets one more label, whose envelope is around the
+    // tracked edges of I_0. As 3D's.
+    {
+        const LabelId l_I = LabelId(m_tag_label_envelopes.size());
+        std::vector<char> off(l_I, 0); // per label: a tracked edge off I carries it
+        std::vector<Eigen::Vector2i> tube;
+        std::vector<Tuple> open;
+        for (const bool in_I : {false, true}) {
+            for (const Tuple& e : get_edges()) {
+                const size_t eid = e.eid(*this);
+                if (!m_edge_attribute[eid].m_is_surface_fs || edge_is_offset(eid)) continue;
+                if ((m_edge_extra[eid].label == 1) != in_I) continue;
+                const LabelIds& ls = m_edge_attribute[eid].labels();
+                if (!in_I) {
+                    for (const LabelId l : ls) off[l] = 1;
+                    continue;
+                }
+                tube.emplace_back(int(e.vid(*this)), int(e.switch_vertex(*this).vid(*this)));
+                const auto fs =
+                    get_incident_fids_for_edge(e.vid(*this), e.switch_vertex(*this).vid(*this));
+                if (std::any_of(ls.begin(), ls.end(), [&](const LabelId l) { return !off[l]; }) ||
+                    std::all_of(fs.begin(), fs.end(), [&](const size_t f) {
+                        return m_face_extra[f].label == 1;
+                    }))
+                    continue;
+                open.push_back(e);
+            }
+        }
+        if (!open.empty()) {
+            for (const Tuple& e : open) {
+                LabelIds ls = m_edge_attribute[e.eid(*this)].labels();
+                ls.insert(l_I);
+                set_held_labels(m_edge_attribute[e.eid(*this)], ls);
+                for (const size_t v : {e.vid(*this), e.switch_vertex(*this).vid(*this)})
+                    m_vertex_extra[v].m_boundary_labels.insert(l_I);
+            }
+            std::vector<Eigen::Vector2d> V(vert_capacity());
+            for (size_t i = 0; i < V.size(); ++i) V[i] = P(i);
+            std::vector<std::shared_ptr<Envelope>> members;
+            for (size_t l = 0; l < l_I; ++l) members.push_back(m_tag_label_envelopes.member(l));
+            members.push_back(std::make_shared<Envelope>(/*exact=*/true));
+            members.back()->init(V, tube, m_envelope_eps);
+            m_tag_label_envelopes.set(std::move(members));
+        }
+        logger().info(
+            "\t[grow] envelope of I: {} of its {} edges in a tube around I_0 of its own",
+            open.size(),
+            tube.size());
+    }
     assign_bands();
     std::string bands_str;
     for (size_t k = 0; nb > 1 && k < nb; ++k) {
@@ -2027,12 +2081,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         // counts after them left out).
         double t_passes = 0;
         // R3d, the smoothing pass: vertices moved, of them on the front, on a tracked curve, a
-        // tracked point; frozen (the domain wall, tracked points); refused by the side rule; the
+        // tracked point; frozen (the domain wall); refused by the side rule; the
         // engine's counts (smooth_vertex_2d()); front vertices off the level set by more than tol
         // before and after; seconds.
-        size_t d_moved = 0, d_moved_curve = 0, d_moved_point = 0, d_wall = 0, d_point = 0,
-               d_side = 0, d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0,
-               d_quality = 0, d_off_before = 0, d_off_after = 0;
+        size_t d_moved = 0, d_moved_curve = 0, d_moved_point = 0, d_wall = 0, d_side = 0,
+               d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0, d_quality = 0,
+               d_off_before = 0, d_off_after = 0;
         double t_smooth = 0;
         // The vertices R3d's rounding sweep rounded, and the un-rounded left after it; anchored
         // tracked points R3d gave a move.
@@ -2076,6 +2130,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // with v_l the volume of a ball of diameter l" (main.tex, sec:brief); "it restricts no split".
     // Why: a gap cut leaves such a simplex at s, each time smaller, and a collapse that undoes the
     // cut would let the two repeat for ever.
+    //
     // Whether triangle fid has such a simplex at the front vertex s. A simplex that contains s is
     // forbidden relative to s only by its tags (lem:cone). forb[m]: whether the face of s and of
     // the vertices of the bits of m is forbidden. As 3D's.
@@ -2120,8 +2175,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         return n;
     };
     // The operation under way, set by its hook before it: the vertices of the triangles it removes
-    // or moves, the one it removes (a collapse's), and the triangles counted at the others. A split
-    // has no such hook: psi_vs is empty.
+    // or moves, the vertex a collapse removes, and the triangles counted before it at front
+    // vertices among them. A split has no such hook: psi_vs is empty.
     std::vector<size_t> psi_vs;
     size_t psi_gone = size_t(-1);
     PsiCount psi_before;
@@ -2594,7 +2649,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // (the tubes read the tags as stored). The vertex rules read the grow loop's O (on_front(),
     // the labels) through m_t_ops_grow_smooth_role and m_t_ops_grow_side_ok, not the loop's
     // face-label sides, which miss O's one- and zero-dimensional parts:
-    //  - the domain wall frozen, and a tracked point with no anchor (below); a vertex of a
+    //  - the domain wall frozen; a tracked point moves inside its anchor's ball; a vertex of a
     //    tracked curve moves by the engine's held move, inside its tube (the per-tag tubes,
     //    eps), as in the old loop;
     //  - every other vertex, on the front or not, moves as one vertex: the rule on f at a vertex
@@ -2610,18 +2665,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     // box rule's sides (on_bbox_faces; smooth_before() refuses those vertices too). As 3D's.
     const auto feature_dim_v = [&](const size_t v) {
         return 2 - int(substructure_order_of_vertex(v));
-    };
-    // Whether v has a feature point anchor, the engine's ball (feature_point_ball_contains()). An
-    // anchored tracked point (stored order 2) off the wall and off the front moves as any vertex
-    // of its side: the engine's smoother holds it inside its anchor's ball
-    // (smoothing_position_is_allowed()). A tracked point with no anchor has no ball and stays
-    // frozen. As 3D's. MEASURED (against the freeze): 475 anchored tracked points given a move
-    // (summed over the rounds), 11 moved, every anchor keeping a vertex within its radius
-    // (feature_retention()); 6 outputs changed (dd_regions_contact, m6, plain_point, point,
-    // region, two_points), none in its rounds or its final worst AMIPS.
-    const auto anchored_v = [&](const size_t v) {
-        return m_track_feature_points &&
-               m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT;
     };
     // Log only: vert_capacity() where the last R3 started and ended (new vertices since).
     const auto r3d_smooth = [&](RemeshStats& rs) {
@@ -2646,11 +2689,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             const size_t v = t.vid(*this);
             was[v] = P(v);
             const bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
-            const int fd = feature_dim_v(v);
             if (wall) {
                 ++rs.d_wall;
-            } else if (fd == 0 && !anchored_v(v)) {
-                ++rs.d_point;
             } else {
                 // A smoothing move answers to the rules on smoothing moves of main.tex,
                 // Implementation (the rule on f below, the forbidden-face rule and the inversion
@@ -2659,7 +2699,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 role[v] = 1;
                 side[v] = inO_v(v) ? 1 : 0;
                 if (side[v]) f2_was[v] = f2(v);
-                rs.d_ball += fd == 0; // an anchored tracked point
+                rs.d_ball += feature_dim_v(v) == 0; // a tracked point, held in its anchor's ball
             }
         }
         m_t_ops_grow_smooth_role = [&](const size_t v) { // called where the move of v starts
@@ -2745,7 +2785,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         logger().info(
             "\t[grow] round {} (R3d): one smoothing pass, vertices moved {}, of "
             "them on the front 0, on a tracked curve {}, tracked points {}; frozen: "
-            "the domain wall {}, tracked points {}, front vertices on a curve 0; refused: the "
+            "the domain wall {}, front vertices on a curve 0; refused: the "
             "side of the level set {}, a "
             "front vertex newly breaking (C) 0, a front edge further outside delta +- tol than "
             "before the slide (change G') 0 positions (of them AMIPS moves of front vertices off "
@@ -2761,7 +2801,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             rs.d_moved_curve,
             rs.d_moved_point,
             rs.d_wall,
-            rs.d_point,
             rs.d_side,
             rs.d_accepted,
             rs.d_pre_inverted,

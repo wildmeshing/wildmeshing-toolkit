@@ -770,6 +770,22 @@ std::string TopoOffsetTetMesh::label_name(const size_t bit) const
     return t < labels.size() ? labels[t] : fmt::format("label bit {}", bit);
 }
 
+LabelIds TopoOffsetTetMesh::edge_tags_off_input() const
+{
+    // See the declaration.
+    LabelIds off;
+    for (const Tuple& e : get_edges()) {
+        const size_t eid = e.eid(*this);
+        if (m_edge_attribute[eid].label != 1) off.merge(m_edge_attribute[eid].feature_inputs);
+    }
+    return off;
+}
+
+bool TopoOffsetTetMesh::held_by_edge_tag(const LabelIds& tags, const LabelIds& off)
+{
+    return std::any_of(tags.begin(), tags.end(), [&](const LabelId t) { return !off.contains(t); });
+}
+
 void TopoOffsetTetMesh::hold_curves_and_points()
 {
     // See the declaration. As simwild after its insertion: the base's rule for which edges are
@@ -806,7 +822,10 @@ void TopoOffsetTetMesh::hold_curves_and_points()
     const int n_tags = int(m_feature_edge_names.size());
     // Per entry of offsets: an entry that selects an edge tag is held by the edge tags already;
     // the segments of every other (a tag expression's) are held here, but for those that are
-    // edges of an edge tag ("curve | other"), held as that tag's (m_phi_seg_held).
+    // edges of an edge tag inside the complex ("curve | other"), held as that tag's
+    // (m_phi_seg_held). A tag with an edge off the complex does not hold the complex within the
+    // tube of its own start: "every point of |I| is within env of |I_0|" (main.tex,
+    // Implementation).
     const auto expression_entry = [&](const size_t k) {
         return k >= m_offset_edge_tag.size() || !m_offset_edge_tag[k];
     };
@@ -820,8 +839,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         return expression_entry(row_entry(k)) &&
                !(size_t(k) < m_phi_seg_held.size() && m_phi_seg_held[size_t(k)]);
     };
-    for (int k = 0; k < m_phi_E.rows(); ++k)
-        expression_curve = expression_curve || (offset_curves(row_entry(k)) && own_segment(k));
+    for (int k = 0; k < m_phi_E.rows(); ++k) expression_curve = expression_curve || own_segment(k);
     if (expression_curve) {
         std::map<int, size_t> vertex_of; // m_phi_V row -> input.edge_vertices
         const auto vertex = [&](const int v) {
@@ -830,7 +848,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
             return it->second;
         };
         for (int k = 0; k < m_phi_E.rows(); ++k) {
-            if (!offset_curves(row_entry(k)) || !own_segment(k)) continue;
+            if (!own_segment(k)) continue;
             input.edges.push_back({{vertex(m_phi_E(k, 0)), vertex(m_phi_E(k, 1))}});
             input.edge_input.push_back(n_tags);
         }
@@ -854,12 +872,22 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         utils::EmbedFeaturesResult placed;
         placed.edge_tiling.resize(input.edges.size());
         std::vector<int64_t> ids;
+        const LabelIds off = edge_tags_off_input();
+        // The complex's segments (m_phi_E) are its edges on none of its faces, also where the
+        // complex has faces elsewhere.
+        std::vector<char> on_face(6 * tet_capacity(), 0);
+        for (const Tuple& f : get_faces()) {
+            if (m_face_extra[f.fid(*this)].label != 1) continue;
+            const Tuple f2 = f.switch_edge(*this);
+            const Tuple f3 = f.switch_vertex(*this).switch_edge(*this);
+            for (const Tuple& e : {f, f2, f3}) on_face[e.eid(*this)] = 1;
+        }
         for (const Tuple& e : get_edges()) {
             const size_t eid = e.eid(*this);
             LabelIds bits = m_edge_attribute[eid].feature_inputs;
             const size_t u = e.vid(*this), v = e.switch_vertex(*this).vid(*this);
-            if (expression_curve && bits.none() && m_edge_attribute[eid].label == 1 &&
-                offset_curves(offset_of(u)) && expression_entry(offset_of(u)))
+            if (expression_curve && !held_by_edge_tag(bits, off) &&
+                m_edge_attribute[eid].label == 1 && !on_face[eid] && expression_entry(offset_of(u)))
                 bits.insert(LabelId(n_tags));
             if (bits.none()) continue;
             const Vector3d& pu = m_vertex_attribute[u].m_posf;
@@ -939,7 +967,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
     }
     m_input_point_labels = point_labels;
     size_t n_anchors = anchor_feature_points(point_vids, order2_eps, feature_eps);
-    if (m_phi_F.rows() == 0 || m_offset_params.offsets.size() > 1) {
+    {
         // A complex's isolated points, its vertices on none of its edges, that are no input
         // point: a tag expression's, this mesh's as an expression curve is, which a reference has
         // no point for. Anchored where they are, at an input point's radius.
@@ -951,7 +979,6 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         for (const Tuple& t : get_vertices()) {
             const size_t vid = t.vid(*this);
             if (m_vertex_extra[vid].label != 1 || on_edge[vid] || is_input_point[vid]) continue;
-            if (!offset_curves(offset_of(vid))) continue;
             enable_feature_point_tracking();
             double r = feature_eps;
             if (vertex_has_edge_of_kind(vid, FeatureEdgeAttributes::order2)) {
@@ -2166,13 +2193,14 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     m_phi_P = P_phi;
     m_phi_seg_region = phi_seg_region;
     m_phi_face_region = phi_face_region;
-    // The segments that are edges of an input's edge tag, which the edge tags hold whether or not
-    // an expression selects them (hold_curves_and_points()).
+    // The segments that are edges of an input's edge tag that lies in the complex, which the edge
+    // tags hold whether or not an expression selects them (hold_curves_and_points()).
     {
         // by mesh vertices: a row's is row_vid's, whichever entry's copy it is
         std::set<std::pair<size_t, size_t>> tagged;
+        const LabelIds off = edge_tags_off_input();
         for (const Tuple& e : edges) {
-            if (m_edge_attribute[e.eid(*this)].feature_inputs.none()) continue;
+            if (!held_by_edge_tag(m_edge_attribute[e.eid(*this)].feature_inputs, off)) continue;
             const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
             tagged.emplace(std::min(a, b), std::max(a, b));
         }
