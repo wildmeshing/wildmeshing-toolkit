@@ -3668,11 +3668,6 @@ public:
     bool m_t_ops_grow_checked = false;
     size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
     std::function<bool(size_t, const Vector3d&)> m_t_ops_grow_side_ok;
-    /// Task E2 (12-21), WMTK_GROW_ENERGY=all (TOpsGrow3d.cpp): R3d's level-set slide hands the
-    /// band term's change of its try (band_swept_change()) to the grow loop's after-check, which
-    /// refuses the try when it is positive, as its last refusal.
-    bool m_ge_slide_pending = false;
-    double m_ge_slide_dB = 0.;
     /// EXPERIMENTAL_t_ops_grow, its length collapses (R3b, TOpsGrow3d.cpp):
     /// set around each substructure_link_condition() it asks, null elsewhere. The substructure the
     /// condition reads in place of the tracked faces: m_t_ops_grow_sub(2, f) is 1 if face f

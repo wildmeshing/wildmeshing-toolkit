@@ -1094,8 +1094,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return false;
     };
-    // The cuts are made in passes per offset step (cu_star()), and lem:steps-fair proves that order
-    // fair.
+    // The cuts are made in passes per offset growth operation (cu_star()), and lem:steps-fair
+    // proves that order fair.
     if ((nb != 1))
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules needs WMTK_GROW_CUT=sheet (its tau and "
@@ -1745,23 +1745,24 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (REVIEW 4, point 4). Take: D u P must pass (D the link triangles of the solid tets at s, P
     // those of the tets to be claimed). Release: the mirror, with U (the link triangles of the open
     // tets at s) and the mirrored forbidden rule. MEASURED (Task A2, 26 runs): every place where
-    // the band touches itself at the end was made by a change that fails this test. Rules 1 and 2
-    // as the manuscript states them (Uday 12-23): Rule A above (purity, Rule 1), rule B (disc),
-    // Rule 2 (links, Task LK1 below, which replaces the disc test wherever it decides), Rule 2 at
-    // the lower-dimensional part of I and the gap cut on simplices of every dimension. "The
-    // topological offset does not use the option of partial operations (Implementation): each claim
-    // and each give-up of the offset step is made in full or not at all" (main.tex, sec:offset): a
-    // refused set changes nothing. As 2D's. Task LK1 (12-22): claims and give-ups decided by
-    // main.tex's Rule 1 (purity), Rule 2 (links) and the meeting set (the comment at LkOver below),
-    // for any input I (the comment at lk_low_f() below); the gap cut on simplices of every
-    // dimension (the comment at Breaking in the take).
+    // the band touches itself at the end was made by a change that fails this test. Rule 1
+    // and the manifold rule as the manuscript states them (Uday 12-23): Rule A above (purity, Rule
+    // 1), rule B (disc), the manifold rule (links, Task LK1 below, which replaces the disc test
+    // wherever it decides), the manifold rule at the lower-dimensional part of I and the gap cut on
+    // simplices of every dimension. "The topological offset does not use the option of partial
+    // operations (Implementation): each claim and each give-up of the offset growth operation is
+    // made in full or not at all" (main.tex, sec:offset): a refused set changes nothing. As 2D's.
+    // Task LK1 (12-22): claims and give-ups decided by main.tex's Rule 1 (purity), its manifold
+    // rule (links) and the meeting set (the comment at LkOver below), for any input I (the comment
+    // at lk_low_f() below); the gap cut on simplices of every dimension (the comment at Breaking in
+    // the take).
     logger().info(
         "\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1), WMTK_GROW_GAP_GIVEUP 0");
-    // over the run, [0] claims, [1] give-ups: operations refused by Rule 2 at an edge with both
-    // ends in I_{<k}
+    // over the run, [0] claims, [1] give-ups: operations refused by the manifold rule at an edge
+    // with both ends in I_{<k}
     std::array<size_t, 2> lk_edge_n{};
-    // per round, [0] claims, [1] give-ups: refused by Rule 2 at s; by Rule 2 at another vertex of C
-    // only; by the meeting set only
+    // per round, [0] claims, [1] give-ups: refused by the manifold rule at s; by the manifold rule
+    // at another vertex of C only; by the meeting set only
     std::array<size_t, 2> lk_r2s{}, lk_r2o{}, lk_meet{};
     size_t lk_lines = 0; // refusal lines printed this round (first 40)
     const auto lk_cur_t = [&](const size_t t) { return m_tet_attribute[t].label; };
@@ -1771,15 +1772,15 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Task LK1 (12-22): the local growth operation of main.tex section 4.1 (growth in one
     // dimension, g = k = 3). S and L are O before and after the operation, S the smaller (claim: S
     // before; give-up: S after); C = the changed tets with their faces. An operation is made only
-    // if Rule 1 (purity) holds after it, Rule 2 (links) holds at every vertex of C in S and in L,
-    // and, unless O may touch itself, C n S is contractible (the meeting set, Theorem 3: then S in
-    // L is a homotopy equivalence). The tests read two states: the current labels, and an overlay
-    // of the changed labels on them (LkOver); nothing is written before the decision, and the write
-    // applies the overlay that was tested. Why: the give-up of the base code tests the open side W
-    // with "W outside its closed star at s is forbidden", the front clause removed from main.tex on
-    // 12-22 (gk_mirror.review.txt); it accepts a give-up that leaves a point of I apart from the
-    // rest of O (2D: I = {p}, O = (p,a,b) + (a,b,c), give up (p,a,b) at p), which the meeting set
-    // refuses.
+    // if Rule 1 (purity) holds after it, the manifold rule (links) holds at every vertex of C in S
+    // and in L, and, unless O may touch itself, C n S is contractible (the meeting set, Theorem 3:
+    // then S in L is a homotopy equivalence). The tests read two states: the current labels, and an
+    // overlay of the changed labels on them (LkOver); nothing is written before the decision, and
+    // the write applies the overlay that was tested. Why: the give-up of the base code tests the
+    // open side W with "W outside its closed star at s is forbidden", the front clause removed from
+    // main.tex on 12-22 (gk_mirror.review.txt); it accepts a give-up that leaves a point of I apart
+    // from the rest of O (2D: I = {p}, O = (p,a,b) + (a,b,c), give up (p,a,b) at p), which the
+    // meeting set refuses.
     struct LkOver
     {
         std::map<size_t, int> t; // tet id -> label
@@ -1804,22 +1805,22 @@ void TopoOffsetTetMesh::t_ops_grow()
         return it != ov.v.end() ? it->second : lk_cur_v(v);
     };
     // I_{<k} (main.tex, sec:onedim; k = 3): the edges and triangles of I in no tet of I, with their
-    // faces; a point of I on no edge of I is not in it. Rules 1 and 2 for any input I: Rule 1,
-    // every simplex of O is a face of a tet of O or a simplex of I, and a give-up never removes a
-    // simplex of I (label 1; lk_after_giveup()). Rule 2 (thm:manifold), in S and in L, at every
-    // vertex and edge tau of C: tau not in I_{<k}, Lk_{O_k}(tau), read from the tets of O alone, is
-    // a ball, a sphere, or empty; tau in I_{<k}, no test, because for k = d the condition there
-    // (the link embeds in the sphere) always holds. An edge is tested only when both its ends are
-    // in I_{<k}: at any other edge the test at an end decides. Failure that motivated it: the rule
-    // without it reads the edges and triangles of a curve or surface of I as part of Lk_O(v), so it
-    // refused every claim there, already in S. MEASURED (12-22, the 9-case subset): the 6 cases
-    // whose I is a curve or a surface claimed nothing in 30 rounds. I_{<k} is not stored. It is
-    // read from label 1, which is set once from the input and which every operation keeps on the
-    // image of I: a split gives each new simplex the label of the open simplex it lies in; a claim
-    // and a give-up write no label 1 and change none; a swap keeps the labels of the old faces and
-    // edges it keeps, and a flip of two faces of I gives the new two label 1; a collapse gives
-    // merged simplices label 1 if either had it (closed_label()), and moves I only along itself.
-    // lk_low_state() checks its topology each round (log only).
+    // faces; a point of I on no edge of I is not in it. Rule 1 and the manifold rule for any input
+    // I: Rule 1, every simplex of O is a face of a tet of O or a simplex of I, and a give-up never
+    // removes a simplex of I (label 1; lk_after_giveup()). The manifold rule (thm:manifold), in S
+    // and in L, at every vertex and edge tau of C: tau not in I_{<k}, Lk_{O_k}(tau), read from the
+    // tets of O alone, is a ball, a sphere, or empty; tau in I_{<k}, no test, because for k = d the
+    // condition there (the link embeds in the sphere) always holds. An edge is tested only when
+    // both its ends are in I_{<k}: at any other edge the test at an end decides. Failure that
+    // motivated it: the rule without it reads the edges and triangles of a curve or surface of I as
+    // part of Lk_O(v), so it refused every claim there, already in S. MEASURED (12-22, the 9-case
+    // subset): the 6 cases whose I is a curve or a surface claimed nothing in 30 rounds. I_{<k} is
+    // not stored. It is read from label 1, which is set once from the input and which every
+    // operation keeps on the image of I: a split gives each new simplex the label of the open
+    // simplex it lies in; a claim and a give-up write no label 1 and change none; a swap keeps the
+    // labels of the old faces and edges it keeps, and a flip of two faces of I gives the new two
+    // label 1; a collapse gives merged simplices label 1 if either had it (closed_label()), and
+    // moves I only along itself. lk_low_state() checks its topology each round (log only).
     const auto lk_low_f = [&](const F3& f) {
         if (lk_cur_f(f) != 1) return false;
         for (const size_t t : tids_at_face(f))
@@ -1847,13 +1848,13 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (lk_low_e(ekey(v, y))) return true;
         return false;
     };
-    // Rule 2 (links) at v in the state ov: Lk_O(v), the simplices of the link of v that span with v
-    // a simplex of O, is a 2-ball, a 2-sphere, or empty, and empty only if v is not in O or is a
-    // point of I (label 1) in no tet of O. X = the link triangles of the tets of O at v; a labelled
-    // edge (v, y) or face (v, a, b) whose link simplex is not a face of a triangle of X makes
-    // Lk_O(v) not pure, so neither a ball nor a sphere. Else X must have one fan at each of its
-    // vertices (joined through edges at that vertex), be connected through edges, and have V - E +
-    // F = 1 or 2: X lies in Lk(v), a 2-sphere (v is interior to Omega; else it throws), and a
+    // The manifold rule (links) at v in the state ov: Lk_O(v), the simplices of the link of v that
+    // span with v a simplex of O, is a 2-ball, a 2-sphere, or empty, and empty only if v is not in
+    // O or is a point of I (label 1) in no tet of O. X = the link triangles of the tets of O at v;
+    // a labelled edge (v, y) or face (v, a, b) whose link simplex is not a face of a triangle of X
+    // makes Lk_O(v) not pure, so neither a ball nor a sphere. Else X must have one fan at each of
+    // its vertices (joined through edges at that vertex), be connected through edges, and have V -
+    // E + F = 1 or 2: X lies in Lk(v), a 2-sphere (v is interior to Omega; else it throws), and a
     // connected planar surface has V - E + F = 2 minus its number of boundary circles. Reads the
     // star of v only. lk_shape(), on X alone (Lk_{O_k}(v)): 0 empty, 1 a 2-ball or a 2-sphere, 2
     // neither. lk_links_ok() reads X alone and passes at I_{<k}.
@@ -1922,7 +1923,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     const auto lk_links_ok = [&](const size_t v, const LkOver& ov) {
         return lk_low_v(v) || lk_shape(v, ov) != 2;
     };
-    // Rule 2 (links) at an edge e in the state ov: Lk_{O_k}(e), the edges
+    // The manifold rule (links) at an edge e in the state ov: Lk_{O_k}(e), the edges
     // opposite e in the tets of O at e, is an arc, a circle, or empty. It lies in Lk(e), an arc or
     // a circle, so it is one iff it is connected: the tets joined through the faces at e.
     // Failure that motivated it: I = a tet (u,w,p,q) and a curve edge at u and one at w; the claim
@@ -2064,8 +2065,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         return ov;
     };
     // The operation at s that claims or gives up the tets T, in full or not at all: why 0 made
-    // (after: the state after it), 1 refused by Rule 2 at s, 2 by Rule 2 at another vertex of C
-    // only, 3 by the meeting set. edge: Rule 2 refused at an edge with both ends in I_{<k} (why 2).
+    // (after: the state after it), 1 refused by the manifold rule at s, 2 by the manifold rule at
+    // another vertex of C only, 3 by the meeting set. edge: the manifold rule refused at an edge
+    // with both ends in I_{<k} (why 2).
     struct LkRes
     {
         int why = 0;
@@ -2077,10 +2079,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         [&](const size_t s, const std::vector<size_t>& T, const bool is_claim, const bool self) {
             LkRes r;
             r.after = is_claim ? lk_after_claim(T) : lk_after_giveup(T);
-            // Rule 2: "An operation at s is made only if, after it, ... Rule 2 reads only the state
-            // after the operation, so it is the same for claims and give-ups" (main.tex,
-            // sec:onedim). The state before is not read; the meeting set is taken in the smaller
-            // state.
+            // The manifold rule: "An operation at s is made only if, after it, ... The manifold
+            // rule reads only the state after the operation, so it is the same for claims and
+            // give-ups" (main.tex, sec:onedim). The state before is not read; the meeting set is
+            // taken in the smaller state.
             const LkOver& Av = r.after;
             if (!lk_links_ok(s, Av)) {
                 r.why = 1;
@@ -2117,8 +2119,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Task LK1, log only: the inputs outside main.tex section 4.1's premise (I = tets with their
     // faces, and points), counted on the labels at the start of Growth (O = I here): faces and
     // edges of label 1 in no tet of label 1; vertices of label 1 in no tet of label 1 (points of I,
-    // or vertices of such faces and edges); vertices of label 1 where Rule 2 (links) fails. No
-    // special case follows from them: the rule decides as written.
+    // or vertices of such faces and edges); vertices of label 1 where the manifold rule (links)
+    // fails. No special case follows from them: the rule decides as written.
     {
         size_t nf = 0, ne = 0, nv_pt = 0, nv_low = 0, nv_bad = 0, nv1 = 0;
         const auto any1 = [&](const std::vector<size_t>& ts) {
@@ -2146,7 +2148,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             "\t[grow] LINKS setup (start of Growth): vertices of label 1 {}; outside section 4.1's "
             "premise: faces of label 1 in no tet of label 1 {}, edges {}, vertices of label 1 in "
             "no tet of label 1 with a labelled edge {}; points of I {}; vertices of label 1 where "
-            "Rule 2 (links) fails {}",
+            "the manifold rule (links) fails {}",
             nv1,
             nf,
             ne,
@@ -2166,8 +2168,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 side == 0 ? "claim" : "give-up",
                 s,
                 n,
-                w.why == 1 ? "Rule 2 (links) at s"
-                           : (w.why == 2 ? "Rule 2 (links) at another vertex" : "the meeting set"),
+                w.why == 1 ? "the manifold rule (links) at s"
+                           : (w.why == 2 ? "the manifold rule (links) at another vertex"
+                                         : "the meeting set"),
                 w.betti[0],
                 w.betti[1],
                 w.betti[2]);
@@ -2368,15 +2371,15 @@ void TopoOffsetTetMesh::t_ops_grow()
         set_exact_vertex_position(m, q);
         return m;
     };
-    // The cut of the offset step at s; the cuts made. main.tex, sec:offset, Cut: "It cuts the
-    // faces of dimension 1 to d - 1 of the d-simplices at s and of the d-simplices at the vertices
-    // that its cuts made, whether in O or not, by the cut rules below, in passes: each pass lists,
-    // at its start and lower dimensions first, the faces to which a rule applies while the same
-    // rule applies to none of their faces, and cuts each that is still in the mesh; the passes
-    // repeat until no rule applies to such a face." cu_tri() applies a rule to a triangle only
-    // when the same rule applies to none of its edges. A face listed at a pass's start and still in
-    // the mesh is unchanged, so the rule still applies when it is cut. As 2D's cr_at(). after(m)
-    // runs after each split; true ends the step (ended).
+    // The cut of the offset growth operation at s; the cuts made. main.tex, sec:offset, Cut: "It
+    // cuts the faces of dimension 1 to d - 1 of the d-simplices at s and of the d-simplices at the
+    // vertices that its cuts made, whether in O or not, by the cut rules below, in passes: each
+    // pass lists, at its start and lower dimensions first, the faces to which a rule applies while
+    // the same rule applies to none of their faces, and cuts each that is still in the mesh; the
+    // passes repeat until no rule applies to such a face." cu_tri() applies a rule to a triangle
+    // only when the same rule applies to none of its edges. A face listed at a pass's start and
+    // still in the mesh is unchanged, so the rule still applies when it is cut. As 2D's cr_at().
+    // after(m) runs after each split; true ends the step (ended).
     const auto cu_star =
         [&](const size_t s, const std::function<bool(size_t)>& after, bool& ended) -> size_t {
         std::vector<size_t> at{s}; // s and the vertices that the step's cuts made
@@ -2680,9 +2683,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         // own only where its tracked feature has its dimension, a tet (always in a region), a face
         // of a surface, an edge of a curve; every other simplex joins only as a face of a claimed
         // one, and a vertex is never claimed alone.
-        // The offset step "at a vertex s where the pre-condition holds" cuts first, also at a
-        // beyond s; it claims only "if s is not beyond" (main.tex, sec:offset): cand is empty at a
-        // beyond s, and the give-up below follows the cuts.
+        // The offset growth operation "at a vertex s where the pre-condition holds" cuts first,
+        // also at a beyond s; it claims only "if s is not beyond" (main.tex, sec:offset): cand is
+        // empty at a beyond s, and the give-up below follows the cuts.
         {
             for (size_t pass = 1;; ++pass) {
                 std::vector<std::vector<size_t>> cand;
@@ -2738,8 +2741,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                 break;
             }
         }
-        // Rule 2 (links) at every vertex of C after the claim, and the meeting set unless the band
-        // may touch itself (lk_decide()): the claim is made in full or not at all.
+        // The manifold rule (links) at every vertex of C after the claim, and the meeting set
+        // unless the band may touch itself (lk_decide()): the claim is made in full or not at all.
         std::vector<size_t> Pt;
         for (const auto& t : C)
             if (t.size() == 4) Pt.push_back(tid_of({{t[0], t[1], t[2], t[3]}}));
@@ -2748,10 +2751,10 @@ void TopoOffsetTetMesh::t_ops_grow()
             lk_note(0, s, r, Pt.size());
             if (r.why != 0) C.clear();
         }
-        // Give up: "If s is beyond, it gives up, if this is allowed and satisfies Rule 2, all
-        // d-simplices of GD(s) at s that are in O" (main.tex, sec:offset), after the cuts above;
-        // Definition (purity): a give-up "removes from T k-simplices of GD(s) that contain s and
-        // are not in I". Made in full or not at all; the writes are exactly the tested state
+        // Give up: "If s is beyond, it gives up, if this is allowed and satisfies the manifold
+        // rule, all d-simplices of GD(s) at s that are in O" (main.tex, sec:offset), after the cuts
+        // above; Definition (purity): a give-up "removes from T k-simplices of GD(s) that contain s
+        // and are not in I". Made in full or not at all; the writes are exactly the tested state
         // (lk_after_giveup()): the tets, and the simplices of O on them that no tet of O contains
         // after it, leave O.
         if (!within(s)) {
@@ -3084,9 +3087,9 @@ void TopoOffsetTetMesh::t_ops_grow()
         // curve or surface, tracked points; frozen (the domain wall); refused by
         // the side rule; the engine's counts; front vertices off the level set by more than tol
         // before and after.
-        size_t d_moved = 0, d_moved_feature = 0, d_moved_point = 0, d_wall = 0, d_side = 0,
-               d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0, d_quality = 0,
-               d_off_before = 0, d_off_after = 0;
+        size_t d_moved = 0, d_moved_front = 0, d_moved_feature = 0, d_moved_point = 0, d_wall = 0,
+               d_side = 0, d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0,
+               d_quality = 0, d_off_before = 0, d_off_after = 0;
         double t_smooth = 0;
         // The vertices R3d's rounding sweep rounded, and the un-rounded left after it; anchored
         // tracked points R3d gave a move.
@@ -3935,6 +3938,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             const size_t v = t.vid(*this);
             if (v >= nv || P(v) == was[v]) continue;
             ++rs.d_moved;
+            rs.d_moved_front += on_front(v);
             const int fd = feature_dim_v(v);
             rs.d_moved_feature += fd == 1 || fd == 2;
             rs.d_moved_point += fd == 0;
@@ -3943,7 +3947,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.t_smooth = elapsed() - t0;
         logger().info(
             "\t[grow] round {} (R3d): one smoothing pass, vertices moved {}, of "
-            "them on the front 0, on a tracked curve or surface {}, tracked points {}; frozen: "
+            "them on the front {}, on a tracked curve or surface {}, tracked points {}; frozen: "
             "the domain wall {}, front vertices on a curve or a surface 0; "
             "refused: the side of the level set {}, a front vertex newly breaking (C) 0, a front "
             "face further outside delta +- tol than before the slide (change G') 0 positions (of "
@@ -3955,6 +3959,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             "R3d {:.3f} s",
             round,
             rs.d_moved,
+            rs.d_moved_front,
             rs.d_moved_feature,
             rs.d_moved_point,
             rs.d_wall,
@@ -4413,8 +4418,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                     const size_t s = queue1.begin()->second;
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
-                    // A beyond front vertex is taken as every other: the offset step at it cuts,
-                    // then gives up (take()).
+                    // A beyond front vertex is taken as every other: the offset growth operation at
+                    // it cuts, then gives up (take()).
                     if (take_no_split(s)) {
                         ++q1_takes;
                         q1_after_q2 += q2_takes > 0;
@@ -4895,9 +4900,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             dinv);
     }
     // Log only: where O touches itself at the end (main.tex, sec:onedim, Touches): Lk_{O_k}(x) not
-    // empty and neither a 2-ball nor a 2-sphere; by Rule 2 only at vertices of I_{<k}. A forbidden
-    // simplex in the star of x: x, an edge, a face or a tet at x that a tag forbids to x's band.
-    // And whether each vertex of I_{<k} has its whole star in O.
+    // empty and neither a 2-ball nor a 2-sphere; by the manifold rule only at vertices of I_{<k}. A
+    // forbidden simplex in the star of x: x, an edge, a face or a tet at x that a tag forbids to
+    // x's band. And whether each vertex of I_{<k} has its whole star in O.
     {
         const auto forb_in_star = [&](const size_t x) {
             const int k = std::max(band_v(x), 0);
@@ -4974,8 +4979,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             low1.area,
             lk_low_bad);
         logger().info(
-            "\t[grow] LINKS run: refused by Rule 2 (links) at an edge with both ends in I_{{<k}}: "
-            "claims {}, give-ups {}",
+            "\t[grow] LINKS run: refused by the manifold rule (links) at an edge with both ends in "
+            "I_{{<k}}: claims {}, give-ups {}",
             lk_edge_n[0],
             lk_edge_n[1]);
     }

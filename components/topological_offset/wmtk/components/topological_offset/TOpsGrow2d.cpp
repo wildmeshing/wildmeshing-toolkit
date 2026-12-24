@@ -567,8 +567,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         return std::vector<size_t>(ring.begin(), ring.end());
     };
 
-    // Task A2 (12-23): the cuts are made in passes per offset step (cr_at(), before the take), and
-    // lem:steps-fair proves that order fair.
+    // Task A2 (12-23): the cuts are made in passes per offset growth operation (cr_at(), before the
+    // take), and lem:steps-fair proves that order fair.
     const auto cf_edges_at = [&](const size_t v) { // the edges of the triangles at v
         std::set<std::array<size_t, 2>> es;
         for (const size_t f : get_one_ring_fids_for_vertex(v)) {
@@ -1135,8 +1135,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         // the edges and vertices give-ups removed.
         size_t gd_drop_e = 0, gd_drop_v = 0;
         // Task LINKS2D, log only: per side, [0] claims, [1] give-ups. lk_op:
-        // operations tested; made; refused by Rule 2 (links) at s; by Rule 2 at another vertex of
-        // C only; by the meeting set only.
+        // operations tested; made; refused by the manifold rule (links) at s; by the manifold rule
+        // at another vertex of C only; by the meeting set only.
         std::array<std::array<size_t, 5>, 2> lk_op{};
         size_t cr_cuts = 0; // Task A2: the cut rules' splits (cr_at())
         size_t splits() const { return split_e + cuts + cr_cuts; }
@@ -1176,10 +1176,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     // edge of O, as 3D's), tracked ones included: no skip by feature dimension (3D's committed skip
     // of feature_dim <= 2 is being removed there too). Label 1 (I) is never touched. Why: the claim
     // rule of 12-13 (DESIGN.md row 31) claims curve edges alone, so O contains edges that are faces
-    // of no triangle of O, and Rule 2 below cannot hold at a front vertex on such an edge
-    // (CONTEXT_growth_rules_for_codim.md, section 5).
+    // of no triangle of O, and the manifold rule below cannot hold at a front vertex on such an
+    // edge (CONTEXT_growth_rules_for_codim.md, section 5).
     //
-    // Rule 2 (ball): a local growth operation at s is made only if, after it,
+    // The manifold rule (ball): a local growth operation at s is made only if, after it,
     // Lk_O(s) is one arc or the whole link. L, the link of s: one edge per triangle at s, the edge
     // opposite s. L is a circle, as "every simplex of O is interior to Omega" (main.tex, sec:input;
     // the setup's refusal above): a vertex on the boundary of the domain throws. Lk_O(s): the link
@@ -1231,7 +1231,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (size_t i = 0; i < T.size(); ++i) n += r(i) == i;
         return n == 1;
     };
-    // Rule 2 (ball), the arc test: X a subset of A (A: all of L)
+    // The manifold rule (ball), the arc test: X a subset of A (A: all of L)
     const auto gd_arc = [&](const std::set<GdE>& X, const std::set<GdE>& A) {
         if (X.size() == A.size()) return true;
         if (X.empty()) return false;
@@ -1241,14 +1241,14 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (!X.count(e)) cv.push_back(e);
         return gd_conn(xv) && gd_conn(cv);
     };
-    // Task LINKS2D (12-22): the manuscript's Rule 2 (links) and meeting set
+    // Task LINKS2D (12-22): the manuscript's manifold rule (links) and meeting set
     // (main.tex, sec:onedim and thm:meeting) on every local growth operation, claim or give-up.
     // S and L are O before and after the operation, S the smaller (claim: S before; give-up: S
     // after); C the changed triangles with their faces. The operation is made only if
-    //  - Rule 2 (links): in S and in L, for every vertex v of C, Lk_O(v) is an arc, the whole
-    //    circle, or empty, and empty only if v is not in O or is a point of I in no triangle of O.
-    //    Lk_O(v) holds the link edges of the triangles of O at v and every vertex x with the edge
-    //    (v, x) in O; such an x in no link edge (an edge of O in no triangle of O) is a point,
+    //  - the manifold rule (links): in S and in L, for every vertex v of C, Lk_O(v) is an arc, the
+    //    whole circle, or empty, and empty only if v is not in O or is a point of I in no triangle
+    //    of O. Lk_O(v) holds the link edges of the triangles of O at v and every vertex x with the
+    //    edge (v, x) in O; such an x in no link edge (an edge of O in no triangle of O) is a point,
     //    which is not a 1-ball: the rule refuses. Failure that motivated it: a give-up at s
     //    that passes at s and turns the link of another vertex into two arcs (a strip one
     //    triangle thick, give up (0,0),(1,0),(0,1) at s = (0,0): the link of (0,1) splits).
@@ -1258,13 +1258,13 @@ void TopoOffsetTriMesh::t_ops_grow()
     //    V - E = 1. Failure that motivated it: the give-up of the two triangles on the edge from s
     //    across that strip splits O while every link stays an arc.
     // The full test runs on every operation, claims included (no shortcut at s: it is exact only
-    // when O satisfies Rule 2 everywhere before, which inputs with curves of I break). The test
-    // reads the two states only; the state after is an overlay of the changed labels on the
-    // current ones (LkState), and what is written is exactly that state. Lk_O(v) for v != s
+    // when O satisfies the manifold rule everywhere before, which inputs with curves of I break).
+    // The test reads the two states only; the state after is an overlay of the changed labels on
+    // the current ones (LkState), and what is written is exactly that state. Lk_O(v) for v != s
     // reads Cl St(v), one ring outside Cl St(s), and writes nothing there.
     // "The topological offset does not use the option of partial operations (Implementation): each
-    // claim and each give-up of the offset step is made in full or not at all" (main.tex,
-    // sec:offset): a refused set changes nothing.
+    // claim and each give-up of the offset growth operation is made in full or not at all"
+    // (main.tex, sec:offset): a refused set changes nothing.
     logger().info("\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1)");
     const auto low_e = [&](const size_t a, const size_t b) {
         if (m_edge_extra[eid_of(a, b)].label != 1) return false;
@@ -1306,8 +1306,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return X.empty() ? 0 : gd_arc(X, A) ? 1 : 2;
     };
-    // Rule 2 (links) at v in state o: Lk_{O_k}(v) is empty, an arc or the circle; every vertex of
-    // I_{<k} passes.
+    // The manifold rule (links) at v in state o: Lk_{O_k}(v) is empty, an arc or the circle; every
+    // vertex of I_{<k} passes.
     const auto lk_rule2 = [&](const LkState& o, const size_t v) {
         return low_v(v) || lk_shape(o, v) != 2;
     };
@@ -1403,8 +1403,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     // The operation at s that claims or gives up the triangles T, in full or not at all: true if it
     // is made, with o the state after it (o is empty before: the labels as they are). Counts into
-    // side j of st (0 claim, 1 give-up): refused by Rule 2 (links) at s, by Rule 2 at another
-    // vertex of C only, by the meeting set only (tested only when O may not touch itself).
+    // side j of st (0 claim, 1 give-up): refused by the manifold rule (links) at s, by the manifold
+    // rule at another vertex of C only, by the meeting set only (tested only when O may not touch
+    // itself).
     const auto lk_operation = [&](const size_t s,
                                   const std::vector<size_t>& T,
                                   const bool claim,
@@ -1415,9 +1416,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         auto& c = st.lk_op[j];
         ++c[0];
         const LkState after = lk_after(s, T, claim);
-        // Rule 2: "An operation at s is made only if, after it, ... Rule 2 reads only the state
-        // after the operation, so it is the same for claims and give-ups" (main.tex, sec:onedim).
-        // The state before is not read; the meeting set is taken in the smaller state.
+        // The manifold rule: "An operation at s is made only if, after it, ... The manifold rule
+        // reads only the state after the operation, so it is the same for claims and give-ups"
+        // (main.tex, sec:onedim). The state before is not read; the meeting set is taken in the
+        // smaller state.
         const auto refused = [&]() -> size_t {
             if (!lk_rule2(after, s)) return 2;
             std::set<size_t> vs;
@@ -1513,14 +1515,14 @@ void TopoOffsetTriMesh::t_ops_grow()
                                                  ->t;
         split_mid(e[0], e[1], from_a);
     };
-    // The cut of the offset step at s; the cuts made. main.tex, sec:offset, Cut: "It cuts the
-    // faces of dimension 1 to d - 1 of the d-simplices at s and of the d-simplices at the vertices
-    // that its cuts made, whether in O or not, by the cut rules below, in passes: each pass lists,
-    // at its start and lower dimensions first, the faces to which a rule applies while the same
-    // rule applies to none of their faces, and cuts each that is still in the mesh; the passes
-    // repeat until no rule applies to such a face." For d = 2 the faces are the edges, whose own
-    // faces are vertices, to which no rule applies. An edge listed at a pass's start and still in
-    // the mesh is unchanged, so the rule still applies when it is cut.
+    // The cut of the offset growth operation at s; the cuts made. main.tex, sec:offset, Cut: "It
+    // cuts the faces of dimension 1 to d - 1 of the d-simplices at s and of the d-simplices at the
+    // vertices that its cuts made, whether in O or not, by the cut rules below, in passes: each
+    // pass lists, at its start and lower dimensions first, the faces to which a rule applies while
+    // the same rule applies to none of their faces, and cuts each that is still in the mesh; the
+    // passes repeat until no rule applies to such a face." For d = 2 the faces are the edges, whose
+    // own faces are vertices, to which no rule applies. An edge listed at a pass's start and still
+    // in the mesh is unchanged, so the rule still applies when it is cut.
     const auto cr_at = [&](const size_t s) {
         ++cr_r.calls;
         std::vector<size_t> at{s}; // s and the vertices that the step's cuts made
@@ -1817,7 +1819,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             const std::vector<size_t> xv{x};
             if (!in_OC(xv) && allowed_s(xv) && !in_any(xv)) ++st.gd_drop_v;
         }
-        // Task LINKS2D: Rule 2 (links) and the meeting set on the claim (the comment at
+        // Task LINKS2D: the manifold rule (links) and the meeting set on the claim (the comment at
         // lk_rule2); C becomes exactly the tested state: the triangles made and their faces not
         // in O. lk_T: the triangles to claim; lk_o: the tested state after.
         std::vector<size_t> lk_T;
@@ -1837,10 +1839,10 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const size_t v : lk_o.v_on) C2.insert({v});
             C.swap(C2);
         }
-        // Give up: "If s is beyond, it gives up, if this is allowed and satisfies Rule 2, all
-        // d-simplices of GD(s) at s that are in O" (main.tex, sec:offset), after the cuts above;
-        // Definition (purity): a give-up "removes from T k-simplices of GD(s) that contain s and
-        // are not in I". Made in full or not at all; the writes are exactly the tested state
+        // Give up: "If s is beyond, it gives up, if this is allowed and satisfies the manifold
+        // rule, all d-simplices of GD(s) at s that are in O" (main.tex, sec:offset), after the cuts
+        // above; Definition (purity): a give-up "removes from T k-simplices of GD(s) that contain s
+        // and are not in I". Made in full or not at all; the writes are exactly the tested state
         // (lk_after()): the triangles, and the simplices of O at s and on Lk(s) that no triangle
         // of O contains after it, leave O.
         if (!within(s)) {
@@ -2084,9 +2086,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         // tracked point; frozen (the domain wall); refused by the side rule; the
         // engine's counts (smooth_vertex_2d()); front vertices off the level set by more than tol
         // before and after; seconds.
-        size_t d_moved = 0, d_moved_curve = 0, d_moved_point = 0, d_wall = 0, d_side = 0,
-               d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0, d_quality = 0,
-               d_off_before = 0, d_off_after = 0;
+        size_t d_moved = 0, d_moved_front = 0, d_moved_curve = 0, d_moved_point = 0, d_wall = 0,
+               d_side = 0, d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0,
+               d_quality = 0, d_off_before = 0, d_off_after = 0;
         double t_smooth = 0;
         // The vertices R3d's rounding sweep rounded, and the un-rounded left after it; anchored
         // tracked points R3d gave a move.
@@ -2776,6 +2778,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             const size_t v = t.vid(*this);
             if (v >= nv || P(v) == was[v]) continue;
             ++rs.d_moved;
+            rs.d_moved_front += on_front(v);
             const int fd = feature_dim_v(v);
             rs.d_moved_curve += fd == 1;
             rs.d_moved_point += fd == 0;
@@ -2784,7 +2787,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         rs.t_smooth = elapsed() - t0;
         logger().info(
             "\t[grow] round {} (R3d): one smoothing pass, vertices moved {}, of "
-            "them on the front 0, on a tracked curve {}, tracked points {}; frozen: "
+            "them on the front {}, on a tracked curve {}, tracked points {}; frozen: "
             "the domain wall {}, front vertices on a curve 0; refused: the "
             "side of the level set {}, a "
             "front vertex newly breaking (C) 0, a front edge further outside delta +- tol than "
@@ -2798,6 +2801,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             "quality {}; front vertices off the level set by more than tol {} -> {}; R3d {:.3f} s",
             round,
             rs.d_moved,
+            rs.d_moved_front,
             rs.d_moved_curve,
             rs.d_moved_point,
             rs.d_wall,
@@ -2985,8 +2989,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // (TriMesh::get_order_of_vertex()).
     { // Task LINKS2D, log only: I against the premise of sec:onedim
         // Edges of I in no triangle of I; vertices of I in an edge of I but in no triangle of I;
-        // vertices of O at the start where Rule 2 (links) fails. The rule decides on these as
-        // written (no special case).
+        // vertices of O at the start where the manifold rule (links) fails. The rule decides on
+        // these as written (no special case).
         size_t i_e = 0, i_v = 0, r2_bad = 0;
         for (const auto& [a, b] : all_edges()) {
             if (m_edge_extra[eid_of(a, b)].label != 1) continue;
@@ -3008,8 +3012,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         logger().info(
             "\t[grow] LINKS setup: edges of I in no triangle of I {}, vertices of I in an edge of "
-            "I and in no triangle of I {}; vertices of O at the start where Rule 2 (links) fails "
-            "{}",
+            "I and in no triangle of I {}; vertices of O at the start where the manifold rule "
+            "(links) fails {}",
             i_e,
             i_v,
             r2_bad);
@@ -3151,8 +3155,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                     const size_t s = queue1.begin()->second;
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
-                    // A beyond front vertex is taken as every other: the offset step at it cuts,
-                    // then gives up (take()).
+                    // A beyond front vertex is taken as every other: the offset growth operation at
+                    // it cuts, then gives up (take()).
                     if (take_no_split(s)) {
                         ++q1_takes;
                         q1_after_q2 += q2_takes > 0;
@@ -3245,8 +3249,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                 st.gd_drop_v);
             for (size_t j = 0; j < 2; ++j)
                 logger().info(
-                    "\t[grow] LINKS round {} {}: tested {}, made {}, refused: by Rule 2 (links) at "
-                    "s {}, at another vertex only {}, by the meeting set only {}",
+                    "\t[grow] LINKS round {} {}: tested {}, made {}, refused: by the manifold rule "
+                    "(links) at s {}, at another vertex only {}, by the meeting set only {}",
                     round,
                     j == 0 ? "claims" : "give-ups",
                     st.lk_op[j][0],
@@ -3549,8 +3553,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         run_st.gd_drop_v);
     // Rule 1 (purity) at the end: label-2 edges and vertices that are a face of no label-2
     // triangle. The front: the edges of O with a triangle not in O at them. It is a 1-manifold
-    // when every vertex has 0 or 2 front edges. Rule 2 (ball) at the end: vertices of O with a
-    // triangle of O whose Lk_O fails the arc test.
+    // when every vertex has 0 or 2 front edges. The manifold rule (ball) at the end: vertices of O
+    // with a triangle of O whose Lk_O fails the arc test.
     size_t imp_e = 0, imp_v = 0, nm_v = 0, arc_bad = 0;
     std::map<size_t, size_t> fdeg;
     for (const auto& [a, b] : all_edges()) {
@@ -3594,11 +3598,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         imp_v,
         nm_v,
         arc_bad);
-    { // Task LINKS2D, log only: the run's sums and Rule 2 (links) at the end
+    { // Task LINKS2D, log only: the run's sums and the manifold rule (links) at the end
         for (size_t j = 0; j < 2; ++j)
             logger().info(
-                "\t[grow] LINKS run {}: tested {}, made {}, refused: by Rule 2 (links) at s {}, "
-                "at another vertex only {}, by the meeting set only {}",
+                "\t[grow] LINKS run {}: tested {}, made {}, refused: by the manifold rule (links) "
+                "at s {}, at another vertex only {}, by the meeting set only {}",
                 j == 0 ? "claims" : "give-ups",
                 run_st.lk_op[j][0],
                 run_st.lk_op[j][1],
@@ -3608,7 +3612,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         size_t r2_bad = 0;
         for (const Tuple& tv : get_vertices())
             r2_bad += inO_v(tv.vid(*this)) && !lk_rule2(LkState(), tv.vid(*this));
-        logger().info("\t[grow] LINKS end: vertices of O where Rule 2 (links) fails: {}", r2_bad);
+        logger().info(
+            "\t[grow] LINKS end: vertices of O where the manifold rule (links) fails: {}",
+            r2_bad);
         // Where O touches itself at the end (main.tex, sec:onedim, Touches): Lk_{O_k}(x) non-empty
         // and neither an arc nor the circle. A forbidden simplex in St(x): x, an edge or a triangle
         // at x that a tagged object forbids to x's band. And the vertices of I_{<k} whose closed
