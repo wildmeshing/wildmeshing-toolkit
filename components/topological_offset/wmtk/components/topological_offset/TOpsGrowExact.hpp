@@ -251,4 +251,26 @@ std::optional<Vector3r> triangle_reaches(
     const Rational& bound,
     const Rational& tau_p);
 
+/**
+ * The size of a d-simplex against the guard l (sec:termination): "Its size is 2d|sigma|/S, with S
+ * the sum of the (d-1)-volumes of its facets, each the square root of a rational number; so
+ * whether sigma is large, or smaller than l, is the exact sign of 2d|sigma| - l S". Returns that
+ * sign: >= 0 large ("size at least l"), < 0 smaller than l.
+ */
+int size_sign(const std::array<Vector2r, 3>& tri, const Rational& l);
+int size_sign(const std::array<Vector3r, 4>& tet, const Rational& l);
+
+/// The sign of r0 + sum_i r[i] sqrt(q[i]), q[i] >= 0 rational, decided as sec:termination states:
+/// "written as beta + gamma sqrt(q), ... it has the sign of beta if gamma = 0 or the signs of beta
+/// and gamma agree, that of gamma if beta = 0, and otherwise the sign of beta times that of
+/// beta^2 - gamma^2 q, which lies in that field; each step removes one square root."
+int sign_sum_sqrt(
+    const Rational& r0,
+    const std::vector<Rational>& r,
+    const std::vector<Rational>& q);
+
+/// |sigma| of a triangle (d = 2) or a tetrahedron (d = 3), rational, not signed.
+Rational volume(const std::array<Vector2r, 3>& tri);
+Rational volume(const std::array<Vector3r, 4>& tet);
+
 } // namespace wmtk::components::topological_offset::grow_exact

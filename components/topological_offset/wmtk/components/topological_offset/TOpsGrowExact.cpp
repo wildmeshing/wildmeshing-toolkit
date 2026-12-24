@@ -1208,4 +1208,101 @@ TriangleCut dip_on_triangle(
     return {TriangleRule::CutsTriangle, pt};
 }
 
+// ============================================================================================
+// The size of a d-simplex against the guard l (sec:termination).
+// ============================================================================================
+
+namespace {
+
+/// An element of Q(sqrt q_0, ..., sqrt q_{k-1}): x[mask] is the coefficient of the product of
+/// sqrt q_i over the bits i of mask.
+using FieldElt = std::vector<Rational>;
+
+FieldElt fmul(const FieldElt& x, const FieldElt& y, const std::vector<Rational>& q)
+{
+    FieldElt r(x.size());
+    for (size_t m1 = 0; m1 < x.size(); ++m1) {
+        if (sgn(x[m1]) == 0) continue;
+        for (size_t m2 = 0; m2 < y.size(); ++m2) {
+            if (sgn(y[m2]) == 0) continue;
+            Rational t = x[m1] * y[m2];
+            for (size_t i = 0; i < q.size(); ++i)
+                if ((m1 & m2) & (size_t(1) << i)) t = t * q[i];
+            r[m1 ^ m2] = r[m1 ^ m2] + t;
+        }
+    }
+    return r;
+}
+
+/// The sign of x in Q(sqrt q_0, ..., sqrt q_{k-1}), the last root removed first.
+int fsign(const FieldElt& x, const std::vector<Rational>& q, int k)
+{
+    if (k == 0) return sgn(x[0]);
+    const size_t half = size_t(1) << (k - 1);
+    FieldElt beta(x.begin(), x.begin() + half), gamma(x.begin() + half, x.begin() + 2 * half);
+    const std::vector<Rational> qs(q.begin(), q.begin() + (k - 1));
+    const int sb = fsign(beta, qs, k - 1), sg = fsign(gamma, qs, k - 1);
+    if (sg == 0 || sgn(q[k - 1]) == 0) return sb;
+    if (sb == 0) return sg;
+    if (sb == sg) return sb;
+    const FieldElt b2 = fmul(beta, beta, qs), g2 = fmul(gamma, gamma, qs);
+    FieldElt t(half);
+    for (size_t i = 0; i < half; ++i) t[i] = b2[i] - g2[i] * q[k - 1];
+    return sb * fsign(t, qs, k - 1);
+}
+
+} // namespace
+
+int sign_sum_sqrt(
+    const Rational& r0,
+    const std::vector<Rational>& r,
+    const std::vector<Rational>& q)
+{
+    if (r.size() != q.size()) throw std::invalid_argument("grow_exact: sign_sum_sqrt sizes");
+    for (const auto& x : q)
+        if (sgn(x) < 0) throw std::invalid_argument("grow_exact: square root of a negative number");
+    const int k = int(q.size());
+    FieldElt x(size_t(1) << k);
+    x[0] = r0;
+    for (int i = 0; i < k; ++i) x[size_t(1) << i] = r[i];
+    return fsign(x, q, k);
+}
+
+Rational volume(const std::array<Vector2r, 3>& t)
+{
+    return abs((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) -
+               (t[1][1] - t[0][1]) * (t[2][0] - t[0][0])) /
+           Rational(2);
+}
+
+Rational volume(const std::array<Vector3r, 4>& t)
+{
+    return abs(dot(sub(t[1], t[0]), cross(sub(t[2], t[0]), sub(t[3], t[0])))) / Rational(6);
+}
+
+int size_sign(const std::array<Vector2r, 3>& t, const Rational& l)
+{
+    // 2 d |sigma| - l (sum of the edge lengths), d = 2.
+    std::vector<Rational> r, q;
+    for (int i = 0; i < 3; ++i) {
+        const Vector3r e = sub(lift(t[(i + 1) % 3]), lift(t[i]));
+        q.push_back(dot(e, e));
+        r.push_back(-l);
+    }
+    return sign_sum_sqrt(Rational(4) * volume(t), r, q);
+}
+
+int size_sign(const std::array<Vector3r, 4>& t, const Rational& l)
+{
+    // 2 d |sigma| - l (sum of the facet areas), d = 3; area^2 = |cross|^2 / 4.
+    std::vector<Rational> r, q;
+    for (int i = 0; i < 4; ++i) {
+        const Vector3r& p0 = t[(i + 1) % 4];
+        const Vector3r n = cross(sub(t[(i + 2) % 4], p0), sub(t[(i + 3) % 4], p0));
+        q.push_back(dot(n, n) / Rational(4));
+        r.push_back(-l);
+    }
+    return sign_sum_sqrt(Rational(6) * volume(t), r, q);
+}
+
 } // namespace wmtk::components::topological_offset::grow_exact

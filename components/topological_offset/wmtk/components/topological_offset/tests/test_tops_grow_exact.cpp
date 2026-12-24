@@ -263,3 +263,32 @@ TEST_CASE("grow-exact-dip-on-triangle", "[grow_exact]")
         dip_on_triangle(I, a, b, c, I.sq_dist(a), I.sq_dist(b), I.sq_dist(c), pe).rule ==
         TriangleRule::AppliesToAnEdge);
 }
+
+// ---- the size of a d-simplex against the guard l.
+
+TEST_CASE("grow-exact-size", "[grow_exact]")
+{
+    // The right triangle with legs 1: size 2 - sqrt 2 (about 0.586).
+    const std::array<Vector2r, 3> t{P2(Q(0), Q(0)), P2(Q(1), Q(0)), P2(Q(0), Q(1))};
+    CHECK(volume(t) == Q(1, 2));
+    CHECK(size_sign(t, Q(1, 2)) > 0);
+    CHECK(size_sign(t, Q(585, 1000)) > 0);
+    CHECK(size_sign(t, Q(586, 1000)) < 0);
+    // The 3-4-5 triangle: size exactly 2.
+    const std::array<Vector2r, 3> t345{P2(Q(0), Q(0)), P2(Q(4), Q(0)), P2(Q(0), Q(3))};
+    CHECK(size_sign(t345, Q(2)) == 0);
+    CHECK(size_sign(t345, Q(2) + Q(1, 1000000)) < 0);
+    // The tetrahedron (0, e1, e2, e3): size 2 / (3 + sqrt 3) (about 0.4226).
+    const std::array<Vector3r, 4> T{
+        P3(Q(0), Q(0), Q(0)),
+        P3(Q(1), Q(0), Q(0)),
+        P3(Q(0), Q(1), Q(0)),
+        P3(Q(0), Q(0), Q(1))};
+    CHECK(volume(T) == Q(1, 6));
+    CHECK(size_sign(T, Q(4226, 10000)) > 0);
+    CHECK(size_sign(T, Q(4227, 10000)) < 0);
+    // sign_sum_sqrt with nested roots: sqrt 2 + sqrt 3 - sqrt 10 < 0 < sqrt 2 + sqrt 3 - sqrt 9.
+    CHECK(sign_sum_sqrt(Q(0), {Q(1), Q(1), Q(-1)}, {Q(2), Q(3), Q(10)}) < 0);
+    CHECK(sign_sum_sqrt(Q(0), {Q(1), Q(1), Q(-1)}, {Q(2), Q(3), Q(9)}) > 0);
+    CHECK(sign_sum_sqrt(Q(-3), {Q(1), Q(1)}, {Q(1), Q(4)}) == 0);
+}
