@@ -564,6 +564,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     struct VtxF
     {
         size_t id = 0; // 0: not read
+        bool in_d = false; // the position is the doubles pd
+        Vector3d pd;
         Vector3r p;
         Rational f2;
         grow_exact::Side side = grow_exact::Side::OnLevelSet;
@@ -574,8 +576,17 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (v >= vf_memo.size()) vf_memo.resize(v + 1);
         VtxF& m = vf_memo[v];
         const VertexAttributes& at = m_vertex_attribute[v];
+        // Two positions held as doubles are equal exactly when their doubles are. Why: the rational
+        // of each coordinate, made for this comparison alone, was 19 to 30 % of Growth and 36 %
+        // of the collapses (v05_input1_out, screw15_out).
+        const bool in_d = !at.m_exact.stored();
         bool same = m.id != 0;
-        for (int i = 0; i < 3 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
+        if (same && in_d && m.in_d)
+            same = at.m_posf == m.pd;
+        else
+            for (int i = 0; i < 3 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
+        m.in_d = in_d;
+        if (in_d) m.pd = at.m_posf;
         if (!same) {
             m.id = ++vf_ids;
             m.p = at.pos();
@@ -2327,6 +2338,37 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (x) k.point = *x;
         return k;
     };
+    // Whether a rule applies to an edge or a triangle of tet t, kept with the ids of its vertices
+    // (vf()), which name their positions: the answer depends on nothing else. cu_star() lists only
+    // the faces of tets for which it is true; a face to which a rule applies is in such a tet, so
+    // every pass lists the same faces. Why: the tets at a vertex are read again at every offset
+    // growth operation near it; sorting their edges and triangles anew was 20 to 31 % of Growth
+    // (v05_input1_out, screw15_out, no point between vertices tested).
+    struct CuTet
+    {
+        std::array<size_t, 4> at{};
+        bool cut = false;
+    };
+    std::vector<CuTet> cu_q_memo; // by tet
+    const auto cu_tet = [&](const size_t t) {
+        const T4 q = sorted_tet(t);
+        const std::array<size_t, 4> at{{vf(q[0]).id, vf(q[1]).id, vf(q[2]).id, vf(q[3]).id}};
+        if (t >= cu_q_memo.size()) cu_q_memo.resize(t + 1);
+        if (cu_q_memo[t].at != at) {
+            const auto es = edges_of_tet(q);
+            const auto fs = faces_of(q);
+            cu_q_memo[t] = {
+                at,
+                std::any_of(
+                    es.begin(),
+                    es.end(),
+                    [&](const E2& e) { return cu_eclause(e) != 0; }) ||
+                    std::any_of(fs.begin(), fs.end(), [&](const F3& f) {
+                        return cu_tri(f).rule != 0;
+                    })};
+        }
+        return cu_q_memo[t].cut;
+    };
     // The cuts by rule c: of an edge (split_mid()), of a triangle at a point of the open triangle,
     // which inverts no child, rounded as split_mid()'s (place_split_vertex()). A tracked or box
     // simplex is split as any: split_face_after() gives the pieces the face's tags with their
@@ -2375,6 +2417,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             std::vector<F3> fs;
             for (const size_t v : at)
                 for (const size_t t : tids_at(v)) {
+                    if (!cu_tet(t)) continue; // no rule applies to a face of it
                     const T4 q = sorted_tet(t);
                     for (const E2& e : edges_of_tet(q)) es.push_back(e);
                     for (const F3& f : faces_of(q)) fs.push_back(f);

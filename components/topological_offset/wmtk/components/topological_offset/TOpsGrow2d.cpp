@@ -275,6 +275,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     struct VtxF
     {
         size_t id = 0; // 0: not read
+        bool in_d = false; // the position is the doubles pd
+        Vector2d pd;
         Vector2r p;
         Rational f2;
         grow_exact::Side side = grow_exact::Side::OnLevelSet;
@@ -285,8 +287,17 @@ void TopoOffsetTriMesh::t_ops_grow()
         if (v >= vf_memo.size()) vf_memo.resize(v + 1);
         VtxF& m = vf_memo[v];
         const VertexAttributes& at = m_vertex_attribute[v];
+        // Two positions held as doubles are equal exactly when their doubles are. Why: the rational
+        // of each coordinate, made for this comparison alone, was a third of 3D's collapses
+        // (TOpsGrow3d.cpp).
+        const bool in_d = !at.m_exact.stored();
         bool same = m.id != 0;
-        for (int i = 0; i < 2 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
+        if (same && in_d && m.in_d)
+            same = at.m_posf == m.pd;
+        else
+            for (int i = 0; i < 2 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
+        m.in_d = in_d;
+        if (in_d) m.pd = at.m_posf;
         if (!same) {
             m.id = ++vf_ids;
             m.p = at.pos();
@@ -1471,6 +1482,27 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return k.t;
     };
+    // Whether a rule applies to an edge of triangle f, kept with the ids of its vertices (vf()),
+    // which name their positions: the answer depends on nothing else. cr_at() lists only the edges
+    // of triangles for which it is true; an edge to which a rule applies is in such a triangle, so
+    // every pass lists the same edges. As 3D's cu_tet().
+    struct CrTri
+    {
+        std::array<size_t, 3> at{};
+        bool cut = false;
+    };
+    std::vector<CrTri> cr_tri_memo; // by triangle
+    const auto cr_tri = [&](const size_t f) {
+        const auto t = oriented_tri_vids(f);
+        const std::array<size_t, 3> at{{vf(t[0]).id, vf(t[1]).id, vf(t[2]).id}};
+        if (f >= cr_tri_memo.size()) cr_tri_memo.resize(f + 1);
+        if (cr_tri_memo[f].at != at)
+            cr_tri_memo[f] = {
+                at,
+                cr_test(ekey(t[0], t[1])).rule != 0 || cr_test(ekey(t[1], t[2])).rule != 0 ||
+                    cr_test(ekey(t[2], t[0])).rule != 0};
+        return cr_tri_memo[f].cut;
+    };
     // Per round (log): steps that ran the rules, cuts per rule, of them edges of tracked curves and
     // of them the domain wall (an edge in one triangle).
     struct CrRound
@@ -1519,7 +1551,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (int pass = 1;; ++pass) {
             std::set<std::array<size_t, 2>> faces;
             for (const size_t v : at)
-                for (const auto& e : cf_edges_at(v)) faces.insert(e);
+                for (const size_t f : get_one_ring_fids_for_vertex(v)) {
+                    if (!cr_tri(f)) continue; // no rule applies to an edge of it
+                    const auto t = oriented_tri_vids(f);
+                    for (size_t j = 0; j < 3; ++j) faces.insert(ekey(t[j], t[(j + 1) % 3]));
+                }
             std::vector<std::array<size_t, 2>> listed;
             for (const auto& e : faces) {
                 if (cr_test(e).rule != 0) listed.push_back(e);

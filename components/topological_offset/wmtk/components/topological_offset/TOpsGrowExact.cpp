@@ -1238,6 +1238,122 @@ std::vector<RealRoot> real_roots(const Poly& S)
     return out;
 }
 
+/// An interval that holds a number: its ends in doubles, each rounded outward.
+struct Interval
+{
+    double lo, hi;
+    int sign() const { return lo > 0 ? 1 : (hi < 0 ? -1 : 0); } ///< 0: not sure
+};
+Interval operator+(const Interval& a, const Interval& b)
+{
+    return {dn(a.lo + b.lo), up(a.hi + b.hi)};
+}
+Interval operator*(const Interval& a, const Interval& b)
+{
+    const double p = a.lo * b.lo, q = a.lo * b.hi, r = a.hi * b.lo, s = a.hi * b.hi;
+    if (!std::isfinite(p + q + r + s)) return {-kInf, kInf};
+    return {dn(std::min({p, q, r, s})), up(std::max({p, q, r, s}))};
+}
+Interval interval(const Rational& r)
+{
+    const auto [lo, hi] = bracket(r);
+    return {lo, hi};
+}
+/// A polynomial that holds, coefficient by coefficient, a polynomial with rational ones.
+using PolyI = std::vector<Interval>;
+PolyI intervals(const Poly& p)
+{
+    PolyI r;
+    for (const Rational& c : p) r.push_back(interval(c));
+    return r;
+}
+PolyI operator+(PolyI a, const PolyI& b)
+{
+    if (a.size() < b.size()) a.resize(b.size(), {0, 0});
+    for (size_t i = 0; i < b.size(); ++i) a[i] = a[i] + b[i];
+    return a;
+}
+PolyI operator*(const PolyI& a, const PolyI& b)
+{
+    if (a.empty() || b.empty()) return {};
+    PolyI r(a.size() + b.size() - 1, {0, 0});
+    for (size_t i = 0; i < a.size(); ++i)
+        for (size_t j = 0; j < b.size(); ++j) r[i + j] = r[i + j] + a[i] * b[j];
+    return r;
+}
+
+/// The sign of p on [l, l + w] if it is sure that p has no root there; 0 if it is sure that p has
+/// one root there and p(l), p(l + w) != 0; nothing if neither is sure. By Descartes' rule: the
+/// roots of p in (l, l + w) are the roots s > 0 of (1 + s)^n p(l + w / (1 + s)), counted with
+/// multiplicity at most as many as the sign changes of its coefficients, and the same modulo 2. Its
+/// first and last coefficients are p(l + w) and p(l).
+std::optional<int> sure_sign_on(PolyI p, const Interval& l, const Interval& w)
+{
+    const int n = int(p.size()) - 1;
+    const auto shift = [&](const Interval& x) { // p(t) becomes p(t + x)
+        for (int i = 0; i < n; ++i)
+            for (int j = n - 1; j >= i; --j) p[j] = p[j] + x * p[j + 1];
+    };
+    shift(l);
+    Interval wi{1, 1};
+    for (int i = 1; i <= n; ++i) {
+        wi = wi * w;
+        p[i] = p[i] * wi;
+    }
+    std::reverse(p.begin(), p.end());
+    shift({1, 1});
+    int changes = 0;
+    for (int i = 0; i <= n; ++i) {
+        if (p[i].sign() == 0) return std::nullopt;
+        if (i > 0 && p[i].sign() != p[i - 1].sign()) ++changes;
+    }
+    if (changes > 1) return std::nullopt;
+    return changes == 1 ? 0 : p[0].sign();
+}
+
+/// sign_at() below in doubles with bounded rounding, for a polynomial P whose coefficients p holds
+/// and a root x that is not exact: the same halving of x's interval, up to the first part in which P
+/// has no root. Each halving is made only if it is sure what the exact tests answer: that P has one
+/// root in the part, or none, and on which side of the midpoint x lies. x is then left with the
+/// interval that sign_at() leaves it with, which the point of (b) in triangle_reaches() depends on.
+/// If one is not sure, nothing is returned and x is as before. Why: the exact test (gcds and
+/// Sturm chains of rational polynomials) took 0.5 to 0.7 ms a call and 61 to 85 % of the time of all
+/// exact tests of Growth, and more than 98 of 100 common points of two curves lie outside the part
+/// (v05_t100033_out, v05_input1_out, screw15_out). This takes 3 to 6 us and settles 97 to 99 of 100
+/// calls.
+std::optional<int> sure_sign_at(const PolyI& p, RealRoot& x)
+{
+    if (p.empty()) return std::nullopt;
+    const PolyI S = intervals(x.S);
+    const Rational w = x.hi - x.lo;
+    const Interval l = interval(x.lo), wd = interval(w);
+    const auto sign_S = [&](const Interval& t) {
+        Interval r = S.back();
+        for (int i = deg(x.S) - 1; i >= 0; --i) r = r * t + S[i];
+        return r.sign();
+    };
+    const int s_lo = sign_S(l);
+    if (s_lo == 0) return std::nullopt;
+    // The part [l + t w, l + (t + h) w], h = 2^-k: t and h are exact in doubles.
+    double t = 0, h = 1;
+    for (int k = 0; k < 50; ++k) {
+        const auto s = sure_sign_on(p, l + Interval{t, t} * wd, Interval{h, h} * wd);
+        if (!s) return std::nullopt;
+        if (*s != 0) {
+            if (k > 0) {
+                x.lo = x.lo + Rational(t) * w;
+                x.hi = x.lo + Rational(h) * w;
+            }
+            return s;
+        }
+        h /= 2;
+        const int sm = sign_S(l + Interval{t + h, t + h} * wd);
+        if (sm == 0) return std::nullopt;
+        if (sm == s_lo) t += h;
+    }
+    return std::nullopt;
+}
+
 /// The sign of P at the root x (lem:exact-triangle, "Deciding": zero exactly when x is a root of
 /// gcd(P, S); otherwise by halving the interval until P has no root in it).
 int sign_at(const Poly& P0, RealRoot& x)
@@ -1246,6 +1362,7 @@ int sign_at(const Poly& P0, RealRoot& x)
     trim(P);
     if (P.empty()) return 0;
     if (x.exact) return sgn(peval(P, x.value));
+    if (const auto s = sure_sign_at(intervals(P), x)) return *s;
     const Poly g = pgcd(P, x.S);
     if (deg(g) >= 1 && sgn(peval(g, x.lo)) != sgn(peval(g, x.hi))) return 0;
     if (deg(P) == 0) return sgn(P[0]);
@@ -1396,6 +1513,12 @@ struct CommonPoint
     int sign(const Quad& F, const Rational& k)
     {
         auto f = in_XY(F, k);
+        if (!X.exact) {
+            const PolyI n = intervals(N), m = intervals(M);
+            const PolyI g =
+                intervals(f[0]) * (m * m) + intervals(f[1]) * (n * m) + intervals(f[2]) * (n * n);
+            if (const auto s = sure_sign_at(g, X)) return *s;
+        }
         Poly G = padd(padd(pmul(f[0], pmul(M, M)), pmul(f[1], pmul(N, M))), pmul(f[2], pmul(N, N)));
         return sign_at(G, X);
     }
