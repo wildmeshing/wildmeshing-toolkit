@@ -3083,12 +3083,21 @@ void TopoOffsetTetMesh::t_ops_grow()
     struct RemeshStats
     {
         size_t splits = 0, collapses = 0, short_left = 0, swaps = 0, face_swaps = 0;
-        // R3b's refusals by the loop's own rules, over its pass (the collapse hooks count them): a
-        // front vertex removed (c_front), a new front face off the tolerance band
-        // (EXPERIMENTAL_t_ops_grow_collapse_front_band), the link condition of O, the rules on a
-        // collapse read for I (c_i), the level set (b newly on the front off the level set; Rule
-        // V), a new tet flat. The engine counts its own (m_collapse_reject).
-        size_t c_front = 0, c_band = 0, c_o_link = 0, c_i = 0, c_join = 0, c_flat = 0;
+        // R3b's refusals by the loop's own rules, over its pass (the collapse hooks count them):
+        // O (a vertex of O on no edge of O; a vertex of O's substructure off it, of order 3 in it,
+        // or where it is not kept (not straight, or a face neither kept in its plane nor of O's
+        // boundary); a new front face off the tolerance band
+        // (EXPERIMENTAL_t_ops_grow_collapse_front_band); the link condition of O), the same rules
+        // read for I (c_i), the level set (b newly on the front off the level set; Rule V), a new
+        // tet flat. The engine counts its own (m_collapse_reject).
+        size_t c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_band = 0, c_o_link = 0,
+               c_i = 0, c_join = 0, c_flat = 0;
+        // The rule on the front (m_t_ops_grow_collapse_vertex), per try, as 2D's: collapses
+        // removing a front vertex along an edge of no front face at it (c_front), refused by (a),
+        // by (b), admitted by both; smoothing moves of a front vertex refused by the rule on f, by
+        // (a), by (b) (R3d).
+        size_t c_front = 0, c_env_a = 0, c_env_b = 0, c_env_ok = 0, d_env_f = 0, d_env_a = 0,
+               d_env_b = 0;
         // R3c's and the quality step's swap refusals by the swap hook: the removed edge, off a
         // tracked surface, of stored order other than 0 or on the box, or on one, between two
         // tracked triangles of unlike tags; in O's substructure (every front face is); in I's
@@ -3104,11 +3113,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         // The worst AMIPS of the mesh (get_quality()) where R3 starts and after R3a, R3b and R3c
         // (after R3d: remesh_state()), and the time of each of the three.
         double q_start = 0, q_a = 0, q_b = 0, q_c = 0, t_a = 0, t_b = 0, t_c = 0;
-        // R3d, the smoothing pass, as 2D's: vertices moved, of them on a tracked curve or surface,
-        // tracked points; not moved (the front vertices, the domain wall); refused by the side
+        // R3d, the smoothing pass, as 2D's: vertices moved, of them on the front, on a tracked
+        // curve or surface, tracked points; frozen (the vertices on dOmega); refused by the side
         // rule; the engine's counts; front vertices off the level set by more than tol before and
         // after.
-        size_t d_moved = 0, d_front = 0, d_moved_feature = 0, d_moved_point = 0, d_wall = 0,
+        size_t d_moved = 0, d_moved_front = 0, d_moved_feature = 0, d_moved_point = 0, d_wall = 0,
                d_side = 0, d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0,
                d_quality = 0, d_off_before = 0, d_off_after = 0;
         double t_smooth = 0;
@@ -3301,7 +3310,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             m_split_order_waits.load() - waits0);
         return get_vertices().size() - before;
     };
-    // The loop's rules for a collapse a -> b on I and on O (rules_sub_i(), rules_link()) and the
+    // The loop's rules for a collapse a -> b on O and on I (rules_sub(), rules_link()) and the
     // rule on f (o_rules_front()), which the collapse hooks ask inside the engine's collapse. Each
     // returns false and counts the rule that refused. As 2D's.
     const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
@@ -3346,7 +3355,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         return true;
     };
-    const auto rules_sub_i = [&](const size_t a, const size_t b, RemeshStats& rs) {
+    const auto rules_sub = [&](const bool of_i, const size_t a, const size_t b, RemeshStats& rs) {
         // The rules on a collapse of (a, b) into b (main.tex, Implementation): it "does not remove
         // a vertex a of O that lies on no edge of O"; "If a is in the substructure, then (a,b) is
         // an edge of the substructure, and a curve edge if a lies on one; the curve edges at a are
@@ -3357,29 +3366,29 @@ void TopoOffsetTetMesh::t_ops_grow()
         // substructure or in no face of O (sub_edge1()). Its curve edges: its edges in a number of
         // its triangles other than two. Every curve edge at a is counted, those of O's
         // one-dimensional part and those on its faces alike. "A collapse also satisfies the rules
-        // above on a collapse with I in place of O": read here for I alone. For O they cannot
-        // refuse, as no collapse removes a front vertex (m_t_ops_grow_collapse_vertex): a vertex of
-        // O off the front is off dOmega with every tet at it in O, so each face at it lies in two
-        // tets of O and each edge at it in faces of O, and it is on no simplex of O's
-        // substructure. The substructure link condition is rules_link(). As 2D's.
-        const auto refuse = [&]() {
-            ++rs.c_i;
+        // above on a collapse with I in place of O" (of_i). For O they are read only where a is a
+        // front vertex (m_t_ops_grow_collapse_vertex): a vertex of O off the front is off dOmega
+        // with every tet at it in O, so each face at it lies in two tets of O and each edge at it
+        // in faces of O, and it is on no simplex of O's substructure, and they cannot refuse. The
+        // substructure link condition is rules_link(). As 2D's.
+        const auto refuse = [&](size_t& n) {
+            ++(of_i ? rs.c_i : n);
             return false;
         };
         const auto in_e = [&](const size_t x, const size_t y) {
-            return in_c(true, m_edge_attribute[eid_of(x, y)].label);
+            return in_c(of_i, m_edge_attribute[eid_of(x, y)].label);
         };
-        if (!in_c(true, m_vertex_extra[a].label)) return true;
+        if (!in_c(of_i, m_vertex_extra[a].label)) return true;
         bool on_edge = false;
         for (const size_t y : link(a)) on_edge = on_edge || in_e(a, y);
-        if (!on_edge) return refuse();
+        if (!on_edge) return refuse(rs.c_o_alone);
         const auto sub_tris = [&](const size_t x, const size_t y) {
             size_t n = 0;
-            for (const F3& f : faces_at_edge(x, y)) n += sub_face(true, f);
+            for (const F3& f : faces_at_edge(x, y)) n += sub_face(of_i, f);
             return n;
         };
         const auto in_sub_e = [&](const size_t x, const size_t y) {
-            return in_e(x, y) && (sub_edge1(true, x, y) || sub_tris(x, y) > 0);
+            return in_e(x, y) && (sub_edge1(of_i, x, y) || sub_tris(x, y) > 0);
         };
         std::vector<std::pair<size_t, size_t>> curve; // (y, its number of substructure triangles)
         bool a_in_sub = false;
@@ -3390,17 +3399,18 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (n != 2) curve.push_back({y, n});
         }
         if (!a_in_sub) return true;
-        if (!in_sub_e(a, b)) return refuse();
+        if (!in_sub_e(a, b)) return refuse(rs.c_off_o);
         if (!curve.empty()) {
             bool ab_curve = false;
             for (const auto& [y, n] : curve) ab_curve = ab_curve || y == b;
-            if (!ab_curve) return refuse();
-            if (curve.size() != 2 || curve[0].second != curve[1].second) return refuse();
+            if (!ab_curve) return refuse(rs.c_off_o);
+            if (curve.size() != 2 || curve[0].second != curve[1].second)
+                return refuse(rs.c_o_branch);
         }
         // The triangles of the substructure at a, connected through their edges at a.
         std::vector<F3> ts;
         for (const F3& f : faces_at(a))
-            if (sub_face(true, f)) ts.push_back(f);
+            if (sub_face(of_i, f)) ts.push_back(f);
         if (ts.size() > 1) {
             const auto other = [&](const F3& f, const size_t y) {
                 return std::find(f.begin(), f.end(), y) != f.end();
@@ -3422,7 +3432,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     stack.push_back(j);
                 }
             }
-            if (reached != ts.size()) return refuse();
+            if (reached != ts.size()) return refuse(rs.c_o_bend);
         }
         return true;
     };
@@ -3433,6 +3443,96 @@ void TopoOffsetTetMesh::t_ops_grow()
             ++(of_i ? rs.c_i : rs.c_o_link);
             return false;
         };
+    // The rule on the front (lead_12-23/front_hold/envelope_rule.tex), in the remeshing alone, as
+    // 2D's (TOpsGrow2d.cpp, front_eps, says what it keeps, what measured it and why eps = l / 4).
+    // F: the front faces (the faces in exactly one tet of O, those on dOmega among them) where
+    // the round's remeshing starts (front_F, remesh_r3()). A collapse a -> b that removes a front
+    // vertex runs only along an edge of a front face at a and under O's rules on a collapse
+    // (rules_sub()); a smoothing move of a front vertex answers to the rule on f at a front
+    // vertex (R3d). Then every front face the operation makes or moves lies (a) within eps of F
+    // and (b) within eps of the front faces at the removed or moved vertex just before it;
+    // otherwise it is refused. The test is the engine's exact envelope (fastEnvelope: doubles
+    // in, exact predicates), a prism of half-width eps / sqrt(3) about each triangle: it admits
+    // every triangle within eps / sqrt(3) and none farther than eps.
+    const double front_eps = l_term / 4.;
+    std::unique_ptr<Envelope> front_F; // the envelope of F; none if F is empty
+    const auto front_face = [&](const F3& f) {
+        size_t n = 0;
+        for (const size_t t : tids_at_face(f)) n += m_tet_attribute[t].label != 0;
+        return n == 1;
+    };
+    using FrontTri = std::array<Vector3d, 3>;
+    const auto front_tri = [&](const F3& f, const size_t x, const Vector3d& px) {
+        FrontTri g;
+        for (size_t j = 0; j < 3; ++j) g[j] = f[j] == x ? px : P(f[j]);
+        return g;
+    };
+    const auto front_faces_at = [&](const size_t v) {
+        std::vector<F3> fs;
+        for (const F3& f : faces_at(v))
+            if (front_face(f)) fs.push_back(f);
+        return fs;
+    };
+    // The front faces at v, with v at p.
+    const auto front_at = [&](const size_t v, const Vector3d& p) {
+        std::vector<FrontTri> g;
+        for (const F3& f : front_faces_at(v)) g.push_back(front_tri(f, v, p));
+        return g;
+    };
+    const auto front_envelope = [&](const std::vector<FrontTri>& g) {
+        std::unique_ptr<Envelope> env;
+        if (g.empty()) return env;
+        std::vector<Eigen::Vector3d> V;
+        std::vector<Eigen::Vector3i> T;
+        for (const FrontTri& t : g) {
+            for (const Vector3d& x : t) V.push_back(x);
+            T.emplace_back(int(V.size() - 3), int(V.size() - 2), int(V.size() - 1));
+        }
+        env = std::make_unique<Envelope>(/*exact=*/true);
+        env->init(V, T, front_eps);
+        return env;
+    };
+    const auto in_envelope = [&](const Envelope* env, const std::vector<FrontTri>& g) {
+        for (const FrontTri& t : g)
+            if (env == nullptr || env->empty() || env->is_outside(t)) return false;
+        return true;
+    };
+    // (a) and (b) for the front faces made or moved, given those at the vertex before.
+    const auto front_within = [&](const std::vector<FrontTri>& made,
+                                  const std::vector<FrontTri>& before,
+                                  size_t& n_a,
+                                  size_t& n_b) {
+        if (!in_envelope(front_F.get(), made)) {
+            ++n_a;
+            return false;
+        }
+        if (!in_envelope(front_envelope(before).get(), made)) {
+            ++n_b;
+            return false;
+        }
+        return true;
+    };
+    // A collapse a -> b, a a front vertex: the front faces it makes are b sigma for each front
+    // face a sigma with b not in sigma (envelope_rule.tex, Lemma 1); one in whose plane b lies
+    // is tested too, as it can be new geometry.
+    const auto front_collapse_ok = [&](const size_t a, const size_t b, RemeshStats& rs) {
+        const std::vector<F3> fa = front_faces_at(a);
+        bool along = false;
+        for (const F3& f : fa) along = along || std::find(f.begin(), f.end(), b) != f.end();
+        if (!along) {
+            ++rs.c_front;
+            return false;
+        }
+        if (!rules_sub(false, a, b, rs)) return false;
+        std::vector<FrontTri> made, before;
+        for (const F3& f : fa) {
+            before.push_back(front_tri(f, a, P(a)));
+            if (std::find(f.begin(), f.end(), b) == f.end()) made.push_back(front_tri(f, a, P(b)));
+        }
+        if (!made.empty() && !front_within(made, before, rs.c_env_a, rs.c_env_b)) return false;
+        ++rs.c_env_ok;
+        return true;
+    };
     // The rules above run inside the engine's collapse, through its application hooks
     // (m_t_ops_grow_collapse_vertex: the first of the component's rules in collapse_edge_before(),
     // after the base's; it starts with the test for a new tet flat, get_quality() >= MAX_ENERGY,
@@ -3446,23 +3546,15 @@ void TopoOffsetTetMesh::t_ops_grow()
     // MEASURED (u7 against u6, the same rules ahead of the engine's call, the 8 cases): out.msh md5
     // identical in all 8, rounds and worst AMIPS the same, wall within 5%.
     //
-    // The front does not change in the remeshing (decided 12-24): a collapse does not remove a
-    // front vertex (on_front(), the exit test's), a swap neither removes nor makes a front face
-    // (the swap hook), a smoothing move does not move a front vertex (R3d); splits as before, so
-    // a split of an edge of a front face adds a front vertex. A collapse a -> b with a off the
-    // front, onto any b, changes no front face and moves no vertex. The Growth phase is not
-    // restricted. Why: MEASURED (remesh_minimal, 18 runs, 2D and 3D, one run each, against the
-    // same code without the rule): converged 11 against 5, 13 with the exit test read again after
-    // the remeshing; in all 407 remeshings each front vertex where the remeshing started was, at
-    // its end, a front vertex at the same exact position. As 2D's.
+    // The front moves in the remeshing only under the rule on the front (front_collapse_ok(),
+    // above): a collapse that removes a front vertex (on_front(), the exit test's) is admitted
+    // only by it; a swap neither removes nor makes a front face (the swap hook); splits as
+    // before, so a split of an edge of a front face adds a front vertex. A collapse a -> b with a
+    // off the front, onto any b, changes no front face and moves no vertex. The Growth phase is
+    // not restricted. As 2D's.
     m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
         if (hook_rs == nullptr) return true;
         hook_pending = false;
-        if (on_front(a)) {
-            ++hook_rs->c_front;
-            hook_refused = true;
-            return false;
-        }
         for (const size_t t : tids_at(a)) {
             T4 ws = oriented_tet_vids(t);
             if (std::find(ws.begin(), ws.end(), b) != ws.end()) continue;
@@ -3475,7 +3567,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 return false;
             }
         }
-        hook_refused = !(o_rules_front(a, b, *hook_rs) && rules_sub_i(a, b, *hook_rs));
+        hook_refused =
+            !(o_rules_front(a, b, *hook_rs) && rules_sub(true, a, b, *hook_rs) &&
+              (!on_front(a) || front_collapse_ok(a, b, *hook_rs)));
         // The try, for the (C) check (r3_removed: the engine's hook forgets their entries,
         // memo_forget()) and its accept path (the kept answers).
         if (!hook_refused) {
@@ -3611,13 +3705,14 @@ void TopoOffsetTetMesh::t_ops_grow()
     // swap (r3_removed) for the (C) check. MEASURED (u8a against u8, the same rules ahead of the
     // engine's call, the 8 cases): outputs identical in all 8.
     //
-    // The rule for O keeps the front (m_t_ops_grow_collapse_vertex): a front face (a face of O in
-    // a tet not in O, or on dOmega: exit_front()'s) is a face of O's substructure, so a face swap
+    // No swap changes a front face (m_t_ops_grow_collapse_vertex): a front face (a face of O in a
+    // tet not in O, or on dOmega: exit_front()'s) is a face of O's substructure, so a face swap
     // removing one is refused, and so is an edge swap at one (the edge's order is not 0). A swap
     // makes no front face: with no front face at the removed edge or face the ring's tets are all
     // in O or all not, and the new tets take the ring's label (swap_capture_tag()) or, in a
-    // surface flip, the label of a ring vertex's tet (swap_capture_surface_sides()). MEASURED (the
-    // 407 remeshings there, 2D and 3D): no swap made a front simplex. As 2D's.
+    // surface flip, the label of a ring vertex's tet (swap_capture_surface_sides()). MEASURED
+    // (remesh_minimal, 407 remeshings of 18 runs, 2D and 3D, the front fixed in the remeshing): no
+    // swap made a front simplex. As 2D's.
     //
     // An edge on a tracked surface is not refused in swap_before_surface(): the engine's surface
     // flip decides (prepare_surface_flip(), the component's swap_before_surface(), both new faces
@@ -3758,9 +3853,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     //  - the domain wall frozen; a tracked point moves inside its anchor's ball; a
     //    vertex of a tracked curve or surface moves by the engine's held move, inside its tube or
     //    envelope, as in the old loop;
-    //  - a front vertex does not move (m_t_ops_grow_collapse_vertex says why);
     //  - a vertex of O off the front may not end with f above max(delta + tol, f where it
-    //    started) (side[v] 1). A vertex off O has no such rule
+    //    started) (side[v] 1); a front vertex moves under the rule on f at a front vertex, with
+    //    its lower side, and the rule on the front (side[v] 2, as 2D's). A vertex off O has no
+    //    such rule
     //    (Uday 12-17): its rule (f not below min(delta - tol, f where it started)) existed only
     //    to keep the next round's growth quiet, which the exit no longer asks. MEASURED (side by
     //    side, the exit without quiet growth, no claim test, no quality step; with the rule and
@@ -3800,15 +3896,13 @@ void TopoOffsetTetMesh::t_ops_grow()
             const bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
             if (wall) {
                 ++rs.d_wall;
-            } else if (on_front(v)) {
-                ++rs.d_front;
             } else {
                 // A smoothing move answers to the rules on smoothing moves of main.tex,
                 // Implementation (the rule on f below, the forbidden-face rule and the inversion
                 // test in the after-check, the engine's envelopes and anchors); on a tracked curve
                 // or surface by the engine's held move. As 2D's.
                 role[v] = 1;
-                side[v] = inO_v(v) ? 1 : 0;
+                side[v] = on_front(v) ? 2 : inO_v(v) ? 1 : 0;
                 if (side[v]) f2_was[v] = f2(v);
                 rs.d_ball += feature_dim_v(v) == 0; // a tracked point, held in its anchor's ball
             }
@@ -3820,6 +3914,18 @@ void TopoOffsetTetMesh::t_ops_grow()
         m_t_ops_grow_side_ok = [&](const size_t v, const Vector3d& p) {
             if (v >= nv || side[v] == 0) return true;
             const Rational q = I0.sq_dist(Vector3r(Rational(p[0]), Rational(p[1]), Rational(p[2])));
+            if (side[v] == 2) {
+                bool ok = true;
+                if (grow_exact::f_gt(q, cp.delta + cp.tau))
+                    ok = grow_exact::f_gt(f2_was[v], cp.delta + cp.tau) && q <= f2_was[v];
+                else if (grow_exact::f_lt(q, cp.delta - cp.tau) && m_vertex_extra[v].label != 1)
+                    ok = grow_exact::f_lt(f2_was[v], cp.delta - cp.tau) && q >= f2_was[v];
+                if (!ok) {
+                    ++rs.d_env_f;
+                    return false;
+                }
+                return front_within(front_at(v, p), front_at(v, was[v]), rs.d_env_a, rs.d_env_b);
+            }
             const bool up_ok = grow_exact::f_le(q, cp.delta + cp.tau) || q <= f2_was[v];
             rs.d_side += up_ok ? 0 : 1;
             return up_ok;
@@ -3881,6 +3987,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             const size_t v = t.vid(*this);
             if (v >= nv || P(v) == was[v]) continue;
             ++rs.d_moved;
+            rs.d_moved_front += side[v] == 2;
             const int fd = feature_dim_v(v);
             rs.d_moved_feature += fd == 1 || fd == 2;
             rs.d_moved_point += fd == 0;
@@ -3889,7 +3996,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.t_smooth = elapsed() - t0;
         logger().info(
             "\t[grow] round {} (R3d): one smoothing pass, vertices moved {}, of "
-            "them on the front 0, on a tracked curve or surface {}, tracked points {}; frozen: "
+            "them on the front {}, on a tracked curve or surface {}, tracked points {}; frozen: "
             "the domain wall {}, front vertices on a curve or a surface 0; "
             "refused: the side of the level set {}, a front vertex newly breaking (C) 0, a front "
             "face further outside delta +- tol than before the slide (change G') 0 positions (of "
@@ -3901,6 +4008,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             "R3d {:.3f} s",
             round,
             rs.d_moved,
+            rs.d_moved_front,
             rs.d_moved_feature,
             rs.d_moved_point,
             rs.d_wall,
@@ -3979,6 +4087,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     const auto remesh_r3 = [&](RemeshStats& rs) {
         r3_begin();
+        {
+            std::vector<FrontTri> g;
+            for (const F3& f : all_faces())
+                if (front_face(f)) g.push_back(front_tri(f, f[0], P(f[0])));
+            front_F = front_envelope(g);
+        }
         rs.q_start = worst_amips();
         r1_io_count(true); // Task K-3, log only
         double t0 = elapsed();
@@ -4047,15 +4161,22 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         r1_io_count(false); // Task K-3, log only
         r3_end();
+        front_F.reset();
         logger().info(
-            "\t[grow] round {} (R3): the front kept: collapses refused for removing a front vertex "
-            "{}, swaps refused for removing a simplex of O's substructure (every front face is "
-            "one) "
-            "{}, front vertices not smoothed {}",
+            "\t[grow] round {} (R3): the rule on the front, eps = l / 4 = {:.6g}: collapses of "
+            "front vertices admitted {}, refused off a front edge {}, by (a) {}, by (b) {}; "
+            "smoothing moves of front vertices refused by the rule on f {}, by (a) {}, by (b) {}; "
+            "front vertices smoothed {}",
             round,
+            front_eps,
+            rs.c_env_ok,
             rs.c_front,
-            rs.s_o,
-            rs.d_front);
+            rs.c_env_a,
+            rs.c_env_b,
+            rs.d_env_f,
+            rs.d_env_a,
+            rs.d_env_b,
+            rs.d_moved_front);
         envelope_reach(rs);
         oriented_from = 0;
         if (!positively_oriented(round, 0)) stopped = true;
@@ -4418,8 +4539,11 @@ void TopoOffsetTetMesh::t_ops_grow()
             // 65 2D cases 65 of 65, rounds 151 -> 75, wall 32 -> 19 s, 56 of them ending in round
             // 1 with no R3; worst AMIPS up in 3 of 9 (point 19.1 -> 88.0) and 47 of 65, all
             // within stop_energy (largest 88.6 and 94.7). Why the quality after R3: Growth cuts to
-            // make its claims, and R3 does not change the front (the comment at the collapse
-            // hook), so what G certifies holds after R3; the quality is the result's. MEASURED
+            // make its claims, and R3 moves the front only under the rule on the front
+            // (front_collapse_ok()), as 2D's: within eps = l / 4 of where R3 started, so what G
+            // certifies at the front vertices holds after R3, except at the front vertices R3's
+            // splits make; a tested midpoint or centroid (settle_mark "edge", "face") can end up
+            // to eps above where G read it. The quality is the result's. MEASURED
             // (remesh_minimal, 18 runs, the front fixed in R3): 14 converge, against 11 with the
             // whole test read before R3 (and R3 skipped in the last round, as from 12-17) and 13
             // with it read again after R3; none lost. Why R2 and R1 alternate
@@ -4820,8 +4944,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                 "\t[grow] round {} (R3): R3a length splits {}, split attempts "
                 "refused for a front vertex newly breaking (C) 0; R3b length collapses {}, edges "
                 "still shorter than 4/5 l s {}, refused by the loop's rules (over the pass, per "
-                "try): vertex of O on no edge of O 0, vertex of O's substructure off it 0, at a "
-                "point of it 0, where it would not be kept 0, a new front face off the tolerance "
+                "try): vertex of O on no edge of O {}, vertex of O's substructure off it {}, at a "
+                "point of it {}, where it would not be kept {}, a new front face off the tolerance "
                 "band {}, link condition of O {}, the same rules read for I {}, b newly on the "
                 "front off the level set {}, Rule "
                 "V 0, a new tet flat {}, a front vertex newly breaking (C) 0; R3c swaps of edges "
@@ -4839,6 +4963,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                 rs.splits,
                 rs.collapses,
                 rs.short_left,
+                rs.c_o_alone,
+                rs.c_off_o,
+                rs.c_o_branch,
+                rs.c_o_bend,
                 rs.c_band,
                 rs.c_o_link,
                 rs.c_i,
