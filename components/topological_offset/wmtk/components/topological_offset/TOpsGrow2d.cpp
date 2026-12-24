@@ -499,11 +499,10 @@ void TopoOffsetTriMesh::t_ops_grow()
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS must be rules or unset, not {}",
             cuts_mode);
     const bool cuts_rules = !cuts_mode.empty();
-    const bool cuts_fair = [] {
-        // Fixed to the manuscript's rules path; other values are unreachable.
-        const char* e = "1";
-        return e != nullptr && std::string(e) == "1";
-    }();
+    // Rule F's list across operations and rounds is not the manuscript's: the cuts are made in
+    // passes per offset step (cr_at()), and lem:steps-fair proves that order fair. Its branches
+    // are unreachable.
+    const bool cuts_fair = false;
     if (cuts_fair && !cuts_rules)
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS_FAIR needs WMTK_GROW_CUTS=rules");
@@ -2302,20 +2301,43 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return n;
     };
-    // The cut rules at s (the comment above); the cuts made.
+    // The cut of the offset step at s; the cuts made. main.tex, sec:offset, Cut: "It cuts the
+    // faces of dimension 1 to d - 1 of the d-simplices at s and of the d-simplices at the vertices
+    // that its cuts made, whether in O or not, by the cut rules below, in passes: each pass lists,
+    // at its start and lower dimensions first, the faces to which a rule applies while the same
+    // rule applies to none of their faces, and cuts each that is still in the mesh; the passes
+    // repeat until no rule applies to such a face." For d = 2 the faces are the edges, whose own
+    // faces are vertices, to which no rule applies. An edge listed at a pass's start and still in
+    // the mesh is unchanged, so the rule still applies when it is cut.
     const auto cr_at = [&](const size_t s) {
         ++cr_r.calls;
-        if (cuts_fair) {
-            cf_append(s);
-            return cr_drain();
-        }
+        std::vector<size_t> at{s}; // s and the vertices that the step's cuts made
         size_t n = 0;
         for (int pass = 1;; ++pass) {
+            std::set<std::array<size_t, 2>> faces;
+            for (const size_t v : at)
+                for (const auto& e : cf_edges_at(v)) faces.insert(e);
+            std::vector<std::array<size_t, 2>> listed;
+            for (const auto& e : faces) {
+                size_t from = 0, to = 0;
+                if (cr_test(e[0], e[1], from, to, false).first.clause != 0) listed.push_back(e);
+            }
+            if (listed.empty()) break;
             size_t made = 0;
-            for (const auto& e : cf_edges_at(s))
-                made += try_tuple_from_edge(e).has_value() && cr_apply(e[0], e[1]);
+            for (const auto& e : listed) {
+                if (!tuple_from_vertex(e[0]).is_valid(*this) ||
+                    !tuple_from_vertex(e[1]).is_valid(*this) || !try_tuple_from_edge(e).has_value())
+                    continue;
+                const size_t m = vert_capacity();
+                if (!cr_apply(e[0], e[1])) continue;
+                ++made;
+                at.push_back(m);
+            }
             n += made;
-            if (made == 0) break;
+            if (made == 0) // a listed edge is cut unless a cut before it in the pass split it
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: the cut at {}: a pass listed edges and cut none",
+                    s);
             if (pass >= 1000)
                 log_and_throw_error(
                     "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules: the step at {} made a cut in "

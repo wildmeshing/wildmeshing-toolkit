@@ -1834,11 +1834,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     // then, behind finitely many items, and popped after finitely many more splits. Without the
     // switch the rules act on St(s) at each take only (main.tex's words), which the note after
     // thm:cuts-finite does not show fair.
-    const bool cu_fair = [] {
-        // Fixed to the manuscript's rules path; other values are unreachable.
-        const char* e = "1";
-        return e != nullptr && std::string(e) == "1";
-    }();
+    // Rule F's list across operations and rounds is not the manuscript's: the cuts are made in
+    // passes per offset step (cu_star()), and lem:steps-fair proves that order fair. Its branches
+    // are unreachable.
+    const bool cu_fair = false;
     if (cu_fair && !cu_on)
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS_FAIR needs WMTK_GROW_CUTS=rules");
@@ -9212,45 +9211,64 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (!cu_point_ok(c, dist(m))) ++cus.off;
         return m;
     };
-    // The rules on St(s) (without Rule F, main.tex's words): every edge of the tets at s, sorted,
-    // each split where a clause applies (an edge an earlier split of the sweep removed is
-    // skipped); if one was split, the sweep ends (the caller's next pass reads the edges again);
-    // else the triangles, the first split ending the sweep, so edges come before triangles.
-    // after(m) runs after each split; true ends the sweep (ended).
+    // The cut of the offset step at s; the cuts made. main.tex, sec:offset, Cut: "It cuts the
+    // faces of dimension 1 to d - 1 of the d-simplices at s and of the d-simplices at the vertices
+    // that its cuts made, whether in O or not, by the cut rules below, in passes: each pass lists,
+    // at its start and lower dimensions first, the faces to which a rule applies while the same
+    // rule applies to none of their faces, and cuts each that is still in the mesh; the passes
+    // repeat until no rule applies to such a face." cu_fclause() applies a rule to a triangle only
+    // when the same rule applies to none of its edges. A face listed at a pass's start and still in
+    // the mesh is unchanged, so the rule still applies when it is cut. As 2D's cr_at(). after(m)
+    // runs after each split; true ends the step (ended).
     const auto cu_star =
         [&](const size_t s, const std::function<bool(size_t)>& after, bool& ended) -> size_t {
-        std::vector<E2> es;
-        std::vector<F3> fs;
-        for (const size_t t : tids_at(s)) {
-            const T4 q = sorted_tet(t);
-            for (const E2& e : edges_of_tet(q)) es.push_back(e);
-            for (const F3& f : faces_of(q)) fs.push_back(f);
-        }
-        std::sort(es.begin(), es.end());
-        es.erase(std::unique(es.begin(), es.end()), es.end());
-        std::sort(fs.begin(), fs.end());
-        fs.erase(std::unique(fs.begin(), fs.end()), fs.end());
+        std::vector<size_t> at{s}; // s and the vertices that the step's cuts made
         size_t made = 0;
-        for (const E2& e : es) {
-            if (!edge_exists(e[0], e[1])) continue;
-            const int c = cu_eclause(e);
-            const size_t m = c > 0 ? cu_split_e(e, c) : size_t(-1);
-            if (m == size_t(-1)) continue;
-            ++made;
-            if (after(m)) {
-                ended = true;
-                return made;
+        for (int pass = 1;; ++pass) {
+            std::vector<E2> es;
+            std::vector<F3> fs;
+            for (const size_t v : at)
+                for (const size_t t : tids_at(v)) {
+                    const T4 q = sorted_tet(t);
+                    for (const E2& e : edges_of_tet(q)) es.push_back(e);
+                    for (const F3& f : faces_of(q)) fs.push_back(f);
+                }
+            std::sort(es.begin(), es.end());
+            es.erase(std::unique(es.begin(), es.end()), es.end());
+            std::sort(fs.begin(), fs.end());
+            fs.erase(std::unique(fs.begin(), fs.end()), fs.end());
+            std::vector<std::pair<E2, int>> le; // the pass's list: edges, then triangles
+            std::vector<std::pair<F3, int>> lf;
+            for (const E2& e : es)
+                if (const int c = cu_eclause(e); c > 0) le.emplace_back(e, c);
+            for (const F3& f : fs)
+                if (const int c = cu_fclause(f); c > 0) lf.emplace_back(f, c);
+            if (le.empty() && lf.empty()) return made;
+            size_t pass_made = 0;
+            const auto done = [&](const size_t m) {
+                ++made;
+                ++pass_made;
+                at.push_back(m);
+                ended = after(m);
+                return ended;
+            };
+            for (const auto& [e, c] : le) {
+                if (!edge_exists(e[0], e[1])) continue;
+                const size_t m = cu_split_e(e, c);
+                if (m != size_t(-1) && done(m)) return made;
             }
+            for (const auto& [f, c] : lf) {
+                if (tids_at_face(f).empty()) continue;
+                const size_t m = cu_split_f(f, c);
+                if (m != size_t(-1) && done(m)) return made;
+            }
+            if (pass_made == 0) return made; // every listed face found no point (counted)
+            if (pass >= 1000)
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: the cut at {} made a cut in each of 1000 passes (a "
+                    "cycle)",
+                    s);
         }
-        if (made > 0) return made;
-        for (const F3& f : fs) {
-            const int c = cu_fclause(f);
-            const size_t m = c > 0 ? cu_split_f(f, c) : size_t(-1);
-            if (m == size_t(-1)) continue;
-            ended = after(m);
-            return 1;
-        }
-        return 0;
     };
     // Rule F (WMTK_GROW_CUTS_FAIR=1, comment at cu_fair): the list, an edge stored as (a, b, -1).
     // cu_push() appends the edges, then the triangles, of tets tids that are not in it yet;
