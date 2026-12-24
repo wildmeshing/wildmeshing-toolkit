@@ -106,6 +106,9 @@ public:
     const std::vector<Face>& faces() const { return m_faces; }
     /// The faces that can be nearest at a point of the convex hull of pts (certified, above).
     std::vector<int> faces_near(const std::vector<Vector3r>& pts) const;
+    /// The faces with a point at squared distance at most R2 from the convex hull of pts, and maybe
+    /// others: a face left out is farther (certified, the box bound above).
+    std::vector<int> faces_within(const std::vector<Vector3r>& pts, double R2) const;
 
 private:
     void build(const std::vector<std::vector<int64_t>>& simplices);
@@ -178,6 +181,11 @@ bool edge_max_ge(const InputComplex& I, const Vector3r& a, const Vector3r& b, co
 std::pair<Rational, Vector3r> simplex_min_sq(
     const InputComplex& I,
     const std::vector<Vector3r>& rho);
+
+/// f > c at every point of a simplex rho with 2 or 3 rational vertices, decided exactly; c >= 0
+/// rational. The faces of I_0 farther than c from rho (faces_within) are left out, so a rho far
+/// from I_0 costs the box tests alone.
+bool simplex_beyond(const InputComplex& I, const std::vector<Vector3r>& rho, const Rational& c);
 
 /// The result of a cut rule on a triangle T (d = 3).
 enum class TriangleRule {

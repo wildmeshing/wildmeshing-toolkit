@@ -1,3 +1,4 @@
+#include "TOpsGrowExact.hpp"
 #include "TopoOffsetTetMesh.h"
 
 #include <wmtk/utils/Logger.hpp>
@@ -591,6 +592,59 @@ void TopoOffsetTetMesh::t_ops_grow()
         m = {{p[0], p[1], p[2], d}};
         return d;
     };
+    // I_0, "the input complex at the start" (main.tex, sec:offset), read from the labels before
+    // Growth changes the mesh: the simplices of label 1, at their exact positions. A tetrahedron of
+    // I_0 is given by its faces.
+    //
+    // The run is refused where O could meet the boundary of the domain: "|Omega| is a d-manifold
+    // with boundary, and its boundary is far enough from I that O never meets it. So every simplex
+    // of O is interior to Omega" (main.tex, sec:input). Far enough is f > delta + tau at every
+    // point of the boundary, decided exactly on each of its triangles: then no claim reaches it
+    // (the vertices of a claimed simplex have f <= delta + tau), no split does (a vertex that a
+    // split puts in O lies in a simplex of O), and no collapse or smoothing move does (the rule on
+    // f). As 2D's.
+    const grow_exact::InputComplex I0 = [&]() {
+        std::vector<Vector3r> V;
+        std::vector<int64_t> at(vert_capacity(), -1);
+        std::vector<std::vector<int64_t>> S;
+        const auto add = [&](const auto& vs) {
+            S.emplace_back();
+            for (const size_t v : vs) {
+                if (at[v] < 0) {
+                    at[v] = int64_t(V.size());
+                    V.push_back(m_vertex_attribute[v].pos());
+                }
+                S.back().push_back(at[v]);
+            }
+        };
+        for (const Tuple& t : get_faces())
+            if (m_face_extra[t.fid(*this)].label == 1) add(get_face_vids(t));
+        for (const Tuple& t : get_edges())
+            if (m_edge_attribute[t.eid(*this)].label == 1)
+                add(std::array<size_t, 2>{{t.vid(*this), t.switch_vertex(*this).vid(*this)}});
+        for (const Tuple& t : get_vertices())
+            if (m_vertex_extra[t.vid(*this)].label == 1) add(std::array<size_t, 1>{{t.vid(*this)}});
+        return grow_exact::InputComplex(std::move(V), S);
+    }();
+    for (const Tuple& t : get_faces()) {
+        if (t.switch_tetrahedron(*this)) continue;
+        const auto f = get_face_vids(t);
+        if (!grow_exact::simplex_beyond(
+                I0,
+                {m_vertex_attribute[f[0]].pos(),
+                 m_vertex_attribute[f[1]].pos(),
+                 m_vertex_attribute[f[2]].pos()},
+                Rational(delta) + Rational(tol)))
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: the boundary of the domain is within target_distance + "
+                "EXPERIMENTAL_t_ops_grow_tau ({}) of the input complex, at the boundary face ({}, "
+                "{}, {}); the offset could reach it. Reduce target_distance, or pad the background "
+                "mesh.",
+                delta + tol,
+                f[0],
+                f[1],
+                f[2]);
+    }
     // l_k: EXPERIMENTAL_t_ops_growth_termination_len, explicit and separate from the trace's
     // tolerance. As 2D's.
     const double l_term = m_offset_params.t_ops_growth_termination_len;
@@ -1744,24 +1798,23 @@ void TopoOffsetTetMesh::t_ops_grow()
     // and A2's record 5: a link face left in O by a release counts in Cl St_O of its vertices, so S
     // full can fail at a later take and a whole star can make the band touch itself (K3). Rule B,
     // (the disc condition, REVIEW 4 C* and REVIEW 5 E2, E3). L is the link of
-    // s, closed on the box by a cone over its boundary edges from one extra point (its triangles
-    // are not solid). The disc test of a set X of triangles of L: X = L passes; else X must be
-    // non-empty, connected through shared edges, one fan at each of its vertices, and the rest of L
-    // connected through shared edges (REVIEW 4, point 4). Take: D u P must pass (D the link
-    // triangles of the solid tets at s, P those of the tets to be claimed). Release: the mirror,
-    // with U (the link triangles of the open tets at s, plus the cone) and the mirrored forbidden
-    // rule. MEASURED (Task A2, 26 runs): every place where the band touches
-    // itself at the end was made by a change that fails this test.
-    // Rules 1 and 2 as the manuscript states them (Uday 12-23): Rule A above (purity, Rule 1), rule
-    // B (disc), Rule 2 (links, Task LK1 below, which replaces the disc test wherever it decides),
-    // Rule 2 at the lower-dimensional part of I and the gap cut on simplices of every dimension.
-    // "The topological offset does not use the option of partial operations (Implementation): each
-    // claim and each give-up of the offset step is made in full or not at all" (main.tex,
-    // sec:offset): a refused set changes nothing. As 2D's.
-    // Task LK1 (12-22): claims and give-ups decided by main.tex's Rule 1 (purity), Rule 2 (links)
-    // and the meeting set (the comment at LkOver below), for any input I (the comment at lk_low_f()
-    // below); the gap cut on simplices of every dimension (the comment at breaking_raw() in the
-    // take).
+    // s, a sphere, as "every simplex of O is interior to Omega" (main.tex, sec:input; the setup's
+    // refusal above): a vertex on the boundary of the domain throws (lk_shape()). The disc test of
+    // a set X of triangles of L: X = L passes; else X must be non-empty, connected through shared
+    // edges, one fan at each of its vertices, and the rest of L connected through shared edges
+    // (REVIEW 4, point 4). Take: D u P must pass (D the link triangles of the solid tets at s, P
+    // those of the tets to be claimed). Release: the mirror, with U (the link triangles of the open
+    // tets at s) and the mirrored forbidden rule. MEASURED (Task A2, 26 runs): every place where
+    // the band touches itself at the end was made by a change that fails this test. Rules 1 and 2
+    // as the manuscript states them (Uday 12-23): Rule A above (purity, Rule 1), rule B (disc),
+    // Rule 2 (links, Task LK1 below, which replaces the disc test wherever it decides), Rule 2 at
+    // the lower-dimensional part of I and the gap cut on simplices of every dimension. "The
+    // topological offset does not use the option of partial operations (Implementation): each claim
+    // and each give-up of the offset step is made in full or not at all" (main.tex, sec:offset): a
+    // refused set changes nothing. As 2D's. Task LK1 (12-22): claims and give-ups decided by
+    // main.tex's Rule 1 (purity), Rule 2 (links) and the meeting set (the comment at LkOver below),
+    // for any input I (the comment at lk_low_f() below); the gap cut on simplices of every
+    // dimension (the comment at breaking_raw() in the take).
     logger().info(
         "\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1), WMTK_GROW_GAP_GIVEUP 0");
     // over the run, [0] claims, [1] give-ups: operations refused by Rule 2 at an edge with both
@@ -1863,25 +1916,33 @@ void TopoOffsetTetMesh::t_ops_grow()
     // edge (v, y) or face (v, a, b) whose link simplex is not a face of a triangle of X makes
     // Lk_O(v) not pure, so neither a ball nor a sphere. Else X must have one fan at each of its
     // vertices (joined through edges at that vertex), be connected through edges, and have V - E +
-    // F = 1 or 2: X lies in Lk(v), a 2-sphere or a 2-disc, so it is a planar surface, and a
+    // F = 1 or 2: X lies in Lk(v), a 2-sphere (v is interior to Omega; else it throws), and a
     // connected planar surface has V - E + F = 2 minus its number of boundary circles. Reads the
     // star of v only. lk_shape(), on X alone (Lk_{O_k}(v)): 0 empty, 1 a 2-ball or a 2-sphere, 2
     // neither. lk_links_ok() reads X alone and passes at I_{<k}.
     const auto lk_shape = [&](const size_t v, const LkOver& ov) {
         const std::vector<size_t> ts = tids_at(v);
         std::vector<F3> X;
+        std::map<E2, size_t> le; // the edges of Lk(v), with their triangles in it
         std::set<E2> xe;
         std::set<size_t> xv;
         for (const size_t t : ts) {
-            if (lk_t(t, ov) == 0) continue;
             F3 f{{0, 0, 0}};
             size_t i = 0;
             for (const size_t x : sorted_tet(t))
                 if (x != v && i < 3) f[i++] = x;
+            for (const E2& e : edges_of_face(f)) ++le[e];
+            if (lk_t(t, ov) == 0) continue;
             X.push_back(f);
             for (const E2& e : edges_of_face(f)) xe.insert(e);
             xv.insert(f.begin(), f.end());
         }
+        for (const auto& [e, n] : le)
+            if (n == 1)
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: vertex {} of the offset or of a claim lies on the "
+                    "boundary of the domain",
+                    v);
         if (X.empty()) return 0;
         std::vector<size_t> p(X.size());
         std::iota(p.begin(), p.end(), size_t(0));

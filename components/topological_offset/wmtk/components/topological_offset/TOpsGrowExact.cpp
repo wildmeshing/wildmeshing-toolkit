@@ -72,6 +72,20 @@ double up(double x)
     return std::nextafter(x, kInf);
 }
 
+/// The box of some points, rounded outward.
+std::pair<std::array<double, 3>, std::array<double, 3>> hull_box(const std::vector<Vector3r>& pts)
+{
+    std::array<double, 3> lo{{kInf, kInf, kInf}}, hi{{-kInf, -kInf, -kInf}};
+    for (const auto& p : pts) {
+        for (int k = 0; k < 3; ++k) {
+            const double d = p[k].to_double();
+            lo[k] = std::min(lo[k], dn(d));
+            hi[k] = std::max(hi[k], up(d));
+        }
+    }
+    return {lo, hi};
+}
+
 /// A lower bound of the squared distance between two boxes.
 double box_lb2(
     const std::array<double, 3>& alo,
@@ -251,20 +265,19 @@ void InputComplex::build(const std::vector<std::vector<int64_t>>& simplices)
 
 std::vector<int> InputComplex::faces_near(const std::vector<Vector3r>& pts) const
 {
-    std::array<double, 3> hlo{{kInf, kInf, kInf}}, hhi{{-kInf, -kInf, -kInf}};
-    for (const auto& p : pts) {
-        for (int k = 0; k < 3; ++k) {
-            const double d = p[k].to_double();
-            hlo[k] = std::min(hlo[k], dn(d));
-            hhi[k] = std::max(hhi[k], up(d));
-        }
-    }
     // f on the hull is at most the largest distance from the hull to one vertex of I_0.
+    const auto [hlo, hhi] = hull_box(pts);
     double R2 = kInf;
     for (const auto& F : m_faces) {
         if (F.n != 1) continue;
         R2 = std::min(R2, box_ub2(hlo, hhi, m_Vlo[F.v[0]], m_Vhi[F.v[0]]));
     }
+    return faces_within(pts, R2);
+}
+
+std::vector<int> InputComplex::faces_within(const std::vector<Vector3r>& pts, const double R2) const
+{
+    const auto [hlo, hhi] = hull_box(pts);
     std::vector<int> out;
     for (int i = 0; i < int(m_faces.size()); ++i) {
         if (box_lb2(hlo, hhi, m_faces[i].box_lo, m_faces[i].box_hi) <= R2) out.push_back(i);
@@ -637,16 +650,15 @@ std::optional<std::vector<Rational>> solve(
     return z;
 }
 
-} // namespace
-
-std::pair<Rational, Vector3r> simplex_min_sq(
-    const InputComplex& I,
-    const std::vector<Vector3r>& rho)
+/// The least squared distance from rho to the faces of I_0 listed, and a point of rho where it is
+/// taken; nothing if no listed pair holds a unique nearest pair. It is the least over all of I_0
+/// when the list holds every face at that distance from rho.
+std::optional<std::pair<Rational, Vector3r>>
+min_sq_over(const InputComplex& I, const std::vector<int>& faces, const std::vector<Vector3r>& rho)
 {
     const int nr = int(rho.size());
     if (nr < 2 || nr > 3)
-        throw std::invalid_argument("grow_exact: simplex_min_sq takes 2 or 3 points");
-    const auto faces = I.faces_near(rho);
+        throw std::invalid_argument("grow_exact: a simplex rho takes 2 or 3 points");
     bool any = false;
     Rational best;
     Vector3r best_p;
@@ -706,8 +718,26 @@ std::pair<Rational, Vector3r> simplex_min_sq(
             }
         }
     }
-    if (!any) throw std::logic_error("grow_exact: simplex_min_sq found no minimizer");
-    return {best, best_p};
+    if (!any) return std::nullopt;
+    return std::make_pair(best, best_p);
+}
+
+} // namespace
+
+std::pair<Rational, Vector3r> simplex_min_sq(
+    const InputComplex& I,
+    const std::vector<Vector3r>& rho)
+{
+    const auto m = min_sq_over(I, I.faces_near(rho), rho);
+    if (!m) throw std::logic_error("grow_exact: simplex_min_sq found no minimizer");
+    return *m;
+}
+
+bool simplex_beyond(const InputComplex& I, const std::vector<Vector3r>& rho, const Rational& c)
+{
+    const Rational c2 = c * c;
+    const auto m = min_sq_over(I, I.faces_within(rho, up(c2.to_double())), rho);
+    return !m || m->first > c2;
 }
 
 // ============================================================================================
