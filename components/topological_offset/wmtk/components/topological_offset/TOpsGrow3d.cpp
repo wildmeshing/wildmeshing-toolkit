@@ -4385,7 +4385,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                     int64_t(y.second));
             };
             std::set<Key, decltype(before)> queue1(before), queue2(before);
-            std::set<size_t> restored;
+            // The gap cuts made at each vertex taken from Q2 in the round, and the longest edge
+            // at it when it was first taken (the log line after the round).
+            std::map<size_t, std::pair<size_t, double>> gap_cuts_at;
             for (const size_t v : F) queue1.insert(key(v));
             std::vector<size_t> pre_ring;
             size_t pre_vcap = 0;
@@ -4462,9 +4464,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             };
             drain_e();
             // The round order (Uday 12-16, both dimensions): the drain above is the round's first
-            // R1, over the whole front. While a vertex of queue2 is restorable (on the front, not
-            // restored this round, and not skipped: a restore that changed nothing is not repeated
-            // until Cl St(s) changes), R2 restores each restorable vertex of queue2 once and R1
+            // R1, over the whole front. While a vertex of queue2 is restorable (on the front),
+            // R2 takes each restorable vertex of queue2 once and R1
             // runs again over the whole front. Then the exit check: every tet has AMIPS <=
             // stop_energy, and settle_mark's tests pass; if it passes, the run
             // ends without R3, else R3 runs and the next round checks again. The check does not
@@ -4487,18 +4488,20 @@ void TopoOffsetTetMesh::t_ops_grow()
             // vertex takes), so R3 runs and the vertices the gap cut made wait a round: one halving
             // per round (wall 3
             // -> 26 rounds; r10_sphere_convex_d_in and r2_sphere_convex_c capped at 30).
-            // "When Q1 is empty, take, in any order, every vertex s of Q2 that is on the front and
-            // was not taken before in this round, and check each again. If it still breaks the
-            // pre-condition, enforce it (one gap cut). If the pre-condition now holds, perform the
-            // local growth operation at s. If the gap cut or the operation changed the mesh or O,
-            // insert in Q1 [the three sets] ... When every such vertex of Q2 has been taken once,
-            // return to the first item. The round ends when Q1 is empty and no vertex of Q2 can be
-            // taken" (main.tex, Implementation). restored: the vertices taken from Q2 this round,
-            // each recorded at its take. take(TAKE_RESTORED) checks again, makes the gap cut if
-            // the pre-condition still breaks, and the operation if it then holds.
-            const auto restorable = [&](const size_t s) {
-                return on_front(s) && !restored.count(s);
-            };
+            // The changed round (Uday 12-24): "Q1 empty: take each front vertex s of Q2: a gap cut
+            // if the pre-condition still fails, then the operation if it holds, then L3. When all
+            // are taken, back to L2"; "the round ends when Q1 is empty and Q2 holds no front
+            // vertex". A vertex may be taken from Q2 more than once in a round: after a gap cut at
+            // s, L3 puts s in Q1 again and L2 puts it in Q2 if the pre-condition still fails, so
+            // the gap cut is repeated at s until every simplex that breaks the pre-condition at s
+            // is smaller than l. No cap: at one vertex the gap cuts stop after at most
+            // 1 + log2(longest edge at s / l), because each gap cut splits the edges at s before
+            // the others. Why: with at most one gap cut per vertex in a round, a remeshing without
+            // a rule on Psi can undo that gap cut in every round (a 2D example: one gap cut at s,
+            // three collapses give back the same state), and no round ends with no gap cut due.
+            // take(TAKE_RESTORED) checks again, makes the gap cut if the pre-condition still
+            // fails, and the operation if it then holds.
+            const auto restorable = [&](const size_t s) { return on_front(s); };
             const auto any_restorable = [&]() {
                 for (const Key& q : queue2)
                     if (restorable(q.second)) return true;
@@ -4524,13 +4527,19 @@ void TopoOffsetTetMesh::t_ops_grow()
                     const size_t s = q.second;
                     if (!queue2.count(q) || !restorable(s)) continue;
                     queue2.erase(q);
-                    restored.insert(s);
                     ++q2_takes;
                     ++n_restored;
                     claimed_vs.clear();
-                    const size_t splits0 = st.splits();
+                    const size_t splits0 = st.splits(), passes0 = st.passes;
+                    if (!gap_cuts_at.count(s)) {
+                        double longest = 0;
+                        for (const size_t x : get_one_ring_vids_for_vertex(s))
+                            longest = std::max(longest, (P(x) - P(s)).norm());
+                        gap_cuts_at[s] = {0, longest};
+                    }
                     note_pre(s);
                     take(s, st, TAKE_RESTORED, claimed_vs);
+                    gap_cuts_at[s].first += st.passes - passes0;
                     n_nothing += claimed_vs.empty() && st.splits() == splits0;
                     after_take(s, splits0);
                 }
@@ -4555,6 +4564,26 @@ void TopoOffsetTetMesh::t_ops_grow()
                     st.n_claimed - c0,
                     st.cuts - k0,
                     queue2.size());
+            }
+            // The largest number of gap cuts made at one vertex in the round, beside that vertex's
+            // bound 1 + log2(longest edge at s / l), 1 if that edge is shorter than l, with the
+            // longest edge read when s was first taken from Q2 in the round.
+            {
+                size_t v_max = 0, n_max = 0;
+                double longest = 0;
+                for (const auto& [v, x] : gap_cuts_at) {
+                    if (x.first <= n_max) continue;
+                    v_max = v;
+                    n_max = x.first;
+                    longest = x.second;
+                }
+                logger().info(
+                    "\t[grow] round {}: largest number of gap cuts at one vertex {} (vertex {}), "
+                    "its bound 1 + log2(longest edge at it / l) {:.3f}",
+                    round,
+                    n_max,
+                    v_max,
+                    longest < l_term ? 1. : 1. + std::log2(longest / l_term));
             }
             // st starts the round at 0: its claims and cuts are the round's.
             logger().info(
