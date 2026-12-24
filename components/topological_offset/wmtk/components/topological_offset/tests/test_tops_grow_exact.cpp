@@ -3,6 +3,7 @@
 
 #include <wmtk/components/topological_offset/TOpsGrowExact.hpp>
 
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -81,8 +82,8 @@ TEST_CASE("grow-exact-tetrahedron-of-the-input", "[grow_exact]")
     const Vector3r a = P3(Q(2), Q(2), Q(-1)), b = P3(Q(2), Q(2), Q(7));
     CHECK(I.sq_dist(a) == Q(1));
     CHECK(I.sq_dist(b) == Q(1, 3));
-    CHECK_FALSE(edge_max_ge(I, a, b, Q(3, 2)));
-    CHECK(edge_max_ge(I, a, b, Q(1)));
+    CHECK_FALSE(edge_reaches(I, a, b, Q(3, 2)).has_value());
+    CHECK(edge_reaches(I, a, b, Q(1)).has_value());
     CHECK_FALSE(rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p).has_value());
     const InputComplex faces(V, {{0, 1, 2}, {0, 1, 3}, {0, 2, 3}, {1, 2, 3}});
     CHECK(rise_on_edge(faces, a, b, Q(1), Q(1, 3), p).has_value());
@@ -90,10 +91,8 @@ TEST_CASE("grow-exact-tetrahedron-of-the-input", "[grow_exact]")
     // A triangle inside the tetrahedron, its edges closer than 3/2 to the faces, its middle not.
     const Vector3r u = P3(Q(1, 2), Q(1, 2), Q(2)), v = P3(Q(7), Q(1, 2), Q(2)),
                    w = P3(Q(1, 2), Q(7), Q(2));
-    CHECK(rise_on_triangle(I, u, v, w, Q(0), Q(0), Q(0), p).rule == TriangleRule::NotApplies);
-    CHECK(
-        rise_on_triangle(faces, u, v, w, Q(1, 4), Q(1, 12), Q(1, 12), p).rule ==
-        TriangleRule::CutsTriangle);
+    CHECK_FALSE(rise_on_triangle(I, u, v, w, Q(0), Q(0), Q(0), p).has_value());
+    CHECK(rise_on_triangle(faces, u, v, w, Q(1, 4), Q(1, 12), Q(1, 12), p).has_value());
     CHECK(simplex_min_sq(I, {u, v, w}).first == Q(0));
     CHECK_FALSE(simplex_beyond(I, {u, v, w}, Q(0)));
 }
@@ -141,10 +140,10 @@ TEST_CASE("grow-exact-rise-on-edge", "[grow_exact]")
     const auto cut = rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p2);
     REQUIRE(cut);
     CHECK(same(cut->point, P3(Q(2), Q(1))));
-    CHECK(edge_max_ge(I, a, b, Q(2)));
+    CHECK(edge_reaches(I, a, b, Q(2)).has_value());
     const auto p94 = params(Q(1), Q(1, 4), Q(5, 4), Q(1, 8)); // bound 9/4 > sqrt 5
     CHECK(!rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p94));
-    CHECK(!edge_max_ge(I, a, b, Q(9, 4)));
+    CHECK_FALSE(edge_reaches(I, a, b, Q(9, 4)).has_value());
     // A beyond end: the rule does not apply.
     const auto pb = params(Q(1, 2), Q(1, 4), Q(3, 2), Q(1, 8));
     CHECK(!rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), pb));
@@ -158,8 +157,8 @@ TEST_CASE("grow-exact-rise-on-edge-irrational", "[grow_exact]")
         std::vector<Vector2r>{P2(Q(0), Q(0)), P2(Q(4), Q(-10)), P2(Q(4), Q(10))},
         {{0}, {1, 2}});
     const Vector3r a = P3(Q(0), Q(1)), b = P3(Q(4), Q(3));
-    CHECK(edge_max_ge(I, a, b, Q(12, 5)));
-    CHECK(!edge_max_ge(I, a, b, Q(5, 2)));
+    CHECK(edge_reaches(I, a, b, Q(12, 5)).has_value());
+    CHECK_FALSE(edge_reaches(I, a, b, Q(5, 2)).has_value());
     const auto p = params(Q(2), Q(1, 4), Q(2, 5), Q(1, 8)); // bound 12/5
     const auto cut = rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p);
     REQUIRE(cut);
@@ -209,7 +208,7 @@ TEST_CASE("grow-exact-edge-bounds-agree-with-the-tests", "[grow_exact]")
         for (size_t i = 0; i < g.size(); ++i) {
             for (size_t j = i + 1; j < g.size(); ++j) {
                 const Rational fa = I.sq_dist(g[i]), fb = I.sq_dist(g[j]);
-                const bool high = edge_max_ge(I, g[i], g[j], p.delta + p.max_tol);
+                const bool high = edge_reaches(I, g[i], g[j], p.delta + p.max_tol).has_value();
                 const bool low = f_le(simplex_min_sq(I, {g[i], g[j]}).first, p.delta - p.max_tol);
                 if (rise_ruled_out(g[i], g[j], fa, fb, p)) {
                     ++rise_settled;
@@ -286,20 +285,14 @@ TEST_CASE("grow-exact-rise-on-triangle-circumcenter", "[grow_exact]")
              {Q(51, 20), false}}) {
         const auto p = params(Q(2), Q(1, 4), bound - Q(2), Q(1, 20));
         const auto r = rise_on_triangle(I, V[0], V[1], V[2], Q(0), Q(0), Q(0), p);
-        if (!applies) {
-            CHECK(r.rule == TriangleRule::NotApplies);
-            continue;
-        }
-        REQUIRE(r.rule == TriangleRule::CutsTriangle);
-        REQUIRE(r.point);
-        CHECK(f_ge(I.sq_dist(*r.point), bound - p.tau_p));
-        CHECK((*r.point)[2] == Q(0));
+        CHECK(r.has_value() == applies);
+        if (!r) continue;
+        CHECK(f_ge(I.sq_dist(*r), bound - p.tau_p));
+        CHECK((*r)[2] == Q(0));
     }
-    // A bound the edges reach: the rule applies to an edge, T is not cut.
+    // A bound the edges reach: the rule applies to an edge, and T is not tested.
     const auto pe = params(Q(2), Q(1, 4), Q(1, 5), Q(1, 20)); // bound 11/5 < sqrt 5
-    CHECK(
-        rise_on_triangle(I, V[0], V[1], V[2], Q(0), Q(0), Q(0), pe).rule ==
-        TriangleRule::AppliesToAnEdge);
+    CHECK(rise_on_edge(I, V[1], V[2], Q(0), Q(0), pe).has_value());
 }
 
 TEST_CASE("grow-exact-rise-on-triangle-no-rational-point", "[grow_exact]")
@@ -315,10 +308,9 @@ TEST_CASE("grow-exact-rise-on-triangle-no-rational-point", "[grow_exact]")
     const Vector3r u = P3(Q(1), Q(3, 2)), v = P3(Q(3, 2), Q(3, 2)), w = P3(Q(5, 4), Q(2));
     const auto p = params(Q(9, 10), Q(1, 20), Q(1, 10), Q(1, 40));
     const auto r = rise_on_triangle(I, u, v, w, I.sq_dist(u), I.sq_dist(v), I.sq_dist(w), p);
-    REQUIRE(r.rule == TriangleRule::CutsTriangle);
-    REQUIRE(r.point);
-    CHECK(f_ge(I.sq_dist(*r.point), Q(1) - p.tau_p));
-    CHECK(!f_ge(I.sq_dist(*r.point), Q(1))); // T has no rational point with f >= 1
+    REQUIRE(r);
+    CHECK(f_ge(I.sq_dist(*r), Q(1) - p.tau_p));
+    CHECK(!f_ge(I.sq_dist(*r), Q(1))); // T has no rational point with f >= 1
     CHECK(!triangle_reaches(I, u, v, w, Q(1001, 1000), Q(1, 1000)));
 }
 
@@ -374,12 +366,94 @@ TEST_CASE("grow-exact-dip-on-triangle", "[grow_exact]")
     // f is sqrt 2 (at (1,0,0) and (0,1,0)) and sqrt(3/2) on the edge x + y = 3.
     const auto p = params(Q(2), Q(1, 2), Q(4, 5), Q(1, 4)); // bound 6/5: T only
     const auto r = dip_on_triangle(I, a, b, c, I.sq_dist(a), I.sq_dist(b), I.sq_dist(c), p);
-    REQUIRE(r.rule == TriangleRule::CutsTriangle);
-    CHECK(same(*r.point, P3(Q(1), Q(1))));
+    REQUIRE(r);
+    CHECK(same(*r, P3(Q(1), Q(1))));
     const auto pe = params(Q(2), Q(1, 2), Q(1, 2), Q(1, 4)); // bound 3/2 >= sqrt 2: an edge
-    CHECK(
-        dip_on_triangle(I, a, b, c, I.sq_dist(a), I.sq_dist(b), I.sq_dist(c), pe).rule ==
-        TriangleRule::AppliesToAnEdge);
+    CHECK(dip_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), pe).has_value());
+}
+
+TEST_CASE("grow-exact-triangle-rules-agree-with-samples", "[grow_exact]")
+{
+    // On the triangles between the points of a grid, around a point, a segment, a triangle and a
+    // tetrahedron: where a rule applies to an edge the triangle is not tested, as the callers do;
+    // otherwise f at the points of a lattice on the triangle never contradicts the answer, the cut
+    // holds the bound of its rule, and the bounds of f hold f.
+    const InputComplex I(
+        std::vector<Vector3r>{
+            P3(Q(0), Q(0)),
+            P3(Q(4), Q(-3)),
+            P3(Q(4), Q(3), Q(1)),
+            P3(Q(-5), Q(4)),
+            P3(Q(-3), Q(5)),
+            P3(Q(-4), Q(4), Q(2)),
+            P3(Q(0), Q(-5)),
+            P3(Q(1), Q(-5)),
+            P3(Q(0), Q(-4)),
+            P3(Q(0), Q(-5), Q(1)),
+            P3(Q(20), Q(0)),
+            P3(Q(24), Q(0)),
+            P3(Q(22), Q(4))},
+        {{0}, {1, 2}, {3, 4, 5}, {6, 7, 8, 9}, {10}, {11}, {12}});
+    std::vector<Vector3r> g;
+    for (int x = -4; x <= 5; x += 3)
+        for (int y = -4; y <= 5; y += 3) g.push_back(P3(Q(x), Q(2 * y + 1, 2), Q(x + y, 5)));
+    // Near three points of I whose circumcenter is at distance 5/2 from them.
+    for (const auto& [x, y] : {std::pair{20, 0}, std::pair{24, 0}, std::pair{22, 4}})
+        for (int z = -1; z <= 1; ++z) g.push_back(P3(Q(x), Q(y), Q(z, 4)));
+    for (const Vector3r& x : g) {
+        const double f = std::sqrt(I.sq_dist(x).to_double());
+        CHECK(I.lower_bound(x) <= f * (1 + 1e-14));
+        CHECK(I.upper_bound(x) >= f * (1 - 1e-14));
+        CHECK(I.upper_bound(x) - I.lower_bound(x) < 1e-11);
+    }
+    size_t rises = 0, dips = 0;
+    const int n = 6;
+    for (const Rational& max_tol : {Q(2, 5), Q(5, 8), Q(1)}) {
+        const auto p = params(Q(2), Q(1, 4), max_tol, Q(1, 16));
+        for (size_t i = 0; i < g.size(); ++i) {
+            for (size_t j = i + 1; j < g.size(); ++j) {
+                for (size_t k = j + 1; k < g.size(); ++k) {
+                    const std::array<Vector3r, 3> t{{g[i], g[j], g[k]}};
+                    const std::array<Rational, 3> f2{
+                        {I.sq_dist(t[0]), I.sq_dist(t[1]), I.sq_dist(t[2])}};
+                    bool high = false, low = false; // at a point of the lattice
+                    for (int r = 0; r <= n; ++r)
+                        for (int s = 0; r + s <= n; ++s) {
+                            Vector3r x;
+                            for (int c = 0; c < 3; ++c)
+                                x[c] = (Q(r) * t[0][c] + Q(s) * t[1][c] + Q(n - r - s) * t[2][c]) /
+                                       Q(n);
+                            const Rational q = I.sq_dist(x);
+                            high = high || f_ge(q, p.delta + p.max_tol);
+                            low = low || f_le(q, p.delta - p.max_tol);
+                        }
+                    bool beyond = false, inside = false, rise_e = false, dip_e = false;
+                    for (int e = 0; e < 3; ++e) {
+                        const int h = (e + 1) % 3;
+                        beyond = beyond || side(f2[e], p) == Side::Beyond;
+                        inside = inside || side(f2[e], p) == Side::Inside;
+                        rise_e = rise_e || rise_on_edge(I, t[e], t[h], f2[e], f2[h], p);
+                        dip_e = dip_e || dip_on_edge(I, t[e], t[h], f2[e], f2[h], p);
+                    }
+                    if (!beyond && !rise_e) {
+                        const auto r =
+                            rise_on_triangle(I, t[0], t[1], t[2], f2[0], f2[1], f2[2], p);
+                        if (high) CHECK(r.has_value());
+                        if (r) CHECK(f_ge(I.sq_dist(*r), p.delta + p.max_tol - p.tau_p));
+                        rises += r.has_value();
+                    }
+                    if (!inside && !dip_e) {
+                        const auto d = dip_on_triangle(I, t[0], t[1], t[2], f2[0], f2[1], f2[2], p);
+                        if (low) CHECK(d.has_value());
+                        if (d) CHECK(f_le(I.sq_dist(*d), p.delta - p.max_tol));
+                        dips += d.has_value();
+                    }
+                }
+            }
+        }
+    }
+    CHECK(rises > 0);
+    CHECK(dips > 0);
 }
 
 // ---- the size of a d-simplex against the guard l.

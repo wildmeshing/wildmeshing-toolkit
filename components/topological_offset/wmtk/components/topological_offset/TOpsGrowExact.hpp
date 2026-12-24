@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -76,11 +77,10 @@ bool f_order_less(const Rational& f2a, int64_t a, const Rational& f2b, int64_t b
  * point outside them the nearest point of a tetrahedron lies on the boundary of their union, which
  * the triangles in one tetrahedron cover. So leaving them out changes no result.
  *
- * Certified filter: each face keeps a box rounded outward from its rational coordinates. For a
- * query on the convex hull H of some points, R is an upper bound of f on H (the largest distance
- * from H to one vertex of I_0, rounded up), and a face whose box is farther than R from the box of
- * H, rounded down, is left out. Such a face is farther than f from every point of H, so it is
- * never the nearest face there, and leaving it out changes no result.
+ * Certified bounds: faces_within(), upper_bound(), lower_bound() and below() read doubles, with
+ * the rounding of every operation bounded (bound_error() in the .cpp). Each answers only what is
+ * sure: a face they leave out, or a simplex they settle, is one that the exact test would leave out
+ * or settle, so they change no result, only its cost.
  */
 class InputComplex
 {
@@ -106,25 +106,31 @@ public:
         Vector3r o;
         std::array<Vector3r, 3> e;
         std::array<std::array<Rational, 2>, 2> Ginv;
-        std::array<double, 3> box_lo, box_hi;
+        std::array<double, 3> box_lo, box_hi; ///< rounded outward
     };
     const std::vector<Vector3r>& vertices() const { return m_V; }
     const std::vector<Face>& faces() const { return m_faces; }
-    /// The faces that can be nearest at a point of the convex hull of pts (certified, above).
-    std::vector<int> faces_near(const std::vector<Vector3r>& pts) const;
-    /// The faces with a point at squared distance at most R2 from the convex hull of pts, and maybe
-    /// others: a face left out is farther (certified, the box bound above).
-    std::vector<int> faces_within(const std::vector<Vector3r>& pts, double R2) const;
+    /// The faces within r of the convex hull of pts (1 to 3 points), and maybe others: a face left
+    /// out is farther than r from it.
+    std::vector<int> faces_within(const std::vector<Vector3r>& pts, double r) const;
+    /// lower_bound(x) <= f(x) <= upper_bound(x).
+    double upper_bound(const Vector3r& x) const;
+    double lower_bound(const Vector3r& x) const;
+    /// True only if f < c at every point of the convex hull of pts (1 to 3 points): the distance to
+    /// one simplex of I_0, or to one of its points, is convex, so on the hull it is at most its
+    /// largest value at pts, and for one of those nearest to the middle of the hull that value is
+    /// below c. False decides nothing.
+    bool below(const std::vector<Vector3r>& pts, double c) const;
 
 private:
+    struct Near;
     void build(const std::vector<std::vector<int64_t>>& simplices);
     std::vector<Vector3r> m_V;
-    std::vector<std::array<double, 3>> m_Vlo, m_Vhi;
     std::vector<Face> m_faces;
+    std::shared_ptr<const Near> m_near; ///< the faces in doubles and the tree of their boxes
 };
 
-/// A cut: the rational point of the cut simplex and, on an edge (a, b), the fraction t from a,
-/// 0 < t < 1, point = a + t (b - a). On a triangle t is unused (0).
+/// A cut of an edge (a, b): the rational point = a + t (b - a), 0 < t < 1.
 struct Cut
 {
     Rational t;
@@ -145,9 +151,9 @@ struct Cut
  *   point." The largest value of f^2 on the edge is taken at an end, at a break point (where a
  *   face's active state changes, a rational t) or where two pieces q_phi, q_phi' are equal (a root
  *   a + b sqrt(D) of a polynomial of degree at most 2); each is tested by exact signs of numbers
- *   a + b sqrt(D). The cut is at a rational such point with f >= c if there is one; otherwise at a
- *   rational point near an irrational one with f >= c, which the proof of lem:exact-edge shows
- *   exists, reached by halving an interval around that point.
+ *   a + b sqrt(D) (edge_reaches()). The cut is at a rational such point with f >= c if there is
+ *   one; otherwise at a rational point near an irrational one with f >= c, which the proof of
+ *   lem:exact-edge shows exists, reached by halving an interval around that point.
  * Dip: "a simplex with no inside vertex and a point with f <= delta - max_tol is cut at such a
  *   point." min_e f^2 is rational and taken at a rational point (lem:exact-edge); the cut is there.
  *
@@ -156,8 +162,7 @@ struct Cut
  */
 bool root_applies(const Rational& f2a, const Rational& f2b, const CutParams& p);
 /// True only if the rise (dip) rule does not apply to the edge, by a bound that reads f at the ends
-/// alone; false decides nothing. rise_on_edge() and dip_on_edge() ask it first; a caller that keeps
-/// their answers asks it too and keeps none for an edge it settles. With L = |b - a|:
+/// alone; false decides nothing. rise_on_edge() and dip_on_edge() ask it first. With L = |b - a|:
 ///   rise: f is 1-Lipschitz, so f <= (f(a) + f(b) + L) / 2 on the edge; in doubles, each rounded
 ///     outward;
 ///   dip: f^2 - |x|^2 is the smallest over the points y of |I_0| of |x - y|^2 - |x|^2, affine in x,
@@ -198,8 +203,16 @@ std::optional<Cut> dip_on_edge(
     const Rational& f2b,
     const CutParams& p);
 
-/// max_e f >= c on the edge (a, b), decided exactly (lem:exact-edge); c rational.
-bool edge_max_ge(const InputComplex& I, const Vector3r& a, const Vector3r& b, const Rational& c);
+/// max_e f >= bound on the edge (a, b), decided exactly (lem:exact-edge): the fraction t from a,
+/// 0 <= t <= 1, of a rational point with f >= bound, or nothing if f < bound on the whole edge.
+/// If the certified bound InputComplex::below() settles every part of the edge, halved a few times,
+/// nothing else is read. The test reads the faces of I_0 within the bound of the edge alone: at a
+/// point, f >= bound holds exactly when it holds for these. If f >= bound at a point of the edge,
+/// it holds at an end or at a point that lem:exact-edge names for these faces: otherwise one q_phi
+/// alone is the least one near a maximal interval with f >= bound and equals bound^2 at its ends,
+/// and a convex q_phi that is smaller outside is then constant.
+std::optional<Rational>
+edge_reaches(const InputComplex& I, const Vector3r& a, const Vector3r& b, const Rational& bound);
 
 /// min f^2 over a simplex rho with 2 or 3 rational vertices (an edge or a triangle), rational,
 /// and a rational point of rho where it is taken (lem:exact-edge, "The smallest value": the
@@ -210,32 +223,20 @@ std::pair<Rational, Vector3r> simplex_min_sq(
     const std::vector<Vector3r>& rho);
 
 /// f > c at every point of a simplex rho with 2 or 3 rational vertices, decided exactly; c >= 0
-/// rational. The faces of I_0 farther than c from rho (faces_within) are left out, so a rho far
-/// from I_0 costs the box tests alone.
+/// rational. The faces of I_0 farther than c from rho (faces_within) are left out.
 bool simplex_beyond(const InputComplex& I, const std::vector<Vector3r>& rho, const Rational& c);
 
-/// The result of a cut rule on a triangle T (d = 3).
-enum class TriangleRule {
-    NotApplies, ///< the rule applies to neither T nor any edge of T
-    AppliesToAnEdge, ///< the rule applies to an edge of T; "T is not cut"
-    CutsTriangle ///< the rule applies to T and to none of its edges; T is cut at the point
-};
-struct TriangleCut
-{
-    TriangleRule rule = TriangleRule::NotApplies;
-    std::optional<Vector3r> point;
-};
-
 /**
- * The rise rule on a triangle T = (a, b, c), d = 3 (Implementation; lem:exact-triangle). "The
- * rise rule tests the edges of a triangle T with no beyond vertex first. If f >= delta + max_tol
- * at a point of an edge, the rule applies to this edge, and T is not cut. Otherwise the rule
- * applies to T exactly when f >= delta + max_tol at one of the finitely many points that
- * lem:exact-triangle(a) names. ... If the rule applies to T and to none of its edges, it cuts T at
- * a rational point of the open triangle with f >= delta + max_tol - tau', found from one of these
- * points (lem:exact-triangle(b))."
+ * The rise rule on a triangle T = (a, b, c), d = 3 (Implementation; lem:exact-triangle): nothing if
+ * the rule does not apply to T, else the point where it cuts. "The rise rule tests the edges of a
+ * triangle T with no beyond vertex first. If f >= delta + max_tol at a point of an edge, the rule
+ * applies to this edge, and T is not cut": the caller has tested the edges (rise_on_edge()) and
+ * calls this only when the rule applies to none. "Otherwise the rule applies to T exactly when f >=
+ * delta + max_tol at one of the finitely many points that lem:exact-triangle(a) names. ... If the
+ * rule applies to T and to none of its edges, it cuts T at a rational point of the open triangle
+ * with f >= delta + max_tol - tau', found from one of these points (lem:exact-triangle(b))."
  */
-TriangleCut rise_on_triangle(
+std::optional<Vector3r> rise_on_triangle(
     const InputComplex& I,
     const Vector3r& a,
     const Vector3r& b,
@@ -247,12 +248,12 @@ TriangleCut rise_on_triangle(
 
 /**
  * The dip rule on a triangle T (d = 3): "a simplex with no inside vertex and a point with f <=
- * delta - max_tol is cut at such a point", tested on the edges first as the rise rule ("A simplex
- * is cut only when the same rule applies to none of its faces"). min_T f^2 is rational and taken
- * at a rational point (simplex_min_sq); when the rule applies to no edge, that point is in the
- * open triangle and the cut is there.
+ * delta - max_tol is cut at such a point". "A simplex is cut only when the same rule applies to
+ * none of its faces": the caller has tested the edges (dip_on_edge()) and calls this only when the
+ * rule applies to none. min_T f^2 is rational and taken at a rational point (simplex_min_sq),
+ * which is then in the open triangle: the cut is there.
  */
-TriangleCut dip_on_triangle(
+std::optional<Vector3r> dip_on_triangle(
     const InputComplex& I,
     const Vector3r& a,
     const Vector3r& b,
@@ -267,12 +268,17 @@ TriangleCut dip_on_triangle(
  * caller has tested them), bound > 0. Returns nothing when f < bound on all of the triangle, and
  * otherwise a rational point of the open triangle with f >= bound - tau_p, checked exactly.
  *
+ * The parts of T that the certified bound InputComplex::below() settles are dropped first. If f >=
+ * bound somewhere on T, the proof of (a) names a point P of T with f(P) = bound on two curves of
+ * faces of I_0 at distance bound from P; P lies in a part that is left, and the faces within the
+ * bound of this part hold both. So (a) is read on each part that is left, with these faces alone.
+ *
  * (a): the points are the common points of two curves C_rho = {q_rho = bound^2} on the plane of
  * T, for the faces rho of I_0 with q_rho not constant and smaller than bound^2 somewhere on the
  * plane, when the two curves have finitely many common points. In rational coordinates (X, Y) =
  * (x - k y, y), k the first of 0, 1, -1, 2, ... for which both have degree 2 in Y and no two real
  * common points have the same X, these are the real roots X of the resultant in Y (degree at most
- * 4), with Y a rational function of X. Every test at such a point (in T; for each face, its
+ * 4), with Y a rational function of X. Every test at such a point (in the part; for each face, its
  * nearest point in the face; the squared distance against bound^2) is the sign of a polynomial
  * with rational coefficients at a real root, decided by the gcd with the squarefree resultant
  * (zero) or by halving the root's isolating interval until the polynomial has no root in it

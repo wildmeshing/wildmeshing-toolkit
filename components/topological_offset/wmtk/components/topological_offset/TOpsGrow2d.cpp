@@ -9,6 +9,7 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -274,38 +275,42 @@ void TopoOffsetTriMesh::t_ops_grow()
     // f^2 at a vertex, exact: "At a vertex they compare f^2, a rational number (lem:exact-edge),
     // with the square of the rational bound when the bound is positive; a bound that is not
     // positive decides alone" (main.tex, Implementation). Kept with the exact position it was read
-    // at. cp: the constants of the tests, exact values of the numbers given. dist() and dist_k(),
-    // in doubles, are for the log and the pictures.
+    // at, the side of the level set there, and an id that no other vertex and no other position
+    // has: what depends on the positions of some vertices alone is kept with their ids. cp: the
+    // constants of the tests, exact values of the numbers given. dist() and dist_k(), in doubles,
+    // are for the log and the pictures.
     const grow_exact::CutParams cp{
         Rational(delta),
         Rational(tol),
         Rational(max_tol),
         Rational(m_offset_params.t_ops_grow_tau_prime)};
-    struct F2Memo
+    struct VtxF
     {
-        bool read = false;
+        size_t id = 0; // 0: not read
         Vector2r p;
         Rational f2;
+        grow_exact::Side side = grow_exact::Side::OnLevelSet;
     };
-    std::vector<F2Memo> f2_memo;
-    const auto f2 = [&](const size_t v) -> Rational {
-        if (v >= f2_memo.size()) f2_memo.resize(std::max(v + 1, 2 * f2_memo.size()));
-        F2Memo& m = f2_memo[v];
+    std::deque<VtxF> vf_memo; // a deque: growing it keeps the references that vf() gave
+    size_t vf_ids = 0;
+    const auto vf = [&](const size_t v) -> const VtxF& {
+        if (v >= vf_memo.size()) vf_memo.resize(v + 1);
+        VtxF& m = vf_memo[v];
         const VertexAttributes& at = m_vertex_attribute[v];
-        bool same = m.read;
+        bool same = m.id != 0;
         for (int i = 0; i < 2 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
         if (!same) {
+            m.id = ++vf_ids;
             m.p = at.pos();
             m.f2 = I0.sq_dist(m.p);
-            m.read = true;
+            m.side = grow_exact::side(m.f2, cp);
         }
-        return m.f2;
+        return m;
     };
+    const auto f2 = [&](const size_t v) -> Rational { return vf(v).f2; };
     // "A point is beyond if f > delta + tau, on the level set if |f - delta| <= tau, and inside if
     // f < delta - tau" (main.tex, sec:offset).
-    const auto beyond = [&](const size_t v) {
-        return grow_exact::side(f2(v), cp) == grow_exact::Side::Beyond;
-    };
+    const auto beyond = [&](const size_t v) { return vf(v).side == grow_exact::Side::Beyond; };
 
     std::vector<CellTag> out_ids_k(nb);
     CellTag out_ids; // every band's
@@ -1412,8 +1417,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // (thm:cuts-finite). The rules act on the edges of the triangles at s, in O or not, tracked or
     // not: a tracked edge's halves keep its tags and labels (split_mid()).
     // cr_test(): the rule that applies to edge e, 0 if none, and the rise's or the dip's cut. The
-    // answer depends on the exact positions of the ends alone, so it is kept with them, except
-    // where a bound of f from the ends settles it (rise_ruled_out(), dip_ruled_out()).
+    // answer depends on the ends' positions alone, so it is kept with their ids (vf()); cr_at()
+    // reads the edges of a star again at every step near it.
     struct CrT
     {
         int rule = 0;
@@ -1421,33 +1426,26 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     struct CrKept
     {
-        bool read = false;
-        std::array<Vector2r, 2> p;
+        std::array<size_t, 2> at{};
         CrT t;
     };
     std::map<std::array<size_t, 2>, CrKept> cr_memo;
-    const auto cr_test = [&](const std::array<size_t, 2>& e) -> CrT {
-        const Rational f2a = f2(e[0]), f2b = f2(e[1]);
-        CrT r;
-        if (grow_exact::root_applies(f2a, f2b, cp)) {
-            r.rule = 1;
-            return r;
+    const auto cr_test = [&](const std::array<size_t, 2>& e) -> const CrT& {
+        const VtxF &a = vf(e[0]), &b = vf(e[1]);
+        CrKept& k = cr_memo[e];
+        const std::array<size_t, 2> at{{a.id, b.id}};
+        if (k.at == at) return k.t;
+        k = {at, {}};
+        const Vector3r pa = grow_exact::lift(a.p), pb = grow_exact::lift(b.p);
+        if (a.side != b.side && a.side != grow_exact::Side::OnLevelSet &&
+            b.side != grow_exact::Side::OnLevelSet) {
+            k.t.rule = 1;
+        } else if (const auto x = grow_exact::rise_on_edge(I0, pa, pb, a.f2, b.f2, cp)) {
+            k.t = {2, *x};
+        } else if (const auto y = grow_exact::dip_on_edge(I0, pa, pb, a.f2, b.f2, cp)) {
+            k.t = {3, *y};
         }
-        const std::array<Vector2r, 2> p{
-            {m_vertex_attribute[e[0]].pos(), m_vertex_attribute[e[1]].pos()}};
-        const Vector3r a = grow_exact::lift(p[0]), b = grow_exact::lift(p[1]);
-        if (grow_exact::rise_ruled_out(a, b, f2a, f2b, cp) &&
-            grow_exact::dip_ruled_out(a, b, f2a, f2b, cp))
-            return r;
-        CrKept& kept = cr_memo[e];
-        if (kept.read && kept.p[0] == p[0] && kept.p[1] == p[1]) return kept.t;
-        if (const auto x = grow_exact::rise_on_edge(I0, a, b, f2a, f2b, cp)) {
-            r = {2, *x};
-        } else if (const auto y = grow_exact::dip_on_edge(I0, a, b, f2a, f2b, cp)) {
-            r = {3, *y};
-        }
-        kept = {true, p, r};
-        return r;
+        return k.t;
     };
     // Per round (log): steps that ran the rules, cuts per rule, of them edges of tracked curves and
     // of them the domain wall (an edge in one triangle).
@@ -1470,10 +1468,16 @@ void TopoOffsetTriMesh::t_ops_grow()
             ++cr_r.tracked;
             cr_r.wall += get_incident_fids_for_edge(e[0], e[1]).size() == 1;
         }
-        const Vector3r a = grow_exact::lift(m_vertex_attribute[e[0]].pos()),
-                       b = grow_exact::lift(m_vertex_attribute[e[1]].pos());
-        const Rational from_a =
-            t.rule > 1 ? t.cut.t : grow_exact::root_on_edge(I0, a, b, f2(e[0]), f2(e[1]), cp)->t;
+        const VtxF &a = vf(e[0]), &b = vf(e[1]);
+        const Rational from_a = t.rule > 1 ? t.cut.t
+                                           : grow_exact::root_on_edge(
+                                                 I0,
+                                                 grow_exact::lift(a.p),
+                                                 grow_exact::lift(b.p),
+                                                 a.f2,
+                                                 b.f2,
+                                                 cp)
+                                                 ->t;
         split_mid(e[0], e[1], &from_a);
     };
     // The cut of the offset step at s; the cuts made. main.tex, sec:offset, Cut: "It cuts the
@@ -3042,6 +3046,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         RemeshStats rs;
         bool r12_exit = false; // the exit check before R3 passed
         double t_r3 = 0;
+        // The remeshing moved vertices: the cut tests kept for positions that are gone go.
+        cr_memo.clear();
         std::vector<size_t> F; // the front vertices at the round's start
         for (const Tuple& t : get_vertices())
             if (on_front(t.vid(*this))) F.push_back(t.vid(*this));

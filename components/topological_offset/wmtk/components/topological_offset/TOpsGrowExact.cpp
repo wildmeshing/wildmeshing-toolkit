@@ -1,5 +1,8 @@
 #include "TOpsGrowExact.hpp"
 
+#include <Eigen/Geometry>
+#include <SimpleBVH/BVH.hpp>
+
 #include <gmp.h>
 
 #include <algorithm>
@@ -8,6 +11,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 
 namespace wmtk::components::topological_offset::grow_exact {
 
@@ -87,36 +91,161 @@ std::pair<std::array<double, 3>, std::array<double, 3>> hull_box(const std::vect
     return {lo, hi};
 }
 
-/// A lower bound of the squared distance between two boxes.
-double box_lb2(
-    const std::array<double, 3>& alo,
-    const std::array<double, 3>& ahi,
-    const std::array<double, 3>& blo,
-    const std::array<double, 3>& bhi)
+using Eigen::Vector3d;
+
+Vector3d to_d(const Vector3r& p)
 {
-    double s = 0;
-    for (int i = 0; i < 3; ++i) {
-        double g = 0;
-        if (blo[i] > ahi[i]) g = std::max(0., dn(blo[i] - ahi[i]));
-        if (alo[i] > bhi[i]) g = std::max(0., dn(alo[i] - bhi[i]));
-        s = dn(s + dn(g * g));
-    }
-    return std::max(0., s);
+    return Vector3d(p[0].to_double(), p[1].to_double(), p[2].to_double());
 }
 
-/// An upper bound of the squared distance between two points of two boxes.
-double box_ub2(
-    const std::array<double, 3>& alo,
-    const std::array<double, 3>& ahi,
-    const std::array<double, 3>& blo,
-    const std::array<double, 3>& bhi)
+/// A simplex in doubles: the corners v[0 .. n - 1] of a face of I_0, each coordinate truncated.
+struct SimplexD
 {
-    double s = 0;
-    for (int i = 0; i < 3; ++i) {
-        const double g = std::max(up(ahi[i] - blo[i]), up(bhi[i] - alo[i]));
-        s = up(s + up(g * g));
+    int n = 0;
+    std::array<Vector3d, 4> v;
+};
+
+/// Weights >= 0 of a point of the simplex v[0 .. n - 1]: the point nearest to x, up to rounding.
+/// The bounds below hold for any weights; near ones make them tight.
+std::array<double, 4> near_weights(const Vector3d& x, const Vector3d* v, int n)
+{
+    std::array<double, 4> w{{0, 0, 0, 0}};
+    if (n == 1) {
+        w[0] = 1;
+    } else if (n == 2) {
+        const Vector3d e = v[1] - v[0];
+        w[1] = std::clamp((x - v[0]).dot(e) / e.squaredNorm(), 0., 1.);
+        w[0] = 1 - w[1];
+    } else if (n == 3) { // by the regions of the triangle's vertices, edges and inside
+        const Vector3d ab = v[1] - v[0], ac = v[2] - v[0];
+        const Vector3d ap = x - v[0], bp = x - v[1], cp = x - v[2];
+        const double d1 = ab.dot(ap), d2 = ac.dot(ap), d3 = ab.dot(bp), d4 = ac.dot(bp),
+                     d5 = ab.dot(cp), d6 = ac.dot(cp);
+        const double va = d3 * d6 - d5 * d4, vb = d5 * d2 - d1 * d6, vc = d1 * d4 - d3 * d2;
+        if (d1 <= 0 && d2 <= 0) {
+            w[0] = 1;
+        } else if (d3 >= 0 && d4 <= d3) {
+            w[1] = 1;
+        } else if (d6 >= 0 && d5 <= d6) {
+            w[2] = 1;
+        } else if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+            w[1] = d1 / (d1 - d3);
+            w[0] = 1 - w[1];
+        } else if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+            w[2] = d2 / (d2 - d6);
+            w[0] = 1 - w[2];
+        } else if (va <= 0 && d4 >= d3 && d5 >= d6) {
+            w[2] = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+            w[1] = 1 - w[2];
+        } else {
+            w[1] = vb / (va + vb + vc);
+            w[2] = vc / (va + vb + vc);
+            w[0] = 1 - w[1] - w[2];
+        }
+    } else { // a tetrahedron: x if it is inside, else the nearest point of its triangles
+        const Vector3d a = v[1] - v[0], b = v[2] - v[0], c = v[3] - v[0], d = x - v[0];
+        const double det = a.dot(b.cross(c));
+        w[1] = d.dot(b.cross(c)) / det;
+        w[2] = d.dot(c.cross(a)) / det;
+        w[3] = d.dot(a.cross(b)) / det;
+        w[0] = 1 - w[1] - w[2] - w[3];
+        if (w[0] >= 0 && w[1] >= 0 && w[2] >= 0 && w[3] >= 0) return w;
+        double best = kInf;
+        for (int o = 0; o < 4; ++o) {
+            std::array<int, 3> id;
+            std::array<Vector3d, 3> t;
+            for (int i = 0, k = 0; i < 4; ++i)
+                if (i != o) id[k] = i, t[k++] = v[i];
+            const auto wt = near_weights(x, t.data(), 3);
+            const double s = (x - wt[0] * t[0] - wt[1] * t[1] - wt[2] * t[2]).squaredNorm();
+            if (!(s < best)) continue;
+            best = s;
+            w = {{0, 0, 0, 0}};
+            for (int k = 0; k < 3; ++k) w[id[k]] = wt[k];
+        }
     }
-    return s;
+    for (double& c : w) c = std::max(c, 0.);
+    return w;
+}
+
+Vector3d weighted(const std::array<double, 4>& w, const Vector3d* v, int n)
+{
+    Vector3d s = Vector3d::Zero();
+    double W = 0;
+    for (int i = 0; i < n; ++i) s += w[i] * v[i], W += w[i];
+    return s / W;
+}
+
+/// The error of the two bounds below. All coordinates, truncated to doubles, are at most M in
+/// magnitude. With u = 2^-53: a difference of two of them is off by at most 6 u M per coordinate
+/// (truncation 4 u M, rounding 2 u M), and is at most 2 sqrt(3) M long. dist_ub: sum w_i (x - v_i)
+/// is off by at most 14 u M sum w_i per coordinate, and the norm and the division add at most 8 u
+/// relative, 53 u M in all. separation_lb: a product n . (p - v) is off by at most 21 u M |n|, and
+/// the norm and the division add 5 u relative, 39 u M in all. Both are below 128 u M.
+double bound_error(double M)
+{
+    return 0x1p-46 * M + std::numeric_limits<double>::min();
+}
+double coord_max(const Vector3d* p, int n)
+{
+    double M = 0;
+    for (int i = 0; i < n; ++i) M = std::max(M, p[i].cwiseAbs().maxCoeff());
+    return M;
+}
+
+/// An upper bound of the distance from x to a simplex: the distance to one of its points, y =
+/// sum w_i v_i / sum w_i with w_i >= 0, which is |sum w_i (x - v_i)| / sum w_i.
+double dist_ub(const Vector3d& x, const SimplexD& S, double err)
+{
+    const auto w = near_weights(x, S.v.data(), S.n);
+    Vector3d g = Vector3d::Zero();
+    double W = 0;
+    for (int i = 0; i < S.n; ++i) g += w[i] * (x - S.v[i]), W += w[i];
+    const double r = g.norm() / W + err;
+    return r < kInf ? r : kInf; // also for a W that is 0 or not finite
+}
+
+/// The nearest points of the segments (a, b) and (c, d), up to rounding: their difference.
+Vector3d segments_diff(const Vector3d& a, const Vector3d& b, const Vector3d& c, const Vector3d& d)
+{
+    const Vector3d u = b - a, v = d - c, r = a - c;
+    const double uu = u.dot(u), vv = v.dot(v), uv = u.dot(v), ur = u.dot(r), vr = v.dot(r);
+    const double den = uu * vv - uv * uv;
+    double s = den > 0 ? std::clamp((uv * vr - ur * vv) / den, 0., 1.) : 0.;
+    double t = (uv * s + vr) / vv;
+    if (t < 0 || t > 1) {
+        t = std::clamp(t, 0., 1.);
+        s = std::clamp((uv * t - ur) / uu, 0., 1.);
+    }
+    return r + s * u - t * v;
+}
+
+/// A lower bound of the distance between the convex hull of p[0 .. np - 1] (np <= 3) and a simplex:
+/// for any vector n it is at least the smallest n . (p_i - v_j) / |n|. n: the difference of a
+/// nearest pair of points, up to rounding, which makes the bound tight; 0 if they meet.
+double separation_lb(const Vector3d* p, int np, const SimplexD& S, double err)
+{
+    double best = kInf;
+    Vector3d n = Vector3d::Zero();
+    const auto take = [&](const Vector3d& d) {
+        const double s = d.squaredNorm();
+        if (s < best) best = s, n = d;
+    };
+    for (int i = 0; i < np; ++i)
+        take(p[i] - weighted(near_weights(p[i], S.v.data(), S.n), S.v.data(), S.n));
+    if (np > 1) {
+        for (int j = 0; j < S.n; ++j) take(weighted(near_weights(S.v[j], p, np), p, np) - S.v[j]);
+        for (int i = 0; i < np; ++i)
+            for (int k = i + 1; k < np; ++k)
+                for (int j = 0; j < S.n; ++j)
+                    for (int l = j + 1; l < S.n; ++l)
+                        take(segments_diff(p[i], p[k], S.v[j], S.v[l]));
+    }
+    double h = kInf;
+    for (int i = 0; i < np; ++i)
+        for (int j = 0; j < S.n; ++j) h = std::min(h, n.dot(p[i] - S.v[j]));
+    const double r = h / n.norm() - err;
+    return r > 0 ? r : 0; // also for n = 0
 }
 
 /// The squared distance from p to the affine hull of a face, and whether its nearest point there
@@ -146,24 +275,6 @@ std::pair<Rational, bool> face_q(const InputComplex::Face& F, const Vector3r& p)
     const Rational l2 = F.Ginv[1][0] * g0 + F.Ginv[1][1] * g1;
     q = q - (l1 * g0 + l2 * g1);
     return {q, sgn(l1) >= 0 && sgn(l2) >= 0 && sgn(Rational(1) - l1 - l2) >= 0};
-}
-
-/// f^2 at p by the identity of the file comment, over the faces listed (which must hold every
-/// face that can be nearest at p).
-Rational f2_over(const InputComplex& I, const std::vector<int>& faces, const Vector3r& p)
-{
-    bool any = false;
-    Rational best;
-    for (const int i : faces) {
-        auto [q, active] = face_q(I.faces()[i], p);
-        if (!active) continue;
-        if (!any || q < best) {
-            best = q;
-            any = true;
-        }
-    }
-    if (!any) throw std::logic_error("grow_exact: no face of I_0 is active at the point");
-    return best;
 }
 
 } // namespace
@@ -198,6 +309,15 @@ bool f_order_less(const Rational& f2a, int64_t a, const Rational& f2b, int64_t b
     return a < b;
 }
 
+/// The faces in doubles, for the certified bounds. A tree of their boxes gives the candidates.
+struct InputComplex::Near
+{
+    std::vector<SimplexD> s; ///< as m_faces
+    std::vector<char> maximal; ///< in no other face
+    double M = 0; ///< the largest coordinate
+    SimpleBVH::BVH tree;
+};
+
 InputComplex::InputComplex(
     std::vector<Vector3r> V,
     const std::vector<std::vector<int64_t>>& simplices)
@@ -217,15 +337,6 @@ InputComplex::InputComplex(
 
 void InputComplex::build(const std::vector<std::vector<int64_t>>& simplices)
 {
-    m_Vlo.resize(m_V.size());
-    m_Vhi.resize(m_V.size());
-    for (size_t i = 0; i < m_V.size(); ++i) {
-        for (int k = 0; k < 3; ++k) {
-            const double d = m_V[i][k].to_double();
-            m_Vlo[i][k] = dn(d);
-            m_Vhi[i][k] = up(d);
-        }
-    }
     // The closure: every face of every given simplex, once.
     std::set<std::vector<int64_t>> closed;
     for (const auto& s : simplices) {
@@ -289,44 +400,127 @@ void InputComplex::build(const std::vector<std::vector<int64_t>>& simplices)
             F.Ginv[1][0] = -b / det;
             F.Ginv[1][1] = a / det;
         }
-        for (int k = 0; k < 3; ++k) {
-            F.box_lo[k] = kInf;
-            F.box_hi[k] = -kInf;
-            for (int i = 0; i < F.n; ++i) {
-                F.box_lo[k] = std::min(F.box_lo[k], m_Vlo[f[i]][k]);
-                F.box_hi[k] = std::max(F.box_hi[k], m_Vhi[f[i]][k]);
-            }
-        }
+        std::vector<Vector3r> w;
+        for (int i = 0; i < F.n; ++i) w.push_back(m_V[f[i]]);
+        std::tie(F.box_lo, F.box_hi) = hull_box(w);
         m_faces.push_back(F);
     }
     if (m_faces.empty()) throw std::invalid_argument("grow_exact: I_0 is empty");
-}
 
-std::vector<int> InputComplex::faces_near(const std::vector<Vector3r>& pts) const
-{
-    // f on the hull is at most the largest distance from the hull to one vertex of I_0.
-    const auto [hlo, hhi] = hull_box(pts);
-    double R2 = kInf;
+    auto N = std::make_shared<Near>();
+    std::set<std::vector<int64_t>> in_other;
     for (const auto& F : m_faces) {
-        if (F.n != 1) continue;
-        R2 = std::min(R2, box_ub2(hlo, hhi, m_Vlo[F.v[0]], m_Vhi[F.v[0]]));
+        const std::vector<int64_t> f(F.v.begin(), F.v.begin() + F.n);
+        each_face(f, [&](const std::vector<int64_t>& g) {
+            if (g.size() < f.size()) in_other.insert(g);
+        });
     }
-    return faces_within(pts, R2);
+    std::vector<std::array<Vector3d, 2>> boxes;
+    for (const auto& F : m_faces) {
+        SimplexD S;
+        S.n = F.n;
+        for (int i = 0; i < F.n; ++i) S.v[i] = to_d(m_V[F.v[i]]);
+        N->M = std::max(N->M, coord_max(S.v.data(), S.n));
+        N->s.push_back(S);
+        N->maximal.push_back(!in_other.count({F.v.begin(), F.v.begin() + F.n}));
+        boxes.push_back({{Vector3d(F.box_lo.data()), Vector3d(F.box_hi.data())}});
+    }
+    N->tree.init(boxes);
+    // The callbacks read the faces' corners through the address of Near, which copies of this
+    // object share.
+    const Near* const n = N.get();
+    N->tree.set_get_point_callback([n](int i) { return n->s[size_t(i)].v[0]; });
+    N->tree.set_leaf_distance_callback([n](const Vector3d& p, int i, Vector3d& q, double& d2) {
+        const SimplexD& S = n->s[size_t(i)];
+        q = weighted(near_weights(p, S.v.data(), S.n), S.v.data(), S.n);
+        d2 = (p - q).squaredNorm();
+    });
+    m_near = std::move(N);
 }
 
-std::vector<int> InputComplex::faces_within(const std::vector<Vector3r>& pts, const double R2) const
+std::vector<int> InputComplex::faces_within(const std::vector<Vector3r>& pts, const double r) const
 {
-    const auto [hlo, hhi] = hull_box(pts);
-    std::vector<int> out;
-    for (int i = 0; i < int(m_faces.size()); ++i) {
-        if (box_lb2(hlo, hhi, m_faces[i].box_lo, m_faces[i].box_hi) <= R2) out.push_back(i);
+    // The tree gives the faces whose box meets the box of pts grown by r; then the distance.
+    std::array<Vector3d, 3> p;
+    const int np = int(pts.size());
+    for (int i = 0; i < np; ++i) p[i] = to_d(pts[i]);
+    const double err = bound_error(std::max(m_near->M, coord_max(p.data(), np)));
+    const auto [lo, hi] = hull_box(pts);
+    Vector3d blo, bhi;
+    for (int k = 0; k < 3; ++k) {
+        blo[k] = dn(lo[k] - r);
+        bhi[k] = up(hi[k] + r);
     }
+    std::vector<unsigned int> hits;
+    m_near->tree.intersect_box(blo, bhi, hits);
+    std::vector<int> out;
+    for (const unsigned int i : hits)
+        if (separation_lb(p.data(), np, m_near->s[i], err) <= r) out.push_back(int(i));
+    std::sort(out.begin(), out.end());
     return out;
+}
+
+double InputComplex::upper_bound(const Vector3r& x) const
+{
+    // The tree gives a point of |I_0|, up to rounding, near x; bound_error() covers its rounding.
+    const Vector3d p = to_d(x);
+    Vector3d q;
+    double d2;
+    m_near->tree.nearest_facet(p, q, d2);
+    return (p - q).norm() + bound_error(std::max(m_near->M, coord_max(&p, 1)));
+}
+
+double InputComplex::lower_bound(const Vector3r& x) const
+{
+    const Vector3d p = to_d(x);
+    const double err = bound_error(std::max(m_near->M, coord_max(&p, 1)));
+    double lo = kInf;
+    for (const int i : faces_within({x}, upper_bound(x)))
+        lo = std::min(lo, separation_lb(&p, 1, m_near->s[i], err));
+    return lo;
+}
+
+bool InputComplex::below(const std::vector<Vector3r>& pts, const double c) const
+{
+    std::array<Vector3d, 3> p;
+    const int np = int(pts.size());
+    Vector3d mid = Vector3d::Zero();
+    for (int i = 0; i < np; ++i) {
+        p[i] = to_d(pts[i]);
+        mid += p[i] / np;
+    }
+    const double err = bound_error(std::max(m_near->M, coord_max(p.data(), np)));
+    const auto all_below = [&](const auto& ub) {
+        for (int i = 0; i < np; ++i)
+            if (!(ub(p[i]) < c)) return false;
+        return true;
+    };
+    // The point of |I_0| nearest to the middle, up to rounding; then the faces that hold it.
+    Vector3d q;
+    double d2;
+    m_near->tree.nearest_facet(mid, q, d2);
+    if (all_below([&](const Vector3d& x) { return (x - q).norm() + err; })) return true;
+    std::vector<unsigned int> hits;
+    m_near->tree.intersect_box(q.array() - err, q.array() + err, hits);
+    for (const unsigned int f : hits)
+        if (m_near->maximal[f] &&
+            all_below([&](const Vector3d& x) { return dist_ub(x, m_near->s[f], err); }))
+            return true;
+    return false;
 }
 
 Rational InputComplex::sq_dist(const Vector3r& p) const
 {
-    return f2_over(*this, faces_near({p}), p);
+    bool any = false;
+    Rational best;
+    for (const int i : faces_within({p}, upper_bound(p))) {
+        auto [q, active] = face_q(m_faces[i], p);
+        if (!active || (any && !(q < best))) continue;
+        best = q;
+        any = true;
+    }
+    if (!any) throw std::logic_error("grow_exact: no face of I_0 is active at the point");
+    return best;
 }
 
 // ============================================================================================
@@ -449,21 +643,13 @@ std::vector<EdgePiece> edge_pieces(
     return out;
 }
 
-/// f^2 at the rational t of the edge.
-Rational f2_pieces(const std::vector<EdgePiece>& P, const Rational& t)
+/// f^2 >= c2 at the rational t of the edge: every face active there has q >= c2. A list of the
+/// faces within c of the edge decides it, as the others have f > c.
+bool f2_ge(const std::vector<EdgePiece>& P, const Rational& t, const Rational& c2)
 {
-    bool any = false;
-    Rational best;
-    for (const auto& p : P) {
-        if (t < p.lo || t > p.hi) continue;
-        const Rational v = p.at(t);
-        if (!any || v < best) {
-            best = v;
-            any = true;
-        }
-    }
-    if (!any) throw std::logic_error("grow_exact: no face of I_0 is active on the edge");
-    return best;
+    for (const auto& p : P)
+        if (!(t < p.lo || t > p.hi) && p.at(t) < c2) return false;
+    return true;
 }
 
 /// f^2 >= c2 at the irrational t = s.a + s.b sqrt(s.D): every face active there has q >= c2.
@@ -553,7 +739,7 @@ rational_near(const std::vector<EdgePiece>& P, const Surd& s, const Rational& c2
     const Rational zero(0), one(1);
     for (int it = 0; it < 4000; ++it) {
         for (const Rational& t : {l, r}) {
-            if (t > zero && t < one && f2_pieces(P, t) >= c2) return t;
+            if (t > zero && t < one && f2_ge(P, t, c2)) return t;
         }
         const Rational m = (l + r) / Rational(2);
         if (sign_surd(s.a - m, s.b, s.D) > 0)
@@ -564,186 +750,69 @@ rational_near(const std::vector<EdgePiece>& P, const Surd& s, const Rational& c2
     return std::nullopt;
 }
 
-} // namespace
-
-namespace {
 /// An upper bound of the square root of r >= 0.
 double sqrt_ub(const Rational& r)
 {
     return up(std::sqrt(up(r.to_double())));
 }
 
-/// True only if f < c on the part [t0, t1] of the edge, by certified bounds: f <= (f(t0) + f(t1) +
-/// h) / 2 there, h the part's length (f is 1-Lipschitz); a part that this does not settle is halved,
-/// at most `depth` times. False decides nothing. fa, fb, L: upper bounds of f at t0 and t1 and of
-/// the part's length; c2lo: a lower bound of 2 c.
-bool below_on_part(
-    const std::vector<EdgePiece>& P,
-    const Rational& t0,
-    const Rational& t1,
-    const double fa,
-    const double fb,
-    const double L,
-    const double c2lo,
-    const int depth)
+/// The largest squared edge length of (a, b, c).
+Rational longest_sq(const Vector3r& a, const Vector3r& b, const Vector3r& c)
 {
-    if (up(up(fa + fb) + L) < c2lo) return true;
-    if (depth == 0 || !(up(2 * std::max(fa, fb)) < c2lo)) return false;
-    const Rational m = (t0 + t1) / Rational(2);
-    const double fm = sqrt_ub(f2_pieces(P, m)), h = up(L / 2);
-    return below_on_part(P, t0, m, fa, fm, h, c2lo, depth - 1) &&
-           below_on_part(P, m, t1, fm, fb, h, c2lo, depth - 1);
+    const Vector3r u = sub(b, a), v = sub(c, b), w = sub(a, c);
+    return std::max({dot(u, u), dot(v, v), dot(w, w)});
+}
+
+/// Doubles below and above a rational.
+std::pair<double, double> bracket(const Rational& r)
+{
+    const double d = r.to_double();
+    return {dn(d), up(d)};
+}
+
+/// A part of an edge or a triangle: its corners by their coordinates (x, y) there, the point being
+/// a + x u + y v (y = 0 on an edge), and their positions.
+struct Part
+{
+    std::vector<std::array<Rational, 2>> xy;
+    std::vector<Vector3r> p;
+};
+
+/// Whether exact(part) is true for one of the parts of a simplex on which f >= c may hold
+/// somewhere. A part on which f < c by the certified bound below() (c_lo <= c) is dropped, another
+/// is halved (a triangle into 4 at its edge midpoints) `depth` times; the parts are closed and
+/// cover the simplex.
+template <class Exact>
+bool on_parts_left(
+    const InputComplex& I,
+    const Part& T,
+    const double c_lo,
+    const int depth,
+    const Exact& exact)
+{
+    if (I.below(T.p, c_lo)) return false;
+    if (depth == 0) return exact(T);
+    const Rational half = Rational(0.5);
+    const size_t n = T.p.size();
+    Part M; // the midpoint of corners i and i + 1
+    for (size_t i = 0; i < (n == 2 ? 1 : n); ++i) {
+        const size_t j = (i + 1) % n;
+        M.xy.push_back({{(T.xy[i][0] + T.xy[j][0]) * half, (T.xy[i][1] + T.xy[j][1]) * half}});
+        Vector3r m;
+        for (int k = 0; k < 3; ++k) m[k] = (T.p[i][k] + T.p[j][k]) * half;
+        M.p.push_back(m);
+    }
+    const auto go = [&](const Part& S) { return on_parts_left(I, S, c_lo, depth - 1, exact); };
+    if (n == 2)
+        return go({{T.xy[0], M.xy[0]}, {T.p[0], M.p[0]}}) ||
+               go({{M.xy[0], T.xy[1]}, {M.p[0], T.p[1]}});
+    for (size_t i = 0; i < 3; ++i) {
+        const size_t h = (i + 2) % 3;
+        if (go({{T.xy[i], M.xy[i], M.xy[h]}, {T.p[i], M.p[i], M.p[h]}})) return true;
+    }
+    return go(M);
 }
 } // namespace
-
-bool root_applies(const Rational& f2a, const Rational& f2b, const CutParams& p)
-{
-    const Side sa = side(f2a, p), sb = side(f2b, p);
-    return (sa == Side::Inside && sb == Side::Beyond) || (sa == Side::Beyond && sb == Side::Inside);
-}
-
-bool rise_ruled_out(
-    const Vector3r& a,
-    const Vector3r& b,
-    const Rational& f2a,
-    const Rational& f2b,
-    const CutParams& p)
-{
-    const Vector3r u = sub(b, a);
-    const double s = up(up(sqrt_ub(f2a) + sqrt_ub(f2b)) + sqrt_ub(dot(u, u)));
-    return s < dn((Rational(2) * (p.delta + p.max_tol)).to_double());
-}
-
-bool dip_ruled_out(
-    const Vector3r& a,
-    const Vector3r& b,
-    const Rational& f2a,
-    const Rational& f2b,
-    const CutParams& p)
-{
-    const Rational c = p.delta - p.max_tol;
-    if (sgn(c) < 0) return true;
-    const Rational c2 = c * c;
-    if (f2a <= c2 || f2b <= c2) return false;
-    const Vector3r u = sub(b, a);
-    const Rational L2 = dot(u, u), d = L2 + f2a - f2b;
-    // The bound is smallest at t = d / (2 L^2), or at an end if that t is not in (0, 1).
-    if (sgn(d) <= 0 || d >= Rational(2) * L2) return true;
-    return Rational(4) * L2 * (f2a - c2) > d * d;
-}
-
-std::optional<Cut> root_on_edge(
-    const InputComplex& I,
-    const Vector3r& a,
-    const Vector3r& b,
-    const Rational& f2a,
-    const Rational& f2b,
-    const CutParams& p)
-{
-    if (!root_applies(f2a, f2b, p)) return std::nullopt;
-    const auto P = edge_pieces(I, I.faces_near({a, b}), a, b);
-    // lo: the end with f < delta, hi: the end with f > delta.
-    Rational lo(0), hi(1);
-    if (side(f2a, p) == Side::Beyond) std::swap(lo, hi);
-    for (int it = 0; it < 4000; ++it) {
-        const Rational m = (lo + hi) / Rational(2);
-        const Rational f2 = f2_pieces(P, m);
-        if (f_ge(f2, p.delta - p.tau_p) && f_le(f2, p.delta + p.tau_p)) return edge_cut(a, b, m);
-        if (f_lt(f2, p.delta))
-            lo = m;
-        else
-            hi = m;
-    }
-    throw std::logic_error("grow_exact: root rule found no point with |f - delta| <= tau'");
-}
-
-bool edge_max_ge(const InputComplex& I, const Vector3r& a, const Vector3r& b, const Rational& c)
-{
-    if (sgn(c) <= 0) return true;
-    const auto P = edge_pieces(I, I.faces_near({a, b}), a, b);
-    std::vector<Rational> rat;
-    std::vector<Surd> irr;
-    edge_candidates(P, rat, irr);
-    const Rational c2 = c * c;
-    for (const auto& t : rat)
-        if (f2_pieces(P, t) >= c2) return true;
-    for (const auto& s : irr)
-        if (f2_ge_surd(P, s, c2)) return true;
-    return false;
-}
-
-std::optional<Cut> rise_on_edge(
-    const InputComplex& I,
-    const Vector3r& a,
-    const Vector3r& b,
-    const Rational& f2a,
-    const Rational& f2b,
-    const CutParams& p)
-{
-    if (side(f2a, p) == Side::Beyond || side(f2b, p) == Side::Beyond) return std::nullopt;
-    if (rise_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
-    const Rational c = p.delta + p.max_tol;
-    const auto P = edge_pieces(I, I.faces_near({a, b}), a, b);
-    const Rational c2 = c * c;
-    const Rational zero(0), one(1);
-    // A face active on the whole edge has f <= its distance there, whose square is convex along the
-    // edge: below c^2 at both ends, f < c on the edge.
-    for (const auto& q : P)
-        if (q.lo == zero && q.hi == one && q.at(zero) < c2 && q.at(one) < c2) return std::nullopt;
-    // Most edges that reach this line end here; the points below cost far more.
-    const Vector3r u = sub(b, a);
-    if (below_on_part(
-            P,
-            zero,
-            one,
-            sqrt_ub(f2a),
-            sqrt_ub(f2b),
-            sqrt_ub(dot(u, u)),
-            dn((Rational(2) * c).to_double()),
-            8))
-        return std::nullopt;
-    std::vector<Rational> rat;
-    std::vector<Surd> irr;
-    edge_candidates(P, rat, irr);
-    // A point with f >= c that is not beyond the ends lies in the open edge, as the ends are not
-    // beyond and max_tol > tau.
-    for (const auto& t : rat) {
-        if (f2_pieces(P, t) < c2) continue;
-        if (!(t > zero && t < one))
-            throw std::logic_error("grow_exact: rise point at an end of the edge");
-        return edge_cut(a, b, t);
-    }
-    for (const auto& s : irr) {
-        if (!f2_ge_surd(P, s, c2)) continue;
-        if (auto t = rational_near(P, s, c2)) return edge_cut(a, b, *t);
-        throw std::logic_error("grow_exact: rise rule found no rational point with f >= c");
-    }
-    return std::nullopt;
-}
-
-std::optional<Cut> dip_on_edge(
-    const InputComplex& I,
-    const Vector3r& a,
-    const Vector3r& b,
-    const Rational& f2a,
-    const Rational& f2b,
-    const CutParams& p)
-{
-    if (side(f2a, p) == Side::Inside || side(f2b, p) == Side::Inside) return std::nullopt;
-    if (dip_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
-    const Rational c = p.delta - p.max_tol;
-    auto [m2, pt] = simplex_min_sq(I, {a, b});
-    if (!f_le(m2, c)) return std::nullopt;
-    // pt = a + t (b - a): t from the coordinate where b - a is largest in magnitude.
-    const Vector3r u = sub(b, a);
-    int k = 0;
-    for (int i = 1; i < 3; ++i)
-        if (abs(u[i]) > abs(u[k])) k = i;
-    const Rational t = (pt[k] - a[k]) / u[k];
-    if (!(sgn(t) > 0 && t < Rational(1)))
-        throw std::logic_error("grow_exact: dip point at an end of the edge");
-    return Cut{t, pt};
-}
 
 namespace {
 
@@ -856,20 +925,152 @@ min_sq_over(const InputComplex& I, const std::vector<int>& faces, const std::vec
 
 } // namespace
 
+bool root_applies(const Rational& f2a, const Rational& f2b, const CutParams& p)
+{
+    const Side sa = side(f2a, p), sb = side(f2b, p);
+    return (sa == Side::Inside && sb == Side::Beyond) || (sa == Side::Beyond && sb == Side::Inside);
+}
+
+bool rise_ruled_out(
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p)
+{
+    const Vector3r u = sub(b, a);
+    const double s = up(up(sqrt_ub(f2a) + sqrt_ub(f2b)) + sqrt_ub(dot(u, u)));
+    return s < dn((Rational(2) * (p.delta + p.max_tol)).to_double());
+}
+
+bool dip_ruled_out(
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p)
+{
+    const Rational c = p.delta - p.max_tol;
+    if (sgn(c) < 0) return true;
+    const Rational c2 = c * c;
+    if (f2a <= c2 || f2b <= c2) return false;
+    const Vector3r u = sub(b, a);
+    const Rational L2 = dot(u, u), d = L2 + f2a - f2b;
+    // The bound is smallest at t = d / (2 L^2), or at an end if that t is not in (0, 1).
+    if (sgn(d) <= 0 || d >= Rational(2) * L2) return true;
+    return Rational(4) * L2 * (f2a - c2) > d * d;
+}
+
+std::optional<Cut> root_on_edge(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p)
+{
+    if (!root_applies(f2a, f2b, p)) return std::nullopt;
+    // lo: the end with f < delta, hi: the end with f > delta. At a midpoint the certified bounds of
+    // f are read first, f^2 if they do not decide.
+    Rational lo(0), hi(1);
+    if (side(f2a, p) == Side::Beyond) std::swap(lo, hi);
+    const auto d = bracket(p.delta), d0 = bracket(p.delta - p.tau_p),
+               d1 = bracket(p.delta + p.tau_p);
+    for (int it = 0; it < 4000; ++it) {
+        const Rational m = (lo + hi) / Rational(2);
+        const Cut x = edge_cut(a, b, m);
+        const double fu = I.upper_bound(x.point), fl = I.lower_bound(x.point);
+        if (fl >= d0.second && fu <= d1.first) return x;
+        bool less = fu < d.first;
+        if (!less && !(fl > d.second)) {
+            const Rational f2 = I.sq_dist(x.point);
+            if (f_ge(f2, p.delta - p.tau_p) && f_le(f2, p.delta + p.tau_p)) return x;
+            less = f_lt(f2, p.delta);
+        }
+        (less ? lo : hi) = m;
+    }
+    throw std::logic_error("grow_exact: root rule found no point with |f - delta| <= tau'");
+}
+
+std::optional<Rational>
+edge_reaches(const InputComplex& I, const Vector3r& a, const Vector3r& b, const Rational& bound)
+{
+    if (sgn(bound) <= 0) return Rational(0);
+    const auto c = bracket(bound);
+    const Rational zero(0), one(1), c2 = bound * bound;
+    const auto left = [](const Part&) { return true; };
+    if (!on_parts_left(I, Part{{{{zero, zero}}, {{one, zero}}}, {a, b}}, c.first, 6, left))
+        return std::nullopt;
+    const auto P = edge_pieces(I, I.faces_within({a, b}, c.second), a, b);
+    std::vector<Rational> rat;
+    std::vector<Surd> irr;
+    edge_candidates(P, rat, irr);
+    for (const auto& t : rat)
+        if (f2_ge(P, t, c2)) return t;
+    for (const auto& s : irr) {
+        if (!f2_ge_surd(P, s, c2)) continue;
+        if (const auto t = rational_near(P, s, c2)) return t;
+        throw std::logic_error("grow_exact: rise rule found no rational point with f >= c");
+    }
+    return std::nullopt;
+}
+
+std::optional<Cut> rise_on_edge(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p)
+{
+    if (side(f2a, p) == Side::Beyond || side(f2b, p) == Side::Beyond) return std::nullopt;
+    if (rise_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
+    const auto t = edge_reaches(I, a, b, p.delta + p.max_tol);
+    if (!t) return std::nullopt;
+    // A point with f >= c is in the open edge, as the ends are not beyond and max_tol > tau.
+    if (!(sgn(*t) > 0 && *t < Rational(1)))
+        throw std::logic_error("grow_exact: rise point at an end of the edge");
+    return edge_cut(a, b, *t);
+}
+
+std::optional<Cut> dip_on_edge(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b,
+    const CutParams& p)
+{
+    if (side(f2a, p) == Side::Inside || side(f2b, p) == Side::Inside) return std::nullopt;
+    if (dip_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
+    const Rational c = p.delta - p.max_tol;
+    const auto m = min_sq_over(I, I.faces_within({a, b}, bracket(c).second), {a, b});
+    if (!m || !f_le(m->first, c)) return std::nullopt;
+    const Vector3r& pt = m->second;
+    // pt = a + t (b - a): t from the coordinate where b - a is largest in magnitude.
+    const Vector3r u = sub(b, a);
+    int k = 0;
+    for (int i = 1; i < 3; ++i)
+        if (abs(u[i]) > abs(u[k])) k = i;
+    const Rational t = (pt[k] - a[k]) / u[k];
+    if (!(sgn(t) > 0 && t < Rational(1)))
+        throw std::logic_error("grow_exact: dip point at an end of the edge");
+    return Cut{t, pt};
+}
+
 std::pair<Rational, Vector3r> simplex_min_sq(
     const InputComplex& I,
     const std::vector<Vector3r>& rho)
 {
-    const auto m = min_sq_over(I, I.faces_near(rho), rho);
+    const auto m = min_sq_over(I, I.faces_within(rho, I.upper_bound(rho[0])), rho);
     if (!m) throw std::logic_error("grow_exact: simplex_min_sq found no minimizer");
     return *m;
 }
 
 bool simplex_beyond(const InputComplex& I, const std::vector<Vector3r>& rho, const Rational& c)
 {
-    const Rational c2 = c * c;
-    const auto m = min_sq_over(I, I.faces_within(rho, up(c2.to_double())), rho);
-    return !m || m->first > c2;
+    const auto m = min_sq_over(I, I.faces_within(rho, bracket(c).second), rho);
+    return !m || m->first > c * c;
 }
 
 // ============================================================================================
@@ -1111,6 +1312,7 @@ struct PlaneFace
 {
     std::vector<Lin> lam;
     Quad q;
+    bool curve = false; ///< q is not constant and smaller than c^2 somewhere on the plane
 };
 PlaneFace
 face_on_plane(const InputComplex::Face& F, const Vector3r& a, const Vector3r& u, const Vector3r& v)
@@ -1256,80 +1458,123 @@ std::optional<Vector3r> triangle_reaches(
     const Rational& bound,
     const Rational& tau_p)
 {
-    const auto faces = I.faces_near({a, b, c});
     const Vector3r u = sub(b, a), v = sub(c, a);
     const Rational c2 = bound * bound;
-    std::vector<PlaneFace> pf;
-    for (const int fi : faces) pf.push_back(face_on_plane(I.faces()[fi], a, u, v));
-    // The curves C_rho: q_rho not constant and smaller than bound^2 somewhere on the plane.
-    std::vector<int> Rset;
-    for (int i = 0; i < int(pf.size()); ++i) {
-        auto m = plane_min(pf[i].q);
-        if (m && *m < c2) Rset.push_back(i);
-    }
     Quad cq;
     cq.c[0] = c2;
-    const Lin tx{Rational(0), Rational(1), Rational(0)}, ty{Rational(0), Rational(0), Rational(1)},
-        tz{Rational(1), Rational(-1), Rational(-1)};
-    for (size_t ii = 0; ii < Rset.size(); ++ii) {
-        for (size_t jj = ii + 1; jj < Rset.size(); ++jj) {
-            const Quad q1 = quad_axpy(pf[Rset[ii]].q, Rational(-1), cq);
-            const Quad q2 = quad_axpy(pf[Rset[jj]].q, Rational(-1), cq);
-            std::optional<std::vector<CommonPoint>> pts;
-            Rational k(0);
-            for (int ki = 0; ki < 64 && !pts; ++ki) {
-                k = Rational(double(ki % 2 ? (ki + 1) / 2 : -(ki / 2)));
-                const auto p1 = in_XY(q1, k), p2 = in_XY(q2, k);
-                if (p1[2].empty() || p2[2].empty()) continue;
-                pts = common_points(p1, p2);
-            }
-            if (!pts)
-                throw std::logic_error("grow_exact: no coordinates separate the common points");
-            for (auto& P : *pts) {
-                // In T.
-                if (P.sign(lin_as_quad(tx), k) < 0 || P.sign(lin_as_quad(ty), k) < 0 ||
-                    P.sign(lin_as_quad(tz), k) < 0)
-                    continue;
-                // f >= bound: every face active at P has q >= bound^2.
-                bool ge = true;
-                for (const auto& F : pf) {
-                    bool active = true;
-                    for (const auto& l : F.lam)
-                        if (P.sign(lin_as_quad(l), k) < 0) {
-                            active = false;
-                            break;
-                        }
-                    if (active && P.sign(quad_axpy(F.q, Rational(-1), cq), k) < 0) {
-                        ge = false;
-                        break;
-                    }
-                }
-                if (!ge) continue;
-                // (b): rational points that tend to P, until one is in the open triangle with
-                // f >= bound - tau_p.
-                const Rational lim = bound - tau_p;
-                for (int it = 0; it < 4000; ++it) {
-                    const Rational X = P.X.exact ? P.X.value : (P.X.lo + P.X.hi) / Rational(2);
-                    const Rational Mx = peval(P.M, X);
-                    if (sgn(Mx) != 0) {
-                        const Rational Y = peval(P.N, X) / Mx, x = X + k * Y;
-                        if (sgn(x) > 0 && sgn(Y) > 0 && x + Y < Rational(1)) {
-                            const Vector3r pt = affine(a, u, v, x, Y);
-                            if (f_ge(f2_over(I, faces, pt), lim)) return pt;
-                        }
-                    }
-                    if (P.X.exact)
-                        throw std::logic_error("grow_exact: the rational point of (a) fails (b)");
-                    P.X.refine();
-                }
-                throw std::logic_error("grow_exact: no rational point for lem:exact-triangle(b)");
+    std::map<int, PlaneFace> planes;
+    const auto plane = [&](const int f) -> const PlaneFace& {
+        const auto [it, made] = planes.try_emplace(f);
+        if (made) {
+            it->second = face_on_plane(I.faces()[f], a, u, v);
+            const auto m = plane_min(it->second.q);
+            it->second.curve = m && *m < c2;
+        }
+        return it->second;
+    };
+    // The common points of two curves, in coordinates X = x - k y, Y = y that separate them.
+    struct Common
+    {
+        Rational k;
+        std::vector<CommonPoint> pts;
+    };
+    std::map<std::pair<int, int>, Common> commons;
+    const auto common = [&](const int f, const int g) -> Common& {
+        const auto [it, made] = commons.try_emplace({f, g});
+        Common& C = it->second;
+        if (!made) return C;
+        const Quad q1 = quad_axpy(plane(f).q, Rational(-1), cq);
+        const Quad q2 = quad_axpy(plane(g).q, Rational(-1), cq);
+        for (int ki = 0; ki < 64; ++ki) {
+            C.k = Rational(double(ki % 2 ? (ki + 1) / 2 : -(ki / 2)));
+            const auto p1 = in_XY(q1, C.k), p2 = in_XY(q2, C.k);
+            if (p1[2].empty() || p2[2].empty()) continue;
+            if (auto pts = common_points(p1, p2)) {
+                C.pts = std::move(*pts);
+                return C;
             }
         }
-    }
-    return std::nullopt;
+        throw std::logic_error("grow_exact: no coordinates separate the common points");
+    };
+    // (a) on a part of T: a point P with f(P) = c that the proof of (a) names lies in a part that
+    // is left, on two curves of faces at distance c from P, which the list for that part holds.
+    std::optional<Vector3r> out;
+    const auto cb = bracket(bound);
+    const auto exact = [&](const Part& S) {
+        const auto faces = I.faces_within(S.p, cb.second);
+        std::array<Lin, 3> in; // the part's barycentric coordinates, times one factor > 0
+        for (int i = 0; i < 3; ++i) {
+            const auto &p0 = S.xy[i], &p1 = S.xy[(i + 1) % 3], &p2 = S.xy[(i + 2) % 3];
+            in[i] = {p1[0] * p2[1] - p2[0] * p1[1], p1[1] - p2[1], p2[0] - p1[0]};
+            if (sgn(in[i].c0 + in[i].cx * p0[0] + in[i].cy * p0[1]) < 0)
+                in[i] = {-in[i].c0, -in[i].cx, -in[i].cy};
+        }
+        // The curves that meet the part: q is convex, so q < c^2 at its corners keeps C out of it.
+        std::vector<int> R;
+        for (const int f : faces) {
+            const PlaneFace& F = plane(f);
+            if (!F.curve) continue;
+            const auto& q = F.q.c;
+            for (const auto& [x, y] : S.xy) {
+                const Rational qx = q[0] + x * (q[1] + x * q[3] + y * q[4]) + y * (q[2] + y * q[5]);
+                if (qx < c2) continue;
+                R.push_back(f);
+                break;
+            }
+        }
+        for (size_t ii = 0; ii < R.size(); ++ii) {
+            for (size_t jj = ii + 1; jj < R.size(); ++jj) {
+                Common& C = common(R[ii], R[jj]);
+                for (auto& P : C.pts) {
+                    bool ok = true;
+                    for (const Lin& l : in) ok = ok && P.sign(lin_as_quad(l), C.k) >= 0;
+                    // f >= bound: every face active at P has q >= bound^2.
+                    for (size_t f = 0; f < faces.size() && ok; ++f) {
+                        const PlaneFace& F = plane(faces[f]);
+                        bool active = true;
+                        for (const auto& l : F.lam)
+                            active = active && P.sign(lin_as_quad(l), C.k) >= 0;
+                        ok = !active || P.sign(quad_axpy(F.q, Rational(-1), cq), C.k) >= 0;
+                    }
+                    if (!ok) continue;
+                    // (b): rational points that tend to P, until one is in the open triangle T with
+                    // f >= bound - tau_p.
+                    for (int it = 0; it < 4000; ++it) {
+                        const Rational X = P.X.exact ? P.X.value : (P.X.lo + P.X.hi) / Rational(2);
+                        const Rational Mx = peval(P.M, X);
+                        if (sgn(Mx) != 0) {
+                            const Rational Y = peval(P.N, X) / Mx, x = X + C.k * Y;
+                            if (sgn(x) > 0 && sgn(Y) > 0 && x + Y < Rational(1)) {
+                                const Vector3r pt = affine(a, u, v, x, Y);
+                                if (f_ge(I.sq_dist(pt), bound - tau_p)) {
+                                    out = pt;
+                                    return true;
+                                }
+                            }
+                        }
+                        if (P.X.exact)
+                            throw std::logic_error(
+                                "grow_exact: the rational point of (a) fails (b)");
+                        P.X.refine();
+                    }
+                    throw std::logic_error(
+                        "grow_exact: no rational point for lem:exact-triangle(b)");
+                }
+            }
+        }
+        return false;
+    };
+    const Rational zero(0), one(1);
+    on_parts_left(
+        I,
+        Part{{{{zero, zero}}, {{one, zero}}, {{zero, one}}}, {a, b, c}},
+        cb.first,
+        5,
+        exact);
+    return out;
 }
 
-TriangleCut rise_on_triangle(
+std::optional<Vector3r> rise_on_triangle(
     const InputComplex& I,
     const Vector3r& a,
     const Vector3r& b,
@@ -1339,18 +1584,18 @@ TriangleCut rise_on_triangle(
     const Rational& f2c,
     const CutParams& p)
 {
-    if (side(f2a, p) == Side::Beyond || side(f2b, p) == Side::Beyond ||
-        side(f2c, p) == Side::Beyond)
-        return {};
+    const Rational top = std::max({f2a, f2b, f2c});
+    if (side(top, p) == Side::Beyond) return std::nullopt;
     const Rational bound = p.delta + p.max_tol;
-    if (edge_max_ge(I, a, b, bound) || edge_max_ge(I, b, c, bound) || edge_max_ge(I, c, a, bound))
-        return {TriangleRule::AppliesToAnEdge, std::nullopt};
-    auto pt = triangle_reaches(I, a, b, c, bound, p.tau_p);
-    if (!pt) return {};
-    return {TriangleRule::CutsTriangle, pt};
+    // f is 1-Lipschitz, so at x = sum w_i v_i it is at most sum w_i (f(v_i) + |x - v_i|), and
+    // (sum w_i |x - v_i|)^2 <= sum w_i |x - v_i|^2 = sum_{i<j} w_i w_j |v_i - v_j|^2 <= L^2 / 3, L
+    // the longest edge.
+    if (up(sqrt_ub(top) + sqrt_ub(longest_sq(a, b, c) / Rational(3))) < bracket(bound).first)
+        return std::nullopt;
+    return triangle_reaches(I, a, b, c, bound, p.tau_p);
 }
 
-TriangleCut dip_on_triangle(
+std::optional<Vector3r> dip_on_triangle(
     const InputComplex& I,
     const Vector3r& a,
     const Vector3r& b,
@@ -1360,26 +1605,24 @@ TriangleCut dip_on_triangle(
     const Rational& f2c,
     const CutParams& p)
 {
-    if (side(f2a, p) == Side::Inside || side(f2b, p) == Side::Inside ||
-        side(f2c, p) == Side::Inside)
-        return {};
+    const Rational low = std::min({f2a, f2b, f2c});
+    if (side(low, p) == Side::Inside) return std::nullopt;
     const Rational bound = p.delta - p.max_tol;
-    if (sgn(bound) < 0) return {};
-    const std::array<std::array<Vector3r, 2>, 3> edges{{{{a, b}}, {{b, c}}, {{c, a}}}};
-    for (const auto& e : edges)
-        if (f_le(simplex_min_sq(I, {e[0], e[1]}).first, bound))
-            return {TriangleRule::AppliesToAnEdge, std::nullopt};
-    auto [m2, pt] = simplex_min_sq(I, {a, b, c});
-    if (!f_le(m2, bound)) return {};
-    // pt in the open triangle: its barycentric coordinates in the plane of T are positive. As the
-    // rule applies to no edge, the minimum is not taken on the boundary.
-    const Vector3r u = sub(b, a), v = sub(c, a), w = sub(pt, a);
+    if (sgn(bound) < 0) return std::nullopt;
+    // f^2 - |x|^2 is concave (dip_ruled_out()), so at x = sum w_i v_i
+    //   f(x)^2 >= sum w_i f(v_i)^2 - sum_{i<j} w_i w_j |v_i - v_j|^2 >= min_i f(v_i)^2 - L^2 / 3.
+    if (low - longest_sq(a, b, c) / Rational(3) > bound * bound) return std::nullopt;
+    const auto m = min_sq_over(I, I.faces_within({a, b, c}, bracket(bound).second), {a, b, c});
+    if (!m || !f_le(m->first, bound)) return std::nullopt;
+    // The point is in the open triangle: its barycentric coordinates in the plane of T are
+    // positive, as the rule applies to no edge, so the minimum is not taken on the boundary.
+    const Vector3r u = sub(b, a), v = sub(c, a), w = sub(m->second, a);
     const Rational uu = dot(u, u), uv = dot(u, v), vv = dot(v, v), det = uu * vv - uv * uv;
     const Rational x = (vv * dot(w, u) - uv * dot(w, v)) / det,
                    y = (uu * dot(w, v) - uv * dot(w, u)) / det;
     if (!(sgn(x) > 0 && sgn(y) > 0 && x + y < Rational(1)))
         throw std::logic_error("grow_exact: dip point on the boundary of the triangle");
-    return {TriangleRule::CutsTriangle, pt};
+    return m->second;
 }
 
 // ============================================================================================
