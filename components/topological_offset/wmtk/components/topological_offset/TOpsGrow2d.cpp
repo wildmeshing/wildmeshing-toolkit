@@ -195,9 +195,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     // The stall refinement's state (the exit check, below). As 3D's.
     double sr_prev = 0.;
     int sr_cooldown = 0;
-    size_t smooth_contact_n = 0; // log: R3d's front vertices off the level set given a move, summed
-    size_t smooth_contact_band_n = 0; // log: of their tries, those the front rule refused, summed
-    size_t collapse_contact_n = 0; // log: R3b's front edges off the level set that passed the band
     // Per band: delta_k, its tolerance (tau, one for every band), and f_k,
     // the minimum over the pieces of I that entry k owns (m_region_offset) of their exact
     // distances. One entry: f_0 is f.
@@ -489,25 +486,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // Task A2 (12-23): the switches of the cut rules and Rule F's list, which the splits below
     // append to; the rules, the list and why are at cr_at(), before the take. WMTK_GROW_CUTS_FAIR
     // needs WMTK_GROW_CUTS=rules (an error otherwise, as 3D's: alone it would change nothing).
-    const std::string cuts_mode = [] {
-        // Fixed to the manuscript's rules path; other values are unreachable.
-        const char* e = "rules";
-        return e != nullptr ? std::string(e) : std::string();
-    }();
-    if (!cuts_mode.empty() && cuts_mode != "rules")
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS must be rules or unset, not {}",
-            cuts_mode);
-    const bool cuts_rules = !cuts_mode.empty();
     // Rule F's list across operations and rounds is not the manuscript's: the cuts are made in
     // passes per offset step (cr_at()), and lem:steps-fair proves that order fair. Its branches
     // are unreachable.
-    const bool cuts_fair = false;
-    if (cuts_fair && !cuts_rules)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS_FAIR needs WMTK_GROW_CUTS=rules");
-    std::deque<std::array<size_t, 2>> cf_list; // Rule F: FIFO, edges by sorted vertex ids
-    std::set<std::array<size_t, 2>> cf_in; // the edges in cf_list
     const auto cf_edges_at = [&](const size_t v) { // the edges of the triangles at v
         std::set<std::array<size_t, 2>> es;
         for (const size_t f : get_one_ring_fids_for_vertex(v)) {
@@ -515,28 +496,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (size_t j = 0; j < 3; ++j) es.insert(ekey(t[j], t[(j + 1) % 3]));
         }
         return es;
-    };
-    const auto cf_append = [&](const size_t v) {
-        for (const auto& e : cf_edges_at(v))
-            if (cf_in.insert(e).second) cf_list.push_back(e);
-    };
-
-    // The split of edge (s, x) at s + fraction (x - s), exact (the loop's split_at(), with the
-    // trace's rational fraction rather than its double). Returns the new vertex.
-    const auto split_from = [&](const size_t s, const size_t x, const Rational& fraction) {
-        const Tuple e = edge_tuple(s, x);
-        reserve_free_slots(cell_slot_bound(e), 1);
-        m_edge_split_mode = EdgeSplitMode::TSplit;
-        m_t_split.local().from = s;
-        m_t_split.local().fraction = fraction;
-        m_t_split.local().new_vertex = size_t(-1);
-        std::vector<Tuple> made;
-        if (!split_edge(e, made) || m_t_split.local().new_vertex == size_t(-1)) {
-            log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", s, x);
-        }
-        m_edge_split_mode = EdgeSplitMode::Midpoint;
-        if (cuts_fair) cf_append(m_t_split.local().new_vertex); // Task A2, Rule F
-        return m_t_split.local().new_vertex;
     };
 
     // Framework, restoring (C)'s splits, with the operations of the shared simplicial_embedding()
@@ -586,7 +545,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             fband[fkey(fid_of(a, m, c))] = bc;
             fband[fkey(fid_of(m, b, c))] = bc;
         }
-        if (cuts_fair) cf_append(m); // Task A2, Rule F
     };
 
     // Framework (Uday 12-17): forbidding governs claims only. A take claims only simplices of
@@ -892,22 +850,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     // WMTK_GROW_STEP_ROUNDS=a-b and WMTK_GROW_STEP_BOX=xmin,ymin,xmax,ymax select the rounds and
     // the vertices s. It only reads the mesh: the output is the same with it on or off.
     // Rendered by offset-runs/view_grow_steps.py.
-    const char* const sd_env = static_cast<const char*>(nullptr);
-    const std::string sd_dir = sd_env ? sd_env : "";
-    int sd_r0 = 0, sd_r1 = std::numeric_limits<int>::max();
-    if (const char* e = static_cast<const char*>(nullptr)) {
-        if (std::sscanf(e, "%d-%d", &sd_r0, &sd_r1) == 1) sd_r1 = sd_r0;
-    }
     std::array<double, 4> sd_box{
         {-std::numeric_limits<double>::infinity(),
          -std::numeric_limits<double>::infinity(),
          std::numeric_limits<double>::infinity(),
          std::numeric_limits<double>::infinity()}};
-    if (const char* e = static_cast<const char*>(nullptr)) {
-        std::sscanf(e, "%lf,%lf,%lf,%lf", &sd_box[0], &sd_box[1], &sd_box[2], &sd_box[3]);
-    }
-    if (!sd_dir.empty()) std::filesystem::create_directories(sd_dir);
-    const auto sd_round = [&](const int r) { return !sd_dir.empty() && r >= sd_r0 && r <= sd_r1; };
     // Debug only (Uday 12-13: step through the takes in ParaView): with
     // WMTK_GROW_TAKE_FRAMES=a-b, each take of rounds a..b whose s lies in WMTK_GROW_STEP_BOX (if
     // set) writes the whole mesh after restoring (C), if it split something, and after the take,
@@ -921,61 +868,13 @@ void TopoOffsetTriMesh::t_ops_grow()
     // of the triangle: the per-simplex reading of (C) Uday raised 12-13 would leave those to the
     // take at v (first order: the count is taken on the mesh this run refines). It only reads
     // the mesh: the output is the same with it on or off.
-    int tf_r0 = 0, tf_r1 = -1;
-    if (const char* e = static_cast<const char*>(nullptr)) {
-        if (std::sscanf(e, "%d-%d", &tf_r0, &tf_r1) == 1) tf_r1 = tf_r0;
-    }
     const std::string tf_dir = m_offset_params.output_path + "_grow_takes";
     const std::string tf_sub = tf_dir.substr(tf_dir.find_last_of("/\\") + 1);
-    if (tf_r0 <= tf_r1) std::filesystem::create_directories(tf_dir);
-    const auto tf_round = [&](const int r) { return r >= tf_r0 && r <= tf_r1; };
+    const auto tf_round = [&](const int r) { return r >= 0 && r <= (-1); };
     std::vector<std::string> tf_frames;
     size_t tf_breaking = 0, tf_other = 0; // the round's counts, logged
     size_t sd_take = 0; // the take's index in its round
     // o: the band + 1; 0 in O with no band; -1 off O.
-    const auto sd_o = [](const int band) { return band >= 0 ? band + 1 : band == -2 ? 0 : -1; };
-    const auto sd_xy = [&](const size_t v) {
-        return fmt::format("{:.17g}, {:.17g}", P(v)[0], P(v)[1]);
-    };
-    const auto sd_overview = [&](const int r) {
-        std::ofstream o(fmt::format("{}/r{:02d}_overview.json", sd_dir, r));
-        o << fmt::format("{{\"round\": {}, \"deltas\": [{}]", r, fmt::join(deltas, ", "));
-        std::string fs, es, is, ws;
-        for (const size_t fid : all_fids()) {
-            if (!inO_f(fid)) continue;
-            const auto vs = oriented_tri_vids(fid);
-            fs += fmt::format(
-                "{}[{}, {}, {}, {}, {}]",
-                fs.empty() ? "" : ", ",
-                sd_xy(vs[0]),
-                sd_xy(vs[1]),
-                sd_xy(vs[2]),
-                sd_o(band_f(fid)),
-                m_face_extra[fid].label == 1 ? 1 : 0);
-        }
-        for (const auto& [a, b] : all_edges()) {
-            if (inO_e(a, b)) {
-                es += fmt::format(
-                    "{}[{}, {}, {}, {}]",
-                    es.empty() ? "" : ", ",
-                    sd_xy(a),
-                    sd_xy(b),
-                    sd_o(band_e(a, b)),
-                    m_edge_extra[eid_of(a, b)].label == 1 ? 1 : 0);
-            }
-            if (!allowed_edge(a, b))
-                ws += fmt::format("{}[{}, {}]", ws.empty() ? "" : ", ", sd_xy(a), sd_xy(b));
-        }
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            if (m_vertex_extra[v].label == 1)
-                is += fmt::format("{}[{}, {}]", is.empty() ? "" : ", ", sd_xy(v), sd_o(band_v(v)));
-        }
-        // faces / edges of O: corners, o, input; inputs: vertices of I, o; forbidden: edges
-        // whose tag no band may touch.
-        o << ", \"faces\": [" << fs << "], \"edges\": [" << es << "], \"inputs\": [" << is
-          << "], \"forbidden_edges\": [" << ws << "]}\n";
-    };
     // A step's highlights: split edges (ends, kind, length / l_k, fraction), new vertices,
     // claimed simplices.
     struct StepSplit
@@ -991,148 +890,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::vector<size_t> fresh;
         std::vector<std::vector<size_t>> claimed;
     };
-    // The view of a take: Cl St(s)'s box times 3, square ([xmin, xmax, ymin, ymax]), read at the
-    // take's start and kept for all its steps.
-    const auto sd_view_of = [&](const size_t s) {
-        double x0 = P(s)[0], x1 = x0, y0 = P(s)[1], y1 = y0;
-        for (const size_t u : link(s)) {
-            x0 = std::min(x0, P(u)[0]);
-            x1 = std::max(x1, P(u)[0]);
-            y0 = std::min(y0, P(u)[1]);
-            y1 = std::max(y1, P(u)[1]);
-        }
-        const double cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1);
-        const double h = 1.5 * std::max(x1 - x0, y1 - y0);
-        return std::array<double, 4>{{cx - h, cx + h, cy - h, cy + h}};
-    };
     // The step's JSON for the take at s of band k, with its classes relative to s: forb
     // (vertex), ecls / fcls (0 D(s), 1 D'(s), 2 the rest, 3 outside D(s) with every vertex
     // allowed, 4 breaks (C): an allowed simplex of St(s) with a forbidden face other than s).
-    const auto sd_json = [&](const int r,
-                             const char* step,
-                             const int k,
-                             const size_t s,
-                             const size_t take_i,
-                             const std::function<bool(size_t)>& forb,
-                             const std::function<int(size_t, size_t)>& ecls,
-                             const std::function<int(size_t)>& fcls,
-                             const std::array<double, 4>& view,
-                             const StepMarks& mk) {
-        std::set<size_t> within_two_edges{s}; // not `near`: <windows.h> defines it empty
-        for (int ring = 0; ring < 2; ++ring) {
-            const std::set<size_t> cur = within_two_edges;
-            for (const size_t v : cur) {
-                for (const size_t u : link(v)) within_two_edges.insert(u);
-            }
-        }
-        std::set<size_t> fids;
-        for (const size_t v : within_two_edges) {
-            for (const size_t fid : get_one_ring_fids_for_vertex(v)) fids.insert(fid);
-        }
-        for (const size_t fid : all_fids()) {
-            const auto vs = oriented_tri_vids(fid);
-            double a0 = P(vs[0])[0], a1 = a0, b0 = P(vs[0])[1], b1 = b0;
-            for (int j = 1; j < 3; ++j) {
-                a0 = std::min(a0, P(vs[j])[0]);
-                a1 = std::max(a1, P(vs[j])[0]);
-                b0 = std::min(b0, P(vs[j])[1]);
-                b1 = std::max(b1, P(vs[j])[1]);
-            }
-            if (a1 >= view[0] && a0 <= view[1] && b1 >= view[2] && b0 <= view[3]) fids.insert(fid);
-        }
-        std::set<size_t> vs_all;
-        std::set<std::array<size_t, 2>> es_all;
-        std::string fs;
-        for (const size_t fid : fids) {
-            const auto vs = oriented_tri_vids(fid);
-            const bool in_cl = vs[0] == s || vs[1] == s || vs[2] == s;
-            fs += fmt::format(
-                "{}[{}, {}, {}, {}, {}, {}, {}]",
-                fs.empty() ? "" : ", ",
-                vs[0],
-                vs[1],
-                vs[2],
-                fcls(fid),
-                sd_o(band_f(fid)),
-                in_cl ? 1 : 0,
-                allowed_face_k(k, fid) ? 0 : 1);
-            for (int j = 0; j < 3; ++j) {
-                vs_all.insert(vs[j]);
-                es_all.insert(ekey(vs[j], vs[(j + 1) % 3]));
-            }
-        }
-        std::string vstr, estr, sstr, cstr;
-        for (const size_t v : vs_all) {
-            vstr += fmt::format(
-                "{}[{}, {}, {}, {}, {}, {}]",
-                vstr.empty() ? "" : ", ",
-                v,
-                sd_xy(v),
-                forb(v) ? 1 : 0,
-                sd_o(band_v(v)),
-                m_vertex_extra[v].label == 1 ? 1 : 0,
-                allowed_vertex_k(k, v) ? 0 : 1);
-        }
-        for (const auto& [a, b] : es_all) {
-            estr += fmt::format(
-                "{}[{}, {}, {}, {}, {}]",
-                estr.empty() ? "" : ", ",
-                a,
-                b,
-                ecls(a, b),
-                sd_o(band_e(a, b)),
-                allowed_edge_k(k, a, b) ? 0 : 1);
-        }
-        for (const StepSplit& x : mk.split) {
-            sstr += fmt::format(
-                "{}[{}, {}, {:.17g}, {:.17g}, {:.17g}, {:.17g}, \"{}\", {:.6g}, {:.6g}]",
-                sstr.empty() ? "" : ", ",
-                x.a,
-                x.b,
-                x.pa[0],
-                x.pa[1],
-                x.pb[0],
-                x.pb[1],
-                x.kind,
-                x.len_l,
-                x.frac);
-        }
-        for (const auto& c : mk.claimed)
-            cstr += fmt::format("{}[{}]", cstr.empty() ? "" : ", ", fmt::join(c, ", "));
-        // v: id, x, y, forbidden for the take, o, input, tag-forbidden; e: a, b, class, o,
-        // tag-forbidden; f: a, b, c, class, o, in Cl St(s), tag-forbidden; split: a, b, their
-        // positions, kind, length / l_k, fraction.
-        return fmt::format(
-            "{{\"round\": {}, \"take\": {}, \"step\": \"{}\", \"entry\": {}, \"s\": {}, \"f_s\": "
-            "{:.17g}, \"delta\": {:.17g}, \"l\": {:.17g}, \"self_touch\": {}, \"view\": [{:.17g}], "
-            "\"v\": [{}], \"e\": [{}], \"f\": [{}], \"split\": [{}], \"new\": [{}], \"claimed\": "
-            "[{}]}}\n",
-            r,
-            take_i,
-            step,
-            k + 1,
-            s,
-            dist_k(k, P(s)),
-            deltas[size_t(k)],
-            l_term,
-            self_touch[size_t(k)] ? 1 : 0,
-            fmt::join(view, ", "),
-            vstr,
-            estr,
-            fs,
-            sstr,
-            fmt::join(mk.fresh, ", "),
-            cstr);
-    };
-    const auto sd_save = [&](const int r,
-                             const size_t take_i,
-                             const int seq,
-                             const char* step,
-                             const std::string& json) {
-        std::ofstream(
-            fmt::format("{}/r{:02d}_t{:04d}_{:02d}_{}.json", sd_dir, r, take_i, seq, step))
-            << json;
-    };
 
     // ---- Setup: O = I (labels 1 from label_input_complex(), as the construction left them).
     for (const Tuple& t : get_vertices()) {
@@ -1255,7 +1015,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     // since the last check are the ones to check (every triangle at the first). Checked after
     // every batch; a failure stops the run (logged with an example).
     bool stopped = false;
-    bool cycled = false; // R1's queue1 safety count fired
     size_t oriented_from = 0;
     const auto positively_oriented = [&](const int r, const size_t b) {
         std::set<size_t> fids;
@@ -1383,51 +1142,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     // round, the third-edge splits as 3D's.
     size_t third_n = 0, third_same = 0;
     std::array<size_t, 6> third_bin{};
-    const auto near_bin = [](const double r) {
-        return size_t(r < 1e-3 ? 0 : r < 1e-2 ? 1 : r < 0.1 ? 2 : r < 0.5 ? 3 : r < 1 ? 4 : 5);
-    };
-    // The trace from a toward b finds an interior root (0 < fraction < 1, exact).
-    const auto root_from = [&](const int k, const size_t a, const size_t b, Rational& fraction) {
-        Vector2d p;
-        size_t steps = 0;
-        return sphere_trace_on_edge(
-                   [&](const Vector2d& q) { return dist_k(k, q); },
-                   deltas[size_t(k)],
-                   P(a),
-                   P(b),
-                   p,
-                   steps,
-                   fraction) &&
-               fraction > Rational(0) && fraction < Rational(1);
-    };
-    // Kept for the vertex-distance test experiment (12-16): the distance from a point to a
-    // vertex, an edge or a triangle (the removed F-distance test's). Unused for now.
-    const auto fd_seg = [](const Vector2d& q, const Vector2d& a, const Vector2d& b) {
-        const Vector2d ab = b - a;
-        const double n2 = ab.squaredNorm();
-        const double t = n2 > 0. ? std::clamp((q - a).dot(ab) / n2, 0., 1.) : 0.;
-        return (q - (a + t * ab)).norm();
-    };
-    // A forbidden simplex as a closed point set: n = 1 a point, 2 a segment, 3 a triangle (0
-    // inside, else the distance to its edges).
-    struct FdCand
-    {
-        int n;
-        std::array<Vector2d, 3> x;
-    };
-    [[maybe_unused]] const auto fd_dist = [&](const FdCand& c, const Vector2d& q) {
-        if (c.n == 1) return (q - c.x[0]).norm();
-        if (c.n == 2) return fd_seg(q, c.x[0], c.x[1]);
-        const auto cr = [](const Vector2d& u, const Vector2d& w) {
-            return u.x() * w.y() - u.y() * w.x();
-        };
-        const double o0 = cr(c.x[1] - c.x[0], q - c.x[0]), o1 = cr(c.x[2] - c.x[1], q - c.x[1]),
-                     o2 = cr(c.x[0] - c.x[2], q - c.x[2]);
-        const bool neg = o0 < 0. || o1 < 0. || o2 < 0., pos = o0 > 0. || o1 > 0. || o2 > 0.;
-        if (cr(c.x[1] - c.x[0], c.x[2] - c.x[0]) != 0. && !(neg && pos)) return 0.;
-        return std::min(
-            {fd_seg(q, c.x[0], c.x[1]), fd_seg(q, c.x[1], c.x[2]), fd_seg(q, c.x[2], c.x[0])});
-    };
     // Task GD2D (12-22), EXPERIMENTAL, both OFF BY DEFAULT: the manuscript's two rules for growth
     // dimension g = d (section "Rules by growth dimension"), as 3D's WMTK_GROW_PURE and
     // WMTK_GROW_DISC (TOpsGrow3d.cpp, Task B1), one dimension down. Unset, nothing below runs.
@@ -1459,13 +1173,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         const char* e = std::getenv(name);
         return e != nullptr && std::string(e) == "1";
     };
-    // Rules 1 and 2 as the manuscript states them, the mirror of 3D's rules_on, always on: purity
-    // (Rule 1), the disc rule, Rule 2 (links, below, which replaces the disc test wherever it
-    // decides), Rule 2 at the lower-dimensional part of I (LINKS_ILOW) and the gap cut on
-    // simplices of every dimension (GAP_ALLDIM). The branches for gd_rules false are unreachable.
-    const bool gd_rules = true;
-    const bool gd_pure = gd_rules;
-    const bool gd_disc = gd_rules;
     using GdE = std::array<size_t, 2>; // an edge of L, sorted
     const size_t gd_omega = std::numeric_limits<size_t>::max(); // the cone's extra point
     struct GdLink
@@ -1567,34 +1274,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     // nothing. Why in sequence: the pieces of the block above are tested each against the state
     // before, and two parts that pass alone can together make Lk_O(s) two arcs (a claim of two
     // separated triangles at a point of I; T0, code_links/t0_2d).
-    const bool gd_links = gd_rules; // WMTK_GROW_RULES=1 (the comment at gd_rules)
-    const bool lk_check = false;
-    const bool lk_parts = gd_links && gd_env("WMTK_GROW_DISC_PARTS");
-    // Rules 1 and 2 for any input I (main.tex, sec:onedim and thm:manifold), EXPERIMENTAL, OFF BY
-    // DEFAULT, env WMTK_GROW_LINKS_ILOW=1, read only under WMTK_GROW_LINKS. O_k: the triangles of O
-    // with their faces. I_{<k}: the edges of I in no triangle of I, with their vertices; a point of
-    // I on no edge of I is not in it. Rule 1 (purity): every simplex of O is a face of a triangle
-    // of O or a simplex of I; a give-up never removes a simplex of I (label 1; lk_after). Rule 2
-    // (links), in S and in L, at every vertex v of C: v not in I_{<k}: Lk_{O_k}(v), read from the
-    // triangles of O alone, is an arc, the circle, or empty; v in I_{<k}: no test, for k = d = 2
-    // its condition (Lk_{O_k}(v) embeds in the circle) always holds. An edge of C needs no test of
-    // its own: it lies in at most two triangles. Failure that motivated it: the rule above reads
-    // the edges of a curve of I as points of the link and refuses every claim at the curve;
-    // MEASURED (12-22, the 65 cases): 1433 claims tested at curves, 0 made, 36 cases with O = I at
-    // the end. I_{<k} is not stored: it is read from the labels 1, set once from the input, and
-    // every operation keeps them the image of I. A split gives an edge's label to its halves and
-    // its midpoint, a triangle's to its pieces and new edges; a claim or a give-up writes no label
-    // 1; a swap keeps the four rim edges' labels and swaps no tracked edge; a collapse gives a
-    // merged simplex label 1 if either was (merge_label()), and I is a union of tracked features,
-    // which the engine's rules collapse only along themselves and under their link condition, so no
-    // edge of I_{<k} joins a triangle of I. low_state() reads its topology each round, which must
-    // not change.
-    const bool lk_ilow = gd_rules;
+    const bool lk_parts = gd_env("WMTK_GROW_DISC_PARTS");
     // The gap cut on simplices of every dimension (main.tex, sec:enforcement), EXPERIMENTAL, OFF BY
     // DEFAULT, env WMTK_GROW_GAP_ALLDIM=1, read only under WMTK_GROW_LINKS; what it adds is said at
     // breaking() in the take.
-    const bool gap_alldim = gd_rules;
-    if (gd_links) logger().info("\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1)");
+    logger().info("\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1)");
     const auto low_e = [&](const size_t a, const size_t b) {
         if (m_edge_extra[eid_of(a, b)].label != 1) return false;
         for (const size_t f : get_incident_fids_for_edge(a, b))
@@ -1640,24 +1324,9 @@ void TopoOffsetTriMesh::t_ops_grow()
     // holds a point in no edge of it; 3 Lk_O(v) is empty, v in O and not a point of I.
     // Under WMTK_GROW_LINKS_ILOW only 0 and 1, and 0 at every vertex of I_{<k}.
     const auto lk_rule2 = [&](const LkState& o, const size_t v) {
-        if (lk_ilow) return !low_v(v) && lk_shape(o, v) == 2 ? 1 : 0;
-        const GdLink lk = gd_link(v);
-        std::set<GdE> A, X;
-        for (const auto& [f, e] : lk.edge) {
-            A.insert(e);
-            if (ov_f(o, f)) X.insert(e);
-        }
-        A.insert(lk.cone.begin(), lk.cone.end());
-        for (const size_t x : link(v)) {
-            if (!ov_e(o, v, x)) continue;
-            bool in_tri = false;
-            for (const size_t f : get_incident_fids_for_edge(v, x)) in_tri = in_tri || ov_f(o, f);
-            if (!in_tri) return 2;
-        }
+        return !low_v(v) && lk_shape(o, v) == 2 ? 1 : 0;
         // X empty and no point: v is in O only as a vertex, a point of I iff its label is 1 (an
         // edge of I at it would be a point of Lk_O(v), above)
-        if (X.empty()) return !ov_v(o, v) || m_vertex_extra[v].label == 1 ? 0 : 3;
-        return gd_arc(X, A) ? 0 : 1;
     };
     // The meeting set C n S of the changed triangles T, S as an overlay: no triangle of T is in S,
     // so C n S is a graph; contractible iff non-empty, connected and V - E = 1.
@@ -1826,186 +1495,16 @@ void TopoOffsetTriMesh::t_ops_grow()
         c[6] += !made.empty();
         return made;
     };
-    // WMTK_GROW_LINKS_CHECK: before the write, the tested state o on s, every edge at s and every
-    // simplex of the closures of T (all that the write may change); after it, lk_verify counts
-    // the simplices whose written label disagrees.
-    struct LkExpect
-    {
-        std::vector<std::pair<size_t, bool>> v, f;
-        std::vector<std::pair<GdE, bool>> e;
-    };
-    const auto lk_expect = [&](const size_t s, const std::vector<size_t>& T, const LkState& o) {
-        std::set<size_t> vs{s};
-        std::set<GdE> es;
-        for (const size_t y : link(s)) es.insert(lk_ekey(s, y));
-        for (const size_t f : T) {
-            const auto t = oriented_tri_vids(f);
-            for (size_t i = 0; i < 3; ++i) {
-                vs.insert(t[i]);
-                es.insert(lk_ekey(t[i], t[(i + 1) % 3]));
-            }
-        }
-        LkExpect x;
-        for (const size_t v : vs) x.v.push_back({v, ov_v(o, v)});
-        for (const GdE& e : es) x.e.push_back({e, ov_e(o, e[0], e[1])});
-        for (const size_t f : T) x.f.push_back({f, ov_f(o, f)});
-        return x;
-    };
-    const auto lk_verify = [&](const LkExpect& x) {
-        size_t bad = 0;
-        for (const auto& [v, b] : x.v) bad += inO_v(v) != b;
-        for (const auto& [e, b] : x.e) bad += inO_e(e[0], e[1]) != b;
-        for (const auto& [f, b] : x.f) bad += inO_f(f) != b;
-        return bad;
-    };
-    // Task IL1 (12-23), EXPERIMENTAL env WMTK_GROW_LABEL=sideino2 (off by default; any other value
-    // is an error; one band only; needs WMTK_GROW_DISC=1 and WMTK_GROW_REMESH=1): the interior
-    // label, 3D's Task IL1 (TOpsGrow3d.cpp) one dimension down. Unset, the label a triangle should
-    // have is read from its three vertices alone, so a triangle whose three vertices are all on
-    // the level set (|f - delta| <= tol) is always wanted by the band, also where the triangle
-    // itself lies beyond the level set between its vertices (at a concave part of the level set).
-    // Set, such a triangle is labelled by where it lies (main.tex, the wanted set). It is wanted
-    // by the open region iff
-    //   (i)   its rise exceeds its dip: (its highest point) - delta > delta - (its lowest point),
-    //   (ii)  its lowest point is at least delta - max_tol,
-    //   (iii) every edge of it passes the exit's rise test at max_tol (max_distance() <= delta +
-    //         max_tol, the rise side of exit_front()'s in_band(); main.tex has no triangle clause
-    //         for d = 2);
-    // otherwise by the band. max_tol: the run's fixed max_tol (EXPERIMENTAL_t_ops_grow_max_tol);
-    // the vertex test's tol is tau (tols[k]). (ii) is not in main.tex. With the highest point read
-    // on the edges (below) it is implied: (i) without (ii) puts that point above delta + max_tol,
-    // on an edge, which then fails (iii). It is kept to mirror 3D; il_clause counts the calls where
-    // it decides (must be 0; only rounding can make it decide). The lowest and highest point are
-    // read on the three edges: min_distance(), exact orient2d crossing; max_distance(), exact up to
-    // rounding unless it answers by its rule (a), then, as 3D's tet_fmax(), f at the bound's point
-    // and at 17 evenly spaced points of the edge, its ends among them, a certified lower bound.
-    // The lowest point of a triangle lies on an edge unless I meets its inside; the highest can
-    // lie inside (on the medial axis of I), and reading it low there can choose the band where
-    // main.tex chooses the open region (plan_A.txt, U2). Values are kept by the three positions;
-    // max_tol is fixed for the run. A condition
-    // on the vertices comes first on each side:
-    //   claim side: an open triangle on the level set is wanted by the band only if its three
-    //     vertices are already in O (so front vertices, the triangle being open at each), and
-    //     then iff the vertex test passes and the rule does not give it to the open region. Such
-    //     a claim fills between vertices of O; it brings no vertex into O.
-    //   give-up side, the mirror: a band triangle on the level set is wanted by the open region
-    //     only if its three vertices are already in W (il_inW_v(); so front vertices, the
-    //     triangle being in O at each), and then iff the vertex test passes or the rule gives it
-    //     to the open region.
-    // Every other triangle is labelled by its vertices, as with the switch unset. The cuts, the
-    // pre-condition and its gap cut, forbidden relative to s, Rules 1 and 2, the meeting set and
-    // the exit's tests are unchanged. The claim side is read at the take's candidate list, the
-    // give-up side at the step il_passes() (after each drain()). 2D's exit has no count of
-    // claimable triangles (3D's ef_star()), so nothing is read there. 2D's pieces are all defined
-    // above, so none is assigned late as 3D's il_*_f are. Log: one IL1 line per round.
-    const std::string il_mode = [] {
-        const char* e = static_cast<const char*>(nullptr);
-        return e != nullptr ? std::string(e) : std::string();
-    }();
-    if (!il_mode.empty() && il_mode != "sideino2")
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LABEL must be sideino2 or unset, not {}",
-            il_mode);
-    const bool il_on = !il_mode.empty();
     // 2D differs from 3D here: 3D's give-up side waits for WMTK_GROW_STEP_EVERY and else is off;
     // 2D's step is part of the switch, and it writes part of a star, which only WMTK_GROW_DISC's
     // give-up writes (release_at()); WMTK_GROW_REMESH is checked where it is read.
-    if (il_on && (nb != 1 || !gd_disc))
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LABEL needs one band and WMTK_GROW_RULES=1");
     using T3 = std::array<size_t, 3>;
     // per round (log): evaluations where the rule kept an open triangle on the level set out of
     // the band although the vertex test wanted it, and where it gave a band triangle on the level
     // set to the open region although the vertex test did not; calls where (ii) decided; the
     // give-up step's passes, vertices visited and triangles given up (after Rules 1 and 2)
-    size_t il_kept = 0, il_given = 0, il_clause = 0;
-    size_t il_step_passes = 0, il_step_visited = 0, il_step_given = 0;
-    const auto il_on3 = [&](const T3& t) {
-        for (const size_t v : t)
-            if (std::abs(dist(v) - deltas[0]) > tols[0]) return false;
-        return true;
-    };
-    struct IlVal
-    {
-        double fmin = 0., rise = 0.; // f, not f - delta
-        bool tip = false; // (iii) fails
-        bool want = false; // wanted by the open region
-        bool by_clause = false; // (i) and (iii) pass, (ii) fails
-    };
-    std::map<std::array<double, 6>, IlVal> il_memo;
-    const auto il_val = [&](const T3& t0) -> IlVal {
-        T3 t = t0;
-        std::sort(t.begin(), t.end());
-        std::array<double, 6> key{};
-        for (size_t i = 0; i < 3; ++i)
-            for (size_t c = 0; c < 2; ++c) key[2 * i + c] = P(t[i])[Eigen::Index(c)];
-        auto it = il_memo.find(key);
-        if (it == il_memo.end()) {
-            IlVal v;
-            v.fmin = std::numeric_limits<double>::infinity();
-            v.rise = -v.fmin;
-            for (size_t j = 0; j < 3; ++j) {
-                const std::array<Vector2d, 2> e{{P(t[j]), P(t[(j + 1) % 3])}};
-                v.fmin = std::min(v.fmin, bx->min_distance(e));
-                ExactBandIntegral2D::MaxInfo li;
-                const double mx = bx->max_distance(e, &li);
-                // Task A2: closed under WMTK_GROW_CUTS=rules, as X's test (cr_eval(); plan_A.txt
-                // U4), so a triangle the open region takes has no edge that X cuts
-                v.tip =
-                    v.tip || (cuts_rules ? mx >= deltas[0] + max_tol : mx > deltas[0] + max_tol);
-                double lo = mx;
-                if (li.rule_a) {
-                    lo = bx->distance(li.at);
-                    const int n = 16;
-                    for (int i = 0; i <= n; ++i)
-                        lo = std::max(
-                            lo,
-                            bx->distance((double(i) * e[0] + double(n - i) * e[1]) / double(n)));
-                }
-                v.rise = std::max(v.rise, lo);
-            }
-            if (v.rise - deltas[0] > deltas[0] - v.fmin && !v.tip) {
-                v.want = v.fmin >= deltas[0] - max_tol;
-                v.by_clause = !v.want;
-            }
-            it = il_memo.emplace(key, v).first;
-        }
-        il_clause += it->second.by_clause;
-        return it->second;
-    };
-    // W at v (3D's c1_inW_v()): a triangle not in O at v, or v on the boundary of the domain (an
-    // edge at v in one triangle; 3D's b1_on_box(), a face in one tet)
-    const auto il_inW_v = [&](const size_t v) {
-        for (const size_t f : get_one_ring_fids_for_vertex(v))
-            if (!inO_f(f)) return true;
-        for (const size_t y : link(v))
-            if (get_incident_fids_for_edge(v, y).size() == 1) return true;
-        return false;
-    };
     // wanted by the band: an open triangle at a take vertex; `old` is the vertex test
-    const auto il_band_wants = [&](const T3& t, const bool old) {
-        if (!il_on || !il_on3(t)) return old;
-        bool r = false;
-        if (inO_v(t[0]) && inO_v(t[1]) && inO_v(t[2])) r = old && !il_val(t).want;
-        il_kept += old && !r;
-        return r;
-    };
-    // wanted by the open region: a band triangle; `old` is the vertex test (false for a triangle
-    // on the level set)
-    const auto il_open_wants = [&](const T3& t, const bool old) {
-        if (!il_on || !il_on3(t)) return old;
-        bool r = false;
-        if (il_inW_v(t[0]) && il_inW_v(t[1]) && il_inW_v(t[2])) r = old || il_val(t).want;
-        il_given += r && !old;
-        return r;
-    };
-    // a give-up candidate of the step il_passes() at a vertex not past the level set: 3D's
-    // c4_cand_at() there, whose `old` (a band tet with a vertex past the level set and no vertex
-    // inside it) has no 2D counterpart: 2D gives up only at a vertex past the level set
-    // (release_at() from the drain), so `old` is false here and only the rule above gives up
-    const auto il_cand_at = [&](const size_t fid) {
-        return m_face_extra[fid].label == 2 && il_open_wants(oriented_tri_vids(fid), false);
-    };
+    const auto il_band_wants = [&](const T3& t, const bool old) { return old; };
     // Task A2 (12-23), EXPERIMENTAL env WMTK_GROW_CUTS=rules (off by default; any other value is an
     // error; needs WMTK_GROW_REMESH=1, so one band, and max_tol > tau, checked at setup):
     // main.tex's cut rules ("Cut rules", thm:cuts-finite), with edges only in 2D, in place of the
@@ -2282,27 +1781,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                               : fm <= deltas[0] - max_tol);
         return true;
     };
-    // Rule F: empties the list; the cuts made.
-    const auto cr_drain = [&]() {
-        size_t n = 0;
-        const size_t cap = std::max<size_t>(1000, vert_capacity());
-        while (!cf_list.empty()) {
-            const std::array<size_t, 2> e = cf_list.front();
-            cf_list.pop_front();
-            cf_in.erase(e);
-            ++cr_r.pops;
-            if (!tuple_from_vertex(e[0]).is_valid(*this) ||
-                !tuple_from_vertex(e[1]).is_valid(*this) || !try_tuple_from_edge(e).has_value() ||
-                !cr_apply(e[0], e[1]))
-                continue;
-            if (++n > cap)
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS_FAIR: one drain of Rule F's list made "
-                    "more than {} cuts (the guard)",
-                    cap);
-        }
-        return n;
-    };
     // The cut of the offset step at s; the cuts made. main.tex, sec:offset, Cut: "It cuts the
     // faces of dimension 1 to d - 1 of the d-simplices at s and of the d-simplices at the vertices
     // that its cuts made, whether in O or not, by the cut rules below, in passes: each pass lists,
@@ -2390,7 +1868,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         const size_t take_i = sd_take++;
         const bool in_box = P(s)[0] >= sd_box[0] && P(s)[1] >= sd_box[1] && P(s)[0] <= sd_box[2] &&
                             P(s)[1] <= sd_box[3];
-        const bool sd_on = sd_round(round) && in_box;
         const bool tf_on = tf_round(round) && in_box;
         const auto within = [&](const size_t v) { return within_k(k, v); };
         const auto ok_edge = [&](const size_t a, const size_t b) {
@@ -2440,51 +1917,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // Log only (WMTK_GROW_STEP_DUMP): the classes relative to s, also beyond Cl St(s) (where
         // clst_o_v() may not be read: (s, v) is no edge), the start's JSON (written only once a
         // step changes something) and the step writer.
-        const auto sd_forb_v = [&](const size_t v) {
-            const std::vector<size_t> L = link(s);
-            if (v == s || std::find(L.begin(), L.end(), v) != L.end()) return forb_v(v);
-            return !allowed_vertex_k(k, v) || (!self && inO_v(v));
-        };
-        const auto sd_ecls = [&](const size_t a, const size_t b) {
-            const bool fa = sd_forb_v(a), fb = sd_forb_v(b), fe = forb_e(a, b);
-            if (!fe && !fa && !fb) return 0;
-            if (fe && fa && fb) return 1;
-            if (!fe && (a == s ? fb : b == s && fa)) return 4;
-            return !fa && !fb ? 3 : 2;
-        };
-        const auto sd_fcls = [&](const size_t f) {
-            const auto vs = oriented_tri_vids(f);
-            const int e0 = sd_ecls(vs[0], vs[1]), e1 = sd_ecls(vs[1], vs[2]),
-                      e2 = sd_ecls(vs[0], vs[2]);
-            if (!forb_f(f) && e0 == 0 && e1 == 0 && e2 == 0) return 0;
-            if (forb_f(f) && e0 == 1 && e1 == 1 && e2 == 1) return 1;
-            bool forb_face = false, all_allowed = true; // a forbidden face other than s
-            for (int j = 0; j < 3; ++j) {
-                all_allowed = all_allowed && !sd_forb_v(vs[j]);
-                forb_face =
-                    forb_face || (vs[j] != s && sd_forb_v(vs[j])) || forb_e(vs[j], vs[(j + 1) % 3]);
-            }
-            if (has_s(f) && !forb_f(f) && forb_face) return 4;
-            return all_allowed ? 3 : 2;
-        };
-        const std::array<double, 4> sd_view = sd_on ? sd_view_of(s) : std::array<double, 4>{};
-        std::string sd_start =
-            sd_on ? sd_json(round, "start", k, s, take_i, sd_forb_v, sd_ecls, sd_fcls, sd_view, {})
-                  : "";
-        int sd_seq = 0;
-        const auto sd_step = [&](const char* step, const StepMarks& mk) {
-            if (!sd_on) return;
-            if (!sd_start.empty()) {
-                sd_save(round, take_i, sd_seq++, "start", sd_start);
-                sd_start.clear();
-            }
-            sd_save(
-                round,
-                take_i,
-                sd_seq++,
-                step,
-                sd_json(round, step, k, s, take_i, sd_forb_v, sd_ecls, sd_fcls, sd_view, mk));
-        };
+        const auto sd_step = [&](const char* step, const StepMarks& mk) { return; };
         // Debug only (WMTK_GROW_TAKE_FRAMES): the whole mesh after a step, with at_s and the label;
         // brk: simplices breaking (C) (at_s 3), given for the frame before restoring (C).
         const auto tf_frame = [&](const char* step,
@@ -2636,24 +2069,20 @@ void TopoOffsetTriMesh::t_ops_grow()
             // edge breaks (C) for ever (the triangle s = (0,0), x = (1,0), y = (0,1), it and x
             // forbidden, all else allowed: a curve through a forbidden region to a forbidden
             // point). Each cut halves (s, x), so the triangles that hold it at s fall below l_k.
-            if (gap_alldim) {
-                for (const size_t x : link(s)) {
-                    if (forb_e(s, x) || !forb_v(x)) continue;
-                    double size = 0;
-                    for (const size_t f : get_incident_fids_for_edge(s, x)) {
-                        const auto vs = oriented_tri_vids(f);
-                        const double perim =
-                            len(vs[0], vs[1]) + len(vs[1], vs[2]) + len(vs[2], vs[0]);
-                        const Vector2d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]);
-                        if (perim > 0)
-                            size = std::max(
-                                size,
-                                2.0 * std::abs(u.x() * w.y() - u.y() * w.x()) / perim);
-                    }
-                    if (size < l) continue;
-                    br.far_ends.push_back(x);
-                    br.diam = std::max(br.diam, size);
+            for (const size_t x : link(s)) {
+                if (forb_e(s, x) || !forb_v(x)) continue;
+                double size = 0;
+                for (const size_t f : get_incident_fids_for_edge(s, x)) {
+                    const auto vs = oriented_tri_vids(f);
+                    const double perim = len(vs[0], vs[1]) + len(vs[1], vs[2]) + len(vs[2], vs[0]);
+                    const Vector2d u = P(vs[1]) - P(vs[0]), w = P(vs[2]) - P(vs[0]);
+                    if (perim > 0)
+                        size =
+                            std::max(size, 2.0 * std::abs(u.x() * w.y() - u.y() * w.x()) / perim);
                 }
+                if (size < l) continue;
+                br.far_ends.push_back(x);
+                br.diam = std::max(br.diam, size);
             }
             return br;
         };
@@ -2815,143 +2244,21 @@ void TopoOffsetTriMesh::t_ops_grow()
         // D(s), small gives small, forbidden gives forbidden), so where (C) held at s up to l_k
         // before the cuts, a simplex breaking it with diameter >= l_k after a cut throws.
         size_t cuts_here = 0; // log only (WMTK_GROW_TAKE_FRAMES)
-        const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
-        const auto fk = [&](const size_t v) { return dist_k(k, P(v)); };
-        if (cuts_rules) { // Task A2: the cut rules at s in place of S2 and S3 (cr_at())
-            const size_t n = cr_at(s);
-            st.cr_cuts += n;
-            cuts_here += n;
-            // Each cut keeps (C), as S2's (PROOF_CHECK_C C6: a new simplex at s lies in an old one
-            // at s); a cut of Rule F's list of an edge off Cl St(s) does not change St(s).
-            const Breaking after = n > 0 && left.size() == 0 ? breaking() : Breaking();
-            if (after.size() > 0)
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: the contract broke (C): the cut rules at {} left {} "
-                    "simplices breaking (C) with diameter >= l_k (the largest {:.4g} l_k), where "
-                    "(C) held up to l_k before the cuts",
-                    s,
-                    after.size(),
-                    after.diam / l);
-        } else if (within(s)) {
-            // Step 6 S2, as 3D's: the edges (s, x) to an x inside or past the level set are traced.
-            // PROVISIONAL (Q1): an x on the level set is not traced, the edge joins unsplit.
-            // PROVISIONAL (Q2): s on the level set traces nothing; its trace stops at t = 0, so
-            // the fraction test below cuts no edge, and its triangles join by the vertex test.
-            // MEASURED 12-17 (the checkpoint 4 settings, the 65 cases; the step's log, since
-            // removed): S2 changed only m6, the one case with edges between inside vertices with an
-            // interior root (4, claimed whole before S2): 3 rounds instead of 12, worst AMIPS 50.7
-            // (96.8), claimed edges with max f above delta + tol not both on the level set 17 -> 3,
-            // shortest edge of O 2.86 l_k (0.33 l_k). The roots Q1 and Q2 leave unsplit (exact,
-            // ExactBandIntegral2D's min and max distance): (d) 96, all within 1 tol of the level
-            // set up to the end; (e) 14, 13 within 1 tol, 1 above 2 tol (m6).
-            for (const size_t x : link(s)) {
-                if (inO_e(s, x) || !ds_e(s, x) || std::abs(fk(x) - dk) <= tk) continue;
-                Vector2d p;
-                size_t steps = 0;
-                Rational fraction;
-                if (!sphere_trace_on_edge(
-                        [&](const Vector2d& q) { return dist_k(k, q); },
-                        deltas[size_t(k)],
-                        P(s),
-                        P(x),
-                        p,
-                        steps,
-                        fraction))
-                    continue;
-                if (!(fraction > Rational(0)) || !(fraction < Rational(1))) continue;
-                const StepSplit sd_x{
-                    s,
-                    x,
-                    P(s),
-                    P(x),
-                    "metric cut of an edge of D(s)",
-                    (P(s) - P(x)).norm() / l,
-                    fraction.to_double()};
-                const size_t sd_m = split_from(s, x, fraction);
-                sd_step("metric_cut", {{sd_x}, {sd_m}, {}});
-                ++st.cuts;
-                ++cuts_here;
-                if (left.size() > 0) continue;
-                const Breaking after = breaking();
-                if (after.size() > 0) {
-                    log_and_throw_error(
-                        "EXPERIMENTAL_t_ops_grow: the contract broke (C): the metric cut of edge "
-                        "({}, {}) of D(s) left {} simplices breaking (C) with diameter >= l_k "
-                        "(the largest {:.4g} l_k) in the star of {}, where (C) held up to l_k "
-                        "before the cut",
-                        s,
-                        x,
-                        after.size(),
-                        after.diam / l,
-                        s);
-                }
-            }
-            // Step 6 S3, as 3D's (TOpsGrow3d.cpp says the rule and why it
-            // ends in one pass): the joining cells are the triangles at s whose every vertex is
-            // within, one third edge each. MEASURED 12-17 (S2 on, the 65 cases): 7 change, those
-            // with S0's (c) > 0 but m6 (S2 already left it none); 44 splits, all >= l_k from the
-            // nearer end; (c) 22 -> 0; (f) not both on the level set 62 -> 26; rounds unchanged;
-            // worst AMIPS up in plus_large (5.0 -> 6.8), plus_large_in (4.5 -> 7.2),
-            // scene_d0.3_in (11.3 -> 22.8), down in scene_d0.6_in (19.0 -> 6.8), which also gets
-            // 4 past front vertices R1 skips (none before).
-            {
-                std::set<std::array<size_t, 2>> third;
-                for (const size_t fid : std::vector<size_t>(get_one_ring_fids_for_vertex(s))) {
-                    if (inO_f(fid) || !Ds.f(fid)) continue;
-                    const auto vs = oriented_tri_vids(fid);
-                    if (!(within(vs[0]) && within(vs[1]) && within(vs[2]))) continue;
-                    std::vector<size_t> e;
-                    for (const size_t v : vs)
-                        if (v != s) e.push_back(v);
-                    third.insert({{std::min(e[0], e[1]), std::max(e[0], e[1])}});
-                }
-                for (const auto& e : third) {
-                    const size_t x = e[0], y = e[1];
-                    if (inO_e(x, y) || !(fk(x) < dk - tk) || !(fk(y) < dk - tk)) continue;
-                    Rational a, b;
-                    const bool ra = root_from(k, x, y, a), rb = root_from(k, y, x, b);
-                    if (!ra && !rb) continue;
-                    const double len = (P(y) - P(x)).norm();
-                    const auto bin = [&](const Rational& fr) {
-                        const double r = fr.to_double();
-                        ++third_bin[near_bin(std::min(r, 1. - r) * len / l)];
-                    };
-                    if (ra) {
-                        const size_t m1 = vert_capacity();
-                        split_mid(x, y, &a);
-                        bin(a);
-                        ++st.third;
-                        ++third_n;
-                        if (rb && b < Rational(1) - a) {
-                            const Rational g = b / (Rational(1) - a);
-                            split_mid(y, m1, &g);
-                            bin(b);
-                            ++st.third;
-                            ++third_n;
-                        } else if (rb)
-                            ++third_same;
-                    } else {
-                        split_mid(y, x, &b);
-                        bin(b);
-                        ++st.third;
-                        ++third_n;
-                    }
-                    if (left.size() > 0) continue;
-                    const Breaking after = breaking();
-                    if (after.size() > 0) {
-                        log_and_throw_error(
-                            "EXPERIMENTAL_t_ops_grow: the contract broke (C): the split of third "
-                            "edge ({}, {}) at its roots left {} simplices breaking (C) with "
-                            "diameter >= l_k (the largest {:.4g} l_k) in the star of {}",
-                            x,
-                            y,
-                            after.size(),
-                            after.diam / l,
-                            s);
-                    }
-                }
-            }
-        }
+        // Task A2: the cut rules at s in place of S2 and S3 (cr_at())
+        const size_t n = cr_at(s);
+        st.cr_cuts += n;
+        cuts_here += n;
+        // Each cut keeps (C), as S2's (PROOF_CHECK_C C6: a new simplex at s lies in an old one
+        // at s); a cut of Rule F's list of an edge off Cl St(s) does not change St(s).
+        const Breaking after = n > 0 && left.size() == 0 ? breaking() : Breaking();
+        if (after.size() > 0)
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: the contract broke (C): the cut rules at {} left {} "
+                "simplices breaking (C) with diameter >= l_k (the largest {:.4g} l_k), where "
+                "(C) held up to l_k before the cuts",
+                s,
+                after.size(),
+                after.diam / l);
         // The claim: every simplex of St(s) in D(s) (framework) and in no band, with every vertex
         // at f_k <= delta_k (contract), with its faces not in O; no join test. Without self-touch
         // every such claim meets O only in Cl St_O(s) and satisfies the cone condition, so O's
@@ -3002,11 +2309,9 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const size_t x : link(s)) {
                 if (!inO_e(s, x) && ds_e(s, x) && within(x) &&
                     feature_dim[size_t(feature_e(s, x))] == 1) {
-                    if (gd_pure) { // Rule 1 (purity): nothing below a triangle is claimed alone
-                        gd_dropped.push_back({std::min(s, x), std::max(s, x)});
-                        continue;
-                    }
-                    cand.push_back({std::min(s, x), std::max(s, x)});
+                    // Rule 1 (purity): nothing below a triangle is claimed alone
+                    gd_dropped.push_back({std::min(s, x), std::max(s, x)});
+                    continue;
                 }
             }
             std::vector<std::vector<size_t>> tris;
@@ -3038,82 +2343,20 @@ void TopoOffsetTriMesh::t_ops_grow()
         // in O. lk_T: the triangles to claim; lk_o: the tested state after.
         std::vector<size_t> lk_T;
         LkState lk_o;
-        LkExpect lk_x;
-        if (gd_links) {
-            for (const auto& t : C)
-                if (t.size() == 3) lk_T.push_back(fid_of(t[0], t[1], t[2]));
-            if (!lk_T.empty()) {
-                lk_operation(s, lk_T, true, self, st, lk_o);
-                std::set<std::vector<size_t>> C2;
-                for (const size_t f : lk_o.f_on) {
-                    const auto vs = oriented_tri_vids(f);
-                    std::vector<size_t> t{vs[0], vs[1], vs[2]};
-                    std::sort(t.begin(), t.end());
-                    C2.insert(t);
-                }
-                for (const GdE& e : lk_o.e_on) C2.insert({e[0], e[1]});
-                for (const size_t v : lk_o.v_on) C2.insert({v});
-                C.swap(C2);
-                if (lk_check) lk_x = lk_expect(s, lk_T, lk_o);
+        for (const auto& t : C)
+            if (t.size() == 3) lk_T.push_back(fid_of(t[0], t[1], t[2]));
+        if (!lk_T.empty()) {
+            lk_operation(s, lk_T, true, self, st, lk_o);
+            std::set<std::vector<size_t>> C2;
+            for (const size_t f : lk_o.f_on) {
+                const auto vs = oriented_tri_vids(f);
+                std::vector<size_t> t{vs[0], vs[1], vs[2]};
+                std::sort(t.begin(), t.end());
+                C2.insert(t);
             }
-        }
-        // Task GD2D, Rule 2 (ball) at the take, as 3D's rule B at its take
-        if (gd_disc && !gd_links) {
-            std::vector<size_t> Pt;
-            for (const auto& t : C)
-                if (t.size() == 3) Pt.push_back(fid_of(t[0], t[1], t[2]));
-            if (!Pt.empty()) {
-                ++st.gd_take[0];
-                const GdLink lk = gd_link(s);
-                std::set<GdE> A, D;
-                for (const auto& [f, e] : lk.edge) {
-                    A.insert(e);
-                    if (inO_f(f)) D.insert(e);
-                }
-                A.insert(lk.cone.begin(), lk.cone.end());
-                std::set<GdE> DP = D;
-                for (const size_t f : Pt) DP.insert(lk.edge.at(f));
-                if (!gd_arc(DP, A)) {
-                    ++st.gd_take[1];
-                    std::set<size_t> acc;
-                    for (const auto& g : gd_pieces(Pt, lk)) {
-                        std::set<GdE> DQ = D;
-                        for (const size_t f : g) DQ.insert(lk.edge.at(f));
-                        if (gd_arc(DQ, A)) {
-                            acc.insert(g.begin(), g.end());
-                            ++st.gd_take[2];
-                        } else
-                            ++st.gd_take[3];
-                    }
-                    // C keeps the accepted triangles, the simplices claimed on their own (an edge
-                    // of a tracked curve; none under Rule 1 (purity), which claims triangles only,
-                    // so that a curve edge only a refused triangle brought in is not kept alone),
-                    // and the faces of those; the rest only a refused triangle brought in.
-                    std::set<std::vector<size_t>> top, C2;
-                    for (const auto& t : C) {
-                        if (t.size() == 3) {
-                            if (acc.count(fid_of(t[0], t[1], t[2]))) top.insert(t);
-                        } else if (
-                            !gd_pure && t.size() == 2 &&
-                            feature_dim[size_t(feature_e(t[0], t[1]))] == 1)
-                            top.insert(t);
-                        else if (
-                            !gd_pure && t.size() == 1 && feature_dim[size_t(feature_v(t[0]))] == 0)
-                            top.insert(t);
-                    }
-                    for (const auto& t : C)
-                        for (const auto& q : top) {
-                            bool sub = true;
-                            for (const size_t x : t)
-                                sub = sub && std::find(q.begin(), q.end(), x) != q.end();
-                            if (sub) {
-                                C2.insert(t);
-                                break;
-                            }
-                        }
-                    C.swap(C2);
-                }
-            }
+            for (const GdE& e : lk_o.e_on) C2.insert({e[0], e[1]});
+            for (const size_t v : lk_o.v_on) C2.insert({v});
+            C.swap(C2);
         }
         // Give up: "If s is beyond, it gives up, if this is allowed and satisfies Rule 2, all
         // d-simplices of GD(s) at s that are in O" (main.tex, sec:offset), after the cuts above;
@@ -3159,7 +2402,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (!inD) ++st.outside_D;
         }
         if (C.empty()) {
-            if (lk_check) st.lk_chk += lk_verify(lk_x);
             ++st.n_nothing;
             if (cuts_here > 0)
                 tf_frame(
@@ -3185,7 +2427,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 fband[fkey(fid)] = k;
             }
         }
-        if (lk_check) st.lk_chk += lk_verify(lk_x);
         ++st.n_claimed;
         st.simplices += C.size();
         sd_step("claim", {{}, {}, std::vector<std::vector<size_t>>(C.begin(), C.end())});
@@ -3239,14 +2480,13 @@ void TopoOffsetTriMesh::t_ops_grow()
     // the band maps.
     if (nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
-    if (cuts_rules)
-        logger().info(
-            "\t[grow] CUTS switches: WMTK_GROW_CUTS rules, WMTK_GROW_CUTS_FAIR {}; tau {:.6g}, "
-            "tau' {:.6g}, max_tol {:.6g}",
-            cuts_fair ? 1 : 0,
-            cr_tau,
-            cr_taup,
-            max_tol);
+    logger().info(
+        "\t[grow] CUTS switches: WMTK_GROW_CUTS rules, WMTK_GROW_CUTS_FAIR {}; tau {:.6g}, "
+        "tau' {:.6g}, max_tol {:.6g}",
+        0,
+        cr_tau,
+        cr_taup,
+        max_tol);
     // settle_mark (step 7, Uday 12-16 and 12-17): the growth loop's exit test, as 3D's, with
     // edges only: a front edge is an edge of O in a band with a triangle in no band at it, and
     // the front has no faces. "vertex": every front vertex on the level set or within l_k of the
@@ -3290,7 +2530,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                (m_vertex_attribute[a].m_sizing_scalar + m_vertex_attribute[b].m_sizing_scalar);
     };
     const double fdelta = deltas[0], ftol = tols[0]; // the one entry's
-    const auto on_level_set = [&](const size_t v) { return std::abs(dist(v) - fdelta) <= ftol; };
     // The edges of the tracked curves (the envelope check, below), and R3's substructure for O:
     // O's edges in at most one triangle of O (its boundary, the domain wall included, and its
     // one-dimensional parts).
@@ -3359,18 +2598,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         std::sort(lk_e.begin(), lk_e.end());
         return common == lk_e;
-    };
-    // Membership in O by the labels alone (R3 changes simplices; the band maps are read again
-    // after it, assign_bands()): a vertex of O whose star holds a simplex off O, as on_front().
-    const auto front_lbl = [&](const size_t v) {
-        if (!inO_v(v)) return false;
-        for (const size_t f : get_one_ring_fids_for_vertex(v)) {
-            if (!inO_f(f)) return true;
-        }
-        for (const size_t u : link(v)) {
-            if (!inO_e(v, u)) return true;
-        }
-        return false;
     };
     // A simplex made of two (a collapse's merged vertex or edge) is in I if either was, else in O
     // if either was: the collapse's image of I and of O, each a complex again.
@@ -3639,17 +2866,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     RemeshStats* hook_rs = nullptr;
     bool hook_refused = false;
     RemeshStats* swap_hook_rs = nullptr;
-    bool swap_hook_refused = false;
-    struct HookReset
-    {
-        TopoOffsetTriMesh& m;
-        ~HookReset()
-        {
-            m.m_t_ops_grow_collapse_vertex = nullptr;
-            m.m_t_ops_grow_collapse_last = nullptr;
-            m.m_t_ops_grow_swap_hook = nullptr;
-        }
-    } hook_reset{*this};
     // The rules above run inside the engine's collapse, through its application hooks
     // (m_t_ops_grow_collapse_vertex: the first of the component's rules in collapse_edge_before(),
     // after the base's; it starts with the test for a new triangle flat, amips_q() >= MAX_ENERGY,
@@ -3816,7 +3032,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         const auto opps = t.switch_faces(*this);
         if (opps.size() != 1) return true; // the engine's (TriMesh::swap_edge())
         const size_t v1 = t.vid(*this), v2 = t.switch_vertex(*this).vid(*this);
-        swap_hook_refused = true;
         if (o_edge_e(v1, v2)) {
             ++swap_hook_rs->s_o;
             return false;
@@ -3855,7 +3070,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const auto& [xy, x] : fx_rim) m_edge_extra[eid_of(xy[0], xy[1])] = x;
             m_edge_extra[eid_of(fx_cd[0], fx_cd[1])] = fx_made;
         };
-        swap_hook_refused = false;
         return true;
     };
     // R3c, swaps: the engine's swap pass (swap_all_edges()), as TriWild's loop calls it, on the
@@ -3952,18 +3166,13 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return fbvh;
     };
-    // EXPERIMENTAL step 8, seventh try: the fallback halves at a failing vertex whose slide was
-    // refused at every try, whatever the reason, or that is frozen (a tracked point or the
-    // domain wall); not at one that took a shorter try, one R3 removed, or one never offered.
-    std::set<size_t> contact_halve;
     // Log only: each vertex the contact slide moved, its distance to the forbidden set where R3d
     // ends (a tree over the positions then), and whether it took the target itself.
     std::map<size_t, std::pair<double, bool>> slid_end;
     // Log only: vert_capacity() where the last R3 started and ended (new vertices since).
-    size_t cap_r3s = 0, cap_r3e = 0;
     const auto r3d_smooth = [&](RemeshStats& rs) {
         const double t0 = elapsed();
-        const size_t band1_0 = smooth_contact_band_n;
+        const size_t band1_0 = size_t(0);
         const auto front_off = [&]() {
             size_t n = 0;
             for (const Tuple& t : get_vertices()) {
@@ -3977,7 +3186,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         // vertex's own f only by its own move): its role, its side (1 O off the front, else 0),
         // f and position.
         const size_t nv = vert_capacity();
-        std::vector<char> role(nv, 0), side(nv, 0), front1(nv, 0);
+        std::vector<char> role(nv, 0), side(nv, 0);
         std::vector<double> f0(nv, 0.);
         std::vector<Vector2d> was(nv);
         std::vector<char> pre_out(nv, 0); // log only (no vertex slides on the level set)
@@ -4161,7 +3370,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         m_t_ops_grow_slide_tries = false;
         // EXPERIMENTAL step 8, fourth try, log, as 3D's.
         {
-            contact_halve.clear();
             size_t at_t = 0, shorter = 0, refused = 0, over = 0, gone = 0, off = 0, frozen = 0;
             // Refused at every try: for quality alone, for inversion alone, otherwise.
             size_t r_quality = 0, r_inverted = 0, r_other = 0;
@@ -4180,7 +3388,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                     continue;
                 }
                 if (role[v] != 3) {
-                    if (on_front(v)) contact_halve.insert(v);
+                    if (on_front(v)) {
+                    }
                     (on_front(v) ? frozen : off) += 1;
                     continue;
                 }
@@ -4189,7 +3398,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                     ++refused;
                     const auto it = refused_why.find(v);
                     const int mask = it == refused_why.end() ? -1 : it->second;
-                    contact_halve.insert(v);
                     t_refused += tracked(v);
                     (mask == 2 ? r_quality : mask == 1 ? r_inverted : r_other) += 1;
                     for (size_t b = 0; b < 5; ++b) r_bit[b] += mask >= 0 && (mask >> b) & 1;
@@ -4334,7 +3542,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             rs.d_side,
             rs.d_C,
             rs.d_band,
-            smooth_contact_band_n - band1_0,
+            size_t(0) - band1_0,
             rs.d_band_v,
             rs.d_band_v_pre,
             rs.d_band_pre,
@@ -4548,31 +3756,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     // Cl St(s) by its triangles (sorted vertex ids) and the labels of its triangles, edges and
     // vertices; el_skip: the vertices where a restore changed nothing, with it (R2's skip rule,
     // restorable()).
-    const auto star_sig = [&](const size_t s) {
-        std::vector<std::array<int64_t, 10>> rows;
-        for (const size_t fid : get_one_ring_fids_for_vertex(s)) {
-            auto vs = oriented_tri_vids(fid);
-            std::sort(vs.begin(), vs.end());
-            rows.push_back(
-                {{int64_t(vs[0]),
-                  int64_t(vs[1]),
-                  int64_t(vs[2]),
-                  m_face_extra[fid].label,
-                  m_edge_extra[eid_of(vs[0], vs[1])].label,
-                  m_edge_extra[eid_of(vs[1], vs[2])].label,
-                  m_edge_extra[eid_of(vs[0], vs[2])].label,
-                  m_vertex_extra[vs[0]].label,
-                  m_vertex_extra[vs[1]].label,
-                  m_vertex_extra[vs[2]].label}});
-        }
-        std::sort(rows.begin(), rows.end());
-        return rows;
-    };
-    std::map<size_t, std::vector<std::array<int64_t, 10>>> el_skip;
     // R3 reads the stored state. Where 2D differs from 3D: no stored vertex order to set here
     // (3D's init_vertex_order()), 2D's orders being read live from the stored edges
     // (TriMesh::get_order_of_vertex()).
-    if (gd_links) { // Task LINKS2D, log only: I against the premise of sec:onedim
+    { // Task LINKS2D, log only: I against the premise of sec:onedim
         // Edges of I in no triangle of I; vertices of I in an edge of I but in no triangle of I;
         // vertices of O at the start where Rule 2 (links) fails (as lk_rule2 reads them, by its
         // codes 1, 2, 3). The rule decides on these as written (no special case).
@@ -4648,13 +3835,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return r;
     };
-    const LowState low0 = lk_ilow ? low_state() : LowState();
+    const LowState low0 = low_state();
     size_t low_bad = 0;
-    const std::map<int, std::pair<size_t, int64_t>> cr_curves0 =
-        cuts_rules ? cr_curves() : std::map<int, std::pair<size_t, int64_t>>(); // Task A2
+    const std::map<int, std::pair<size_t, int64_t>> cr_curves0 = cr_curves(); // Task A2
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
-        if (lk_ilow && !low_state().same_topology(low0)) ++low_bad;
+        if (!low_state().same_topology(low0)) ++low_bad;
         // The round's R3 counts.
         RemeshStats rs;
         bool r12_exit = false; // the exit check before R3 passed
@@ -4687,13 +3873,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         sd_take = 0;
         tf_breaking = tf_other = 0;
         const size_t tf_frames0 = tf_frames.size();
-        if (sd_round(round)) sd_overview(round);
         std::vector<size_t> claimed_vs;
         // Claim-first counts: takes from queue1; of them after the round's first take from
         // queue2; vertices pushed to queue2; of them, vertices that later took without restoring
         // (from queue1, or at their turn in queue2); restoring takes; vertices breaking (C) again
         // after their own restoring take (they wait for the next round).
-        size_t q1_takes = 0, q1_after_q2 = 0, q2_takes = 0, cf_again = 0;
+        size_t q1_takes = 0, q1_after_q2 = 0, q2_takes = 0;
         std::set<size_t> q2_pushed, q2_no_restore;
         {
             using Key = std::tuple<double, int, double, size_t>;
@@ -4705,34 +3890,12 @@ void TopoOffsetTriMesh::t_ops_grow()
             std::set<Key> queue1, queue2; // each vertex at most once while queued
             std::set<size_t> restored;
             for (const FrontV& x : F) queue1.insert(key(x.v));
-            // r1_known[v], the outcome of the last take_no_split(v) of R1 that
-            // changed nothing (1 held, 0 refused by (C)), -1 if none since Cl St(v) last changed.
-            // As 3D's, which says why it is exact, with triangles for tets.
-            std::vector<signed char> r1_known(vert_capacity(), -1);
             std::vector<size_t> pre_ring;
-            size_t pre_vcap = 0, r1_skipped = 0;
+            size_t pre_vcap = 0;
             const auto note_pre = [&](const size_t s) {
                 pre_ring = link(s);
                 pre_ring.push_back(s);
                 pre_vcap = vert_capacity();
-            };
-            // Task A2: a cut changes the stars of the vertices of its new vertex's closed star,
-            // which can lie off Cl St(s) (the far triangle of a link edge; under Rule F anywhere):
-            // the vertices of O among them, but skip, go to queue1 and leave queue2 (3D's
-            // after_take() does the same under WMTK_GROW_CUT=sheet), and none keeps its r1_known.
-            const auto cr_queue_new = [&](const size_t v0, const size_t skip) {
-                if (r1_known.size() < vert_capacity()) r1_known.resize(vert_capacity(), -1);
-                for (size_t v = v0; v < vert_capacity(); ++v) {
-                    if (!tuple_from_vertex(v).is_valid(*this)) continue;
-                    std::vector<size_t> w = link(v);
-                    w.push_back(v);
-                    for (const size_t y : w) {
-                        r1_known[y] = -1;
-                        if (y == skip || band_v(y) < 0) continue;
-                        queue2.erase(key(y));
-                        queue1.insert(key(y));
-                    }
-                }
             };
             // After an operation (or a gap cut and an operation) at s that changed the mesh or O:
             // "insert in queue Q1 the front vertices in the closed stars of s, of the vertices of
@@ -4765,184 +3928,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (q2_pushed.count(s)) q2_no_restore.insert(s);
                 after_take(s, splits0);
                 return true;
-            };
-            // The release, removed by fa1aedda6f, is kept only for il_passes() under
-            // WMTK_GROW_LABEL=sideino2 (unreachable). The give-up at a beyond front vertex is the
-            // offset step's, in take().
-            // Step 6 S4: the release at a front vertex s past the level set, as 3D's
-            // (TOpsGrow3d.cpp says the rule and the PROVISIONAL answers it takes). MEASURED 12-17
-            // (S2 and S3 on, the 65 cases): only scene_d0.6_in changed, 1 release, rounds 2 as
-            // before, worst AMIPS 6.82 -> 8.95, no front vertex past after R1 and R2.
-            const auto release_at = [&](const size_t s,
-                                        const bool il_p =
-                                            false) { // Task IL1: il_p, the step at a vertex not
-                                                     // past the level set (il_passes())
-                claimed_vs.clear();
-                const size_t splits0 = st.splits();
-                note_pre(s);
-                const int k = band_v(s);
-                const double dk = deltas[size_t(k)], tk = tols[size_t(k)];
-                // Task A2: the cut rules at s before the give-up (cr_at()), in place of S4's root
-                // cuts, also at IL1's step: main.tex's offset step at s cuts by them before it
-                // claims or gives up. S4 cut an edge of O from s at a root found within tol, also
-                // to a y past the level set, which no rule asks.
-                if (cuts_rules) st.cr_cuts += cr_at(s);
-                for (const size_t y : link(s)) {
-                    if (cuts_rules) break; // Task A2: cr_at() above cuts in place of S4
-                    if (il_p) break; // Task IL1: no cut at a vertex that is not past the level set
-                    if (!inO_e(s, y) || std::abs(dist_k(k, P(y)) - dk) <= tk) continue;
-                    Rational fr;
-                    if (root_from(k, s, y, fr)) {
-                        split_mid(s, y, &fr);
-                        ++st.release_splits;
-                    } else
-                        ++st.release_whole;
-                }
-                const auto not_I = [&](const int label) {
-                    if (label == 1)
-                        log_and_throw_error(
-                            "EXPERIMENTAL_t_ops_grow: the release at {} found a simplex of I",
-                            s);
-                };
-                // Task GD2D: the triangles this give-up removes from O, every triangle of O at s
-                // unless Rule 2 (ball) cuts the set down (WMTK_GROW_PURE or WMTK_GROW_DISC only).
-                std::vector<size_t> gd_rel;
-                if (gd_pure || gd_disc)
-                    for (const size_t fid : get_one_ring_fids_for_vertex(s))
-                        if (inO_f(fid) && (!il_p || il_cand_at(fid)))
-                            gd_rel.push_back(fid); // Task IL1: candidates only
-                // Task LINKS2D: Rule 2 (links) and the meeting set on the give-up (the comment at
-                // lk_rule2); gd_rel becomes the triangles made, and the writes below apply exactly
-                // the tested state (lk_after mirrors them; WMTK_GROW_LINKS_CHECK compares).
-                LkExpect lk_x;
-                if (gd_links && !gd_rel.empty()) {
-                    const std::vector<size_t> lk_T = gd_rel;
-                    LkState lk_o;
-                    gd_rel = lk_operation(s, lk_T, false, self_touch[size_t(k)] != 0, st, lk_o);
-                    if (lk_check) lk_x = lk_expect(s, lk_T, lk_o);
-                    if (gd_rel.empty()) { // nothing given up: no label changes, as GD2D's below
-                        if (st.splits() != splits0) after_take(s, splits0);
-                        return;
-                    }
-                }
-                // Rule 2 (ball) at the give-up, as 3D's c2_rule_b(): the mirror of the take's test
-                if (gd_disc && !gd_links && !gd_rel.empty()) {
-                    ++st.gd_rel[0];
-                    const GdLink lk = gd_link(s);
-                    std::set<GdE> A, U;
-                    for (const auto& [f, e] : lk.edge) {
-                        A.insert(e);
-                        if (!inO_f(f)) U.insert(e);
-                    }
-                    A.insert(lk.cone.begin(), lk.cone.end());
-                    U.insert(lk.cone.begin(), lk.cone.end());
-                    std::set<GdE> UP = U;
-                    for (const size_t f : gd_rel) UP.insert(lk.edge.at(f));
-                    if (!gd_arc(UP, A)) {
-                        ++st.gd_rel[1];
-                        std::vector<size_t> fin;
-                        for (const auto& g : gd_pieces(gd_rel, lk)) {
-                            std::set<GdE> UQ = U;
-                            for (const size_t f : g) UQ.insert(lk.edge.at(f));
-                            if (gd_arc(UQ, A)) {
-                                fin.insert(fin.end(), g.begin(), g.end());
-                                ++st.gd_rel[2];
-                            } else
-                                ++st.gd_rel[3];
-                        }
-                        gd_rel.swap(fin);
-                    }
-                    if (gd_rel.empty()) { // nothing given up: no label changes, as 3D's; the
-                                          // splits above, if any, are queued as a take's
-                        ++st.gd_rel_none;
-                        if (st.splits() != splits0) after_take(s, splits0);
-                        return;
-                    }
-                }
-                if (il_p) il_step_given += gd_rel.size(); // Task IL1
-                if (!gd_disc) {
-                    for (const size_t fid : std::vector<size_t>(get_one_ring_fids_for_vertex(s))) {
-                        if (!inO_f(fid)) continue;
-                        not_I(m_face_extra[fid].label);
-                        m_face_extra[fid].label = 0;
-                        fband.erase(fkey(fid));
-                    }
-                    for (const size_t y : link(s)) {
-                        if (!inO_e(s, y)) continue;
-                        not_I(m_edge_extra[eid_of(s, y)].label);
-                        m_edge_extra[eid_of(s, y)].label = 0;
-                        eband.erase(ekey(s, y));
-                    }
-                    not_I(m_vertex_extra[s].label);
-                    m_vertex_extra[s].label = 0;
-                    set_vband(s, -1);
-                } else { // Task GD2D, Rule 2 (ball): the triangles given up; a simplex at s keeps
-                         // its label while a triangle of O contains it, as 3D's
-                    for (const size_t fid : gd_rel) {
-                        not_I(m_face_extra[fid].label);
-                        m_face_extra[fid].label = 0;
-                        fband.erase(fkey(fid));
-                    }
-                    bool s_left = true;
-                    for (const size_t fid : get_one_ring_fids_for_vertex(s))
-                        s_left = s_left && !inO_f(fid);
-                    for (const size_t y : link(s)) {
-                        if (!inO_e(s, y)) continue;
-                        bool kept = false;
-                        for (const size_t f : get_incident_fids_for_edge(s, y))
-                            kept = kept || inO_f(f);
-                        if (kept) continue;
-                        not_I(m_edge_extra[eid_of(s, y)].label);
-                        m_edge_extra[eid_of(s, y)].label = 0;
-                        eband.erase(ekey(s, y));
-                    }
-                    if (s_left) {
-                        not_I(m_vertex_extra[s].label);
-                        m_vertex_extra[s].label = 0;
-                        set_vband(s, -1);
-                    }
-                }
-                if (gd_pure) { // Task GD2D, Rule 1 (purity): the link edges and vertices of the
-                               // triangles given up that no triangle of O contains now
-                    std::set<GdE> le;
-                    std::set<size_t> lv;
-                    for (const size_t fid : gd_rel) {
-                        GdE e{{0, 0}};
-                        size_t i = 0;
-                        for (const size_t u : oriented_tri_vids(fid))
-                            if (u != s && i < 2) e[i++] = u;
-                        std::sort(e.begin(), e.end());
-                        le.insert(e);
-                        lv.insert(e.begin(), e.end());
-                    }
-                    for (const GdE& e : le) {
-                        const size_t eid = eid_of(e[0], e[1]);
-                        if (m_edge_extra[eid].label != 2) continue;
-                        bool kept = false;
-                        for (const size_t f : get_incident_fids_for_edge(e[0], e[1]))
-                            kept = kept || inO_f(f);
-                        if (kept) continue;
-                        m_edge_extra[eid].label = 0;
-                        eband.erase(ekey(e[0], e[1]));
-                        ++st.gd_pure_e;
-                    }
-                    for (const size_t v : lv) {
-                        if (m_vertex_extra[v].label != 2) continue;
-                        bool kept = false;
-                        for (const size_t f : get_one_ring_fids_for_vertex(v))
-                            kept = kept || inO_f(f);
-                        for (const size_t y : link(v)) kept = kept || inO_e(v, y);
-                        if (kept) continue;
-                        m_vertex_extra[v].label = 0;
-                        set_vband(v, -1);
-                        ++st.gd_pure_v;
-                    }
-                }
-                if (lk_check) st.lk_chk += lk_verify(lk_x);
-                if (!il_p) ++st.releases; // Task IL1: the step's give-ups are counted apart
-                claimed_vs = link(s);
-                claimed_vs.push_back(s);
-                after_take(s, splits0);
             };
             // "For each s in Q1 ... check if the pre-condition is satisfied. If yes, perform the
             // local growth operation and, if it changed the mesh or O, insert in queue Q1 [the
@@ -4987,54 +3972,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             // p with p in W, so p is a front vertex. The claim side refuses what the step gives up
             // while its vertices stand (both read il_val()), and the step makes no cut; guard: 100
             // passes per call, an error line, as 3D's.
-            const auto il_passes = [&]() {
-                for (size_t passes = 1; !stopped; ++passes) {
-                    ++il_step_passes;
-                    const size_t g0 = il_step_given;
-                    std::vector<size_t> ps;
-                    for (const Tuple& tv : get_vertices()) {
-                        const size_t v = tv.vid(*this);
-                        if (band_v(v) >= 0 && std::abs(dist(v) - deltas[0]) <= tols[0])
-                            ps.push_back(v);
-                    }
-                    std::sort(ps.begin(), ps.end());
-                    for (const size_t p : ps) {
-                        if (stopped) break;
-                        if (band_v(p) < 0) continue;
-                        bool has = false;
-                        for (const size_t f : get_one_ring_fids_for_vertex(p))
-                            has = has || il_cand_at(f);
-                        if (!has) continue;
-                        ++il_step_visited;
-                        release_at(p, true);
-                    }
-                    if (il_step_given == g0) break;
-                    drain();
-                    if (passes >= 100) {
-                        logger().error(
-                            "\t[grow] round {} IL1: 100 passes of the give-up step in one call, "
-                            "stopped (the guard)",
-                            round);
-                        break;
-                    }
-                }
-            };
-            const auto drain_e = [&]() {
-                drain();
-                if (il_on) il_passes();
-                // Task A2, Rule F: the list emptied at the end of the pass (a take refused by (C)
-                // after its gap cut leaves its splits' edges in it); the vertices of O in the
-                // closed stars of the vertices its cuts made go to queue1 and the pass goes on.
-                while (cuts_fair && !stopped && !cf_list.empty()) {
-                    const size_t v0 = vert_capacity();
-                    st.cr_cuts += cr_drain();
-                    ++batches;
-                    stopped = !positively_oriented(round, batches);
-                    cr_queue_new(v0, size_t(-1));
-                    drain();
-                    if (il_on) il_passes();
-                }
-            };
+            const auto drain_e = [&]() { drain(); };
             // R2 (below) re-checks a vertex of queue2 without restoring first (the take, if (C) now
             // holds), else restores (C) and takes (none if (C) still breaks after the pass). Every
             // take that can be done goes before any restoring (Uday 12-13; measured: round 1,
@@ -5058,7 +3996,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     if (restorable(std::get<3>(q))) return true;
                 return false;
             };
-            size_t r1_passes = 1, r2_passes = 0, n_restored = 0, n_held = 0, n_nothing = 0;
+            size_t r1_passes = 1, r2_passes = 0, n_restored = 0, n_nothing = 0;
             std::string per_r1 = fmt::format("{}/{}", st.n_claimed, st.cuts);
             logger().info(
                 "\t[grow] round {} R1 pass 1: claims {}, cuts {}; queue2 {}",
@@ -5109,128 +4047,105 @@ void TopoOffsetTriMesh::t_ops_grow()
                     queue2.size());
             }
             // st starts the round at 0: its claims and cuts are the round's.
-            if (gd_pure) // Task GD2D, log only
+            logger().info(
+                "\t[grow] GD2D round {}: Rule 1 (purity): take candidates dropped, edges of "
+                "tracked curves {}, vertices {}; removed by give-ups, edges {}, vertices {}",
+                round,
+                st.gd_drop_e,
+                st.gd_drop_v,
+                st.gd_pure_e,
+                st.gd_pure_v);
+            logger().info(
+                "\t[grow] GD2D round {}: Rule 2 (ball): takes tested {}, whole set refused {}, "
+                "pieces accepted {}, pieces refused {}; give-ups tested {}, whole set refused "
+                "{}, pieces accepted {}, pieces refused {}, give-ups that gave nothing up {}",
+                round,
+                st.gd_take[0],
+                st.gd_take[1],
+                st.gd_take[2],
+                st.gd_take[3],
+                st.gd_rel[0],
+                st.gd_rel[1],
+                st.gd_rel[2],
+                st.gd_rel[3],
+                st.gd_rel_none);
+            for (size_t j = 0; j < 2; ++j)
                 logger().info(
-                    "\t[grow] GD2D round {}: Rule 1 (purity): take candidates dropped, edges of "
-                    "tracked curves {}, vertices {}; removed by give-ups, edges {}, vertices {}",
+                    "\t[grow] LINKS round {} {}: tested {}, made whole {}, refused: by Rule 2 "
+                    "(links) at s {}, at another vertex only {}, by the meeting set only {} "
+                    "(Rule 2 refusals with a point in a link {}), made in parts {}, refused "
+                    "and one part {}; parts tested {}, made {}, refused at s {}, at another "
+                    "vertex {}, by the meeting set {}; CHECK disagreements {}",
                     round,
-                    st.gd_drop_e,
-                    st.gd_drop_v,
-                    st.gd_pure_e,
-                    st.gd_pure_v);
-            if (gd_disc) // Task GD2D, log only
-                logger().info(
-                    "\t[grow] GD2D round {}: Rule 2 (ball): takes tested {}, whole set refused {}, "
-                    "pieces accepted {}, pieces refused {}; give-ups tested {}, whole set refused "
-                    "{}, pieces accepted {}, pieces refused {}, give-ups that gave nothing up {}",
-                    round,
-                    st.gd_take[0],
-                    st.gd_take[1],
-                    st.gd_take[2],
-                    st.gd_take[3],
-                    st.gd_rel[0],
-                    st.gd_rel[1],
-                    st.gd_rel[2],
-                    st.gd_rel[3],
-                    st.gd_rel_none);
-            if (gd_links) // Task LINKS2D, log only
-                for (size_t j = 0; j < 2; ++j)
-                    logger().info(
-                        "\t[grow] LINKS round {} {}: tested {}, made whole {}, refused: by Rule 2 "
-                        "(links) at s {}, at another vertex only {}, by the meeting set only {} "
-                        "(Rule 2 refusals with a point in a link {}), made in parts {}, refused "
-                        "and one part {}; parts tested {}, made {}, refused at s {}, at another "
-                        "vertex {}, by the meeting set {}; CHECK disagreements {}",
-                        round,
-                        j == 0 ? "claims" : "give-ups",
-                        st.lk_op[j][0],
-                        st.lk_op[j][1],
-                        st.lk_op[j][2],
-                        st.lk_op[j][3],
-                        st.lk_op[j][4],
-                        st.lk_op[j][5],
-                        st.lk_op[j][6],
-                        st.lk_op[j][7],
-                        st.lk_part[j][0],
-                        st.lk_part[j][1],
-                        st.lk_part[j][2],
-                        st.lk_part[j][3],
-                        st.lk_part[j][4],
-                        j == 0 ? st.lk_chk : 0);
-            if (il_on) { // Task IL1, log only: this round's evaluations and give-up step
-                logger().info(
-                    "\t[grow] IL1 round {} (WMTK_GROW_LABEL={}): open triangles on the level set "
-                    "kept out of the band although the vertex test wanted them {}; band triangles "
-                    "on the level set given to the open region although the vertex test did not "
-                    "{}; calls where the clause min f >= delta - max_tol decided the label {} "
-                    "(must be 0); the give-up step: passes {}, vertices visited {}, triangles "
-                    "given up {}",
-                    round,
-                    il_mode,
-                    il_kept,
-                    il_given,
-                    il_clause,
-                    il_step_passes,
-                    il_step_visited,
-                    il_step_given);
-                il_kept = il_given = il_clause = 0;
-                il_step_passes = il_step_visited = il_step_given = 0;
-            }
-            if (cuts_rules) { // Task A2, log only: this round's cut rules (the comment at cr_at())
-                // Edges of the triangles at front vertices to which a rule applies now, at the end
-                // of Growth: main.tex leaves none at a vertex whose step ran last.
-                std::set<std::array<size_t, 2>> left;
-                for (const Tuple& tv : get_vertices()) {
-                    if (!on_front(tv.vid(*this))) continue;
-                    for (const auto& e : cf_edges_at(tv.vid(*this))) {
-                        size_t from = 0, to = 0;
-                        if (cr_test(e[0], e[1], from, to, false).first.clause != 0) left.insert(e);
-                    }
+                    j == 0 ? "claims" : "give-ups",
+                    st.lk_op[j][0],
+                    st.lk_op[j][1],
+                    st.lk_op[j][2],
+                    st.lk_op[j][3],
+                    st.lk_op[j][4],
+                    st.lk_op[j][5],
+                    st.lk_op[j][6],
+                    st.lk_op[j][7],
+                    st.lk_part[j][0],
+                    st.lk_part[j][1],
+                    st.lk_part[j][2],
+                    st.lk_part[j][3],
+                    st.lk_part[j][4],
+                    j == 0 ? st.lk_chk : 0);
+            // Task A2, log only: this round's cut rules (the comment at cr_at())
+            // Edges of the triangles at front vertices to which a rule applies now, at the end
+            // of Growth: main.tex leaves none at a vertex whose step ran last.
+            std::set<std::array<size_t, 2>> left;
+            for (const Tuple& tv : get_vertices()) {
+                if (!on_front(tv.vid(*this))) continue;
+                for (const auto& e : cf_edges_at(tv.vid(*this))) {
+                    size_t from = 0, to = 0;
+                    if (cr_test(e[0], e[1], from, to, false).first.clause != 0) left.insert(e);
                 }
-                const auto cv = cr_curves();
-                size_t curves_bad = 0;
-                for (const auto& [c, x] : cr_curves0) {
-                    const auto it = cv.find(c);
-                    curves_bad += it == cv.end() || it->second != x;
-                }
-                for (const auto& [c, x] : cv) curves_bad += !cr_curves0.count(c);
-                logger().info(
-                    "\t[grow] CUTS1 round {} (WMTK_GROW_CUTS=rules, WMTK_GROW_CUTS_FAIR {}): tau "
-                    "{:.6g}, tau' {:.6g}, max_tol {:.6g}; steps that ran the rules {}, edge tests "
-                    "{}, Rule F pops {}; cuts R1 {}, X {}, D {}, of them of edges of tracked "
-                    "curves "
-                    "{} (of the domain wall {}); tracked curves whose components or V - E differ "
-                    "from the start's {} (must be 0); differences from main.tex, each must be 0: "
-                    "R1 edges left uncut, the root search stopped above tau' {}; X edges "
-                    "undecided, "
-                    "the highest value within the search's window at delta + max_tol {}; D edges "
-                    "undecided, the lowest value within its window at delta - max_tol {}; new "
-                    "vertices failing their clause's test {}; cuts on a pair of end positions cut "
-                    "in an earlier round (R3 undid the cut; main.tex's remeshing keeps cuts, 2D's "
-                    "R3 has no such rule) {}; edges of the triangles at front vertices to which a "
-                    "rule applies at the end of Growth {}",
-                    round,
-                    cuts_fair ? 1 : 0,
-                    cr_tau,
-                    cr_taup,
-                    max_tol,
-                    cr_r.calls,
-                    cr_r.tested,
-                    cr_r.pops,
-                    cr_r.cut[0],
-                    cr_r.cut[1],
-                    cr_r.cut[2],
-                    cr_r.tracked,
-                    cr_r.wall,
-                    curves_bad,
-                    cr_r.und[0].size(),
-                    cr_r.und[1].size(),
-                    cr_r.und[2].size(),
-                    cr_r.cls_bad,
-                    cr_r.again,
-                    left.size());
-                cr_r = CrRound();
             }
+            const auto cv = cr_curves();
+            size_t curves_bad = 0;
+            for (const auto& [c, x] : cr_curves0) {
+                const auto it = cv.find(c);
+                curves_bad += it == cv.end() || it->second != x;
+            }
+            for (const auto& [c, x] : cv) curves_bad += !cr_curves0.count(c);
+            logger().info(
+                "\t[grow] CUTS1 round {} (WMTK_GROW_CUTS=rules, WMTK_GROW_CUTS_FAIR {}): tau "
+                "{:.6g}, tau' {:.6g}, max_tol {:.6g}; steps that ran the rules {}, edge tests "
+                "{}, Rule F pops {}; cuts R1 {}, X {}, D {}, of them of edges of tracked "
+                "curves "
+                "{} (of the domain wall {}); tracked curves whose components or V - E differ "
+                "from the start's {} (must be 0); differences from main.tex, each must be 0: "
+                "R1 edges left uncut, the root search stopped above tau' {}; X edges "
+                "undecided, "
+                "the highest value within the search's window at delta + max_tol {}; D edges "
+                "undecided, the lowest value within its window at delta - max_tol {}; new "
+                "vertices failing their clause's test {}; cuts on a pair of end positions cut "
+                "in an earlier round (R3 undid the cut; main.tex's remeshing keeps cuts, 2D's "
+                "R3 has no such rule) {}; edges of the triangles at front vertices to which a "
+                "rule applies at the end of Growth {}",
+                round,
+                0,
+                cr_tau,
+                cr_taup,
+                max_tol,
+                cr_r.calls,
+                cr_r.tested,
+                cr_r.pops,
+                cr_r.cut[0],
+                cr_r.cut[1],
+                cr_r.cut[2],
+                cr_r.tracked,
+                cr_r.wall,
+                curves_bad,
+                cr_r.und[0].size(),
+                cr_r.und[1].size(),
+                cr_r.und[2].size(),
+                cr_r.cls_bad,
+                cr_r.again,
+                left.size());
+            cr_r = CrRound();
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
@@ -5241,11 +4156,11 @@ void TopoOffsetTriMesh::t_ops_grow()
                 r2_passes,
                 n_restored,
                 n_nothing,
-                n_held);
+                size_t(0));
             logger().info(
                 "\t[grow] round {}: R1 takes skipped, closed star unchanged {}",
                 round,
-                r1_skipped);
+                size_t(0));
             queue1.clear();
             queue2.clear();
             bool exit_split_after = false; // settle_mark above "vertex": failed at the check
@@ -5376,9 +4291,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
             if (!stopped && !r12_exit) {
                 const double t0 = elapsed();
-                cap_r3s = vert_capacity();
                 remesh_r3(rs);
-                cap_r3e = vert_capacity();
                 t_r3 = elapsed() - t0;
                 if (settle_level > 0 && !xw.empty()) {
                     size_t gone = 0;
@@ -5502,7 +4415,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 q2_takes,
                 st.passes,
                 st.no_take,
-                cf_again);
+                size_t(0));
         }
         {
             logger().info(
@@ -5620,86 +4533,84 @@ void TopoOffsetTriMesh::t_ops_grow()
     logger().info(
         "\t[grow] {} after {} rounds; total {:.3f} s",
         converged ? "converged"
-        : cycled  ? "STOPPED (claim-first: queue1 cycles)"
         : stopped ? "STOPPED (a triangle not positively oriented)"
                   : "NOT CONVERGED (round cap max_rounds)",
         converged || stopped ? round : max_rounds,
         elapsed());
-    if (gd_pure || gd_disc) { // Task GD2D, log only: the run's sums and the end state
-        logger().info(
-            "\t[grow] GD2D run: Rule 1 (purity): take candidates dropped, edges {}, vertices {}; "
-            "removed by give-ups, edges {}, vertices {}. Rule 2 (ball): takes tested {}, whole "
-            "set refused {}, pieces accepted {}, pieces refused {}; give-ups tested {}, whole set "
-            "refused {}, pieces accepted {}, pieces refused {}, gave nothing up {}",
-            run_st.gd_drop_e,
-            run_st.gd_drop_v,
-            run_st.gd_pure_e,
-            run_st.gd_pure_v,
-            run_st.gd_take[0],
-            run_st.gd_take[1],
-            run_st.gd_take[2],
-            run_st.gd_take[3],
-            run_st.gd_rel[0],
-            run_st.gd_rel[1],
-            run_st.gd_rel[2],
-            run_st.gd_rel[3],
-            run_st.gd_rel_none);
-        // Rule 1 (purity) at the end: label-2 edges and vertices that are a face of no label-2
-        // triangle. The front: the edges of O with a triangle not in O at them (an edge of O on
-        // the boundary of the domain with its one triangle in O is not on it). It is a 1-manifold
-        // when every vertex has 0 or 2 front edges, or 1 at the boundary of the domain. Rule 2
-        // (ball) at the end: vertices of O with a triangle of O whose Lk_O fails the arc test.
-        size_t imp_e = 0, imp_v = 0, nm_v = 0, end_bd = 0, arc_bad = 0;
-        std::map<size_t, size_t> fdeg;
-        for (const auto& [a, b] : all_edges()) {
-            if (!inO_e(a, b)) continue;
-            bool by2 = false, off = false;
-            for (const size_t f : get_incident_fids_for_edge(a, b)) {
-                by2 = by2 || m_face_extra[f].label == 2;
-                off = off || !inO_f(f);
-            }
-            if (m_edge_extra[eid_of(a, b)].label == 2 && !by2) ++imp_e;
-            if (off) {
-                ++fdeg[a];
-                ++fdeg[b];
-            }
+    // Task GD2D, log only: the run's sums and the end state
+    logger().info(
+        "\t[grow] GD2D run: Rule 1 (purity): take candidates dropped, edges {}, vertices {}; "
+        "removed by give-ups, edges {}, vertices {}. Rule 2 (ball): takes tested {}, whole "
+        "set refused {}, pieces accepted {}, pieces refused {}; give-ups tested {}, whole set "
+        "refused {}, pieces accepted {}, pieces refused {}, gave nothing up {}",
+        run_st.gd_drop_e,
+        run_st.gd_drop_v,
+        run_st.gd_pure_e,
+        run_st.gd_pure_v,
+        run_st.gd_take[0],
+        run_st.gd_take[1],
+        run_st.gd_take[2],
+        run_st.gd_take[3],
+        run_st.gd_rel[0],
+        run_st.gd_rel[1],
+        run_st.gd_rel[2],
+        run_st.gd_rel[3],
+        run_st.gd_rel_none);
+    // Rule 1 (purity) at the end: label-2 edges and vertices that are a face of no label-2
+    // triangle. The front: the edges of O with a triangle not in O at them (an edge of O on
+    // the boundary of the domain with its one triangle in O is not on it). It is a 1-manifold
+    // when every vertex has 0 or 2 front edges, or 1 at the boundary of the domain. Rule 2
+    // (ball) at the end: vertices of O with a triangle of O whose Lk_O fails the arc test.
+    size_t imp_e = 0, imp_v = 0, nm_v = 0, end_bd = 0, arc_bad = 0;
+    std::map<size_t, size_t> fdeg;
+    for (const auto& [a, b] : all_edges()) {
+        if (!inO_e(a, b)) continue;
+        bool by2 = false, off = false;
+        for (const size_t f : get_incident_fids_for_edge(a, b)) {
+            by2 = by2 || m_face_extra[f].label == 2;
+            off = off || !inO_f(f);
         }
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            if (!inO_v(v)) continue;
-            bool by2 = false, anyO = false;
-            for (const size_t f : get_one_ring_fids_for_vertex(v)) {
-                by2 = by2 || m_face_extra[f].label == 2;
-                anyO = anyO || inO_f(f);
-            }
-            if (m_vertex_extra[v].label == 2 && !by2) ++imp_v;
-            const GdLink lk = gd_link(v);
-            const size_t d = fdeg.count(v) ? fdeg[v] : 0;
-            if (d == 1 && !lk.cone.empty())
-                ++end_bd;
-            else if (d != 0 && d != 2)
-                ++nm_v;
-            if (!anyO) continue;
-            std::set<GdE> A, D;
-            for (const auto& [f, e] : lk.edge) {
-                A.insert(e);
-                if (inO_f(f)) D.insert(e);
-            }
-            A.insert(lk.cone.begin(), lk.cone.end());
-            if (!gd_arc(D, A)) ++arc_bad;
+        if (m_edge_extra[eid_of(a, b)].label == 2 && !by2) ++imp_e;
+        if (off) {
+            ++fdeg[a];
+            ++fdeg[b];
         }
-        logger().info(
-            "\t[grow] GD2D end: label-2 edges a face of no label-2 triangle {}, label-2 vertices "
-            "a face of no label-2 triangle {}; front vertices with a front edge count not 0 or 2 "
-            "{} (front ends on the boundary of the domain {}); vertices of O whose Lk_O fails "
-            "the arc test {}",
-            imp_e,
-            imp_v,
-            nm_v,
-            end_bd,
-            arc_bad);
     }
-    if (gd_links) { // Task LINKS2D, log only: the run's sums and Rule 2 (links) at the end
+    for (const Tuple& t : get_vertices()) {
+        const size_t v = t.vid(*this);
+        if (!inO_v(v)) continue;
+        bool by2 = false, anyO = false;
+        for (const size_t f : get_one_ring_fids_for_vertex(v)) {
+            by2 = by2 || m_face_extra[f].label == 2;
+            anyO = anyO || inO_f(f);
+        }
+        if (m_vertex_extra[v].label == 2 && !by2) ++imp_v;
+        const GdLink lk = gd_link(v);
+        const size_t d = fdeg.count(v) ? fdeg[v] : 0;
+        if (d == 1 && !lk.cone.empty())
+            ++end_bd;
+        else if (d != 0 && d != 2)
+            ++nm_v;
+        if (!anyO) continue;
+        std::set<GdE> A, D;
+        for (const auto& [f, e] : lk.edge) {
+            A.insert(e);
+            if (inO_f(f)) D.insert(e);
+        }
+        A.insert(lk.cone.begin(), lk.cone.end());
+        if (!gd_arc(D, A)) ++arc_bad;
+    }
+    logger().info(
+        "\t[grow] GD2D end: label-2 edges a face of no label-2 triangle {}, label-2 vertices "
+        "a face of no label-2 triangle {}; front vertices with a front edge count not 0 or 2 "
+        "{} (front ends on the boundary of the domain {}); vertices of O whose Lk_O fails "
+        "the arc test {}",
+        imp_e,
+        imp_v,
+        nm_v,
+        end_bd,
+        arc_bad);
+    { // Task LINKS2D, log only: the run's sums and Rule 2 (links) at the end
         for (size_t j = 0; j < 2; ++j)
             logger().info(
                 "\t[grow] LINKS run {}: tested {}, made whole {}, refused: by Rule 2 (links) at s "
@@ -5808,27 +4719,25 @@ void TopoOffsetTriMesh::t_ops_grow()
             open_allowed,
             open_size / l_term,
             count_folds().folds);
-        if (lk_ilow) {
-            const LowState low1 = low_state();
-            low_bad += !low1.same_topology(low0);
-            logger().info(
-                "\t[grow] LINKS end: I_{{<k}} at the start and the end: edges {} {}, vertices {} "
-                "{}, "
-                "components {} {}, ends and junctions {} {}, length {:.6g} {:.6g}; rounds where "
-                "its "
-                "topology was not the input's {} (must be 0)",
-                low0.e,
-                low1.e,
-                low0.v,
-                low1.v,
-                low0.comp,
-                low1.comp,
-                low0.ends,
-                low1.ends,
-                low0.len,
-                low1.len,
-                low_bad);
-        }
+        const LowState low1 = low_state();
+        low_bad += !low1.same_topology(low0);
+        logger().info(
+            "\t[grow] LINKS end: I_{{<k}} at the start and the end: edges {} {}, vertices {} "
+            "{}, "
+            "components {} {}, ends and junctions {} {}, length {:.6g} {:.6g}; rounds where "
+            "its "
+            "topology was not the input's {} (must be 0)",
+            low0.e,
+            low1.e,
+            low0.v,
+            low1.v,
+            low0.comp,
+            low1.comp,
+            low0.ends,
+            low1.ends,
+            low0.len,
+            low1.len,
+            low_bad);
     }
     const auto [short_o, short_at_o] = shortest_edges();
     logger().info(
@@ -5866,9 +4775,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         gap_opp_cuts,
         m_grow_smooth_tries_taken,
         m_grow_smooth_tries_none,
-        smooth_contact_n,
-        smooth_contact_band_n,
-        collapse_contact_n);
+        size_t(0),
+        size_t(0),
+        size_t(0));
     if (frames) frame(out + "_grow_mesh_end.vtu", true);
 
     // The output: band k's faces carry entry k's output tags (the loop's add_band()); O's edges
