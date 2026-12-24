@@ -179,9 +179,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     const double delta = region_delta(-1);
     const std::shared_ptr<const ExactBandIntegral2D>& bx = band_exact_for(-1);
     // Contract, the metric: f = the exact distance to I, read at vertices and traced along an
-    // edge. "f <= delta" is read with the trace's own tolerance (sphere_trace_tol(), the loop's
-    // inside_or_on()): a cut vertex lies within tol of the level set, in doubles either side.
-    const double tol = sphere_trace_tol(delta);
+    // edge. tol is tau, the vertex tolerance, fixed for the run (main.tex, sec:offset: beyond if
+    // f > delta + tau, on the level set if |f - delta| <= tau, inside if f < delta - tau); init()
+    // checked max_tol > tau and 0 < tau' < min(tau, max_tol - tau) exactly.
+    const double tol = m_offset_params.t_ops_grow_tau;
     const auto P = [&](const size_t v) -> const Vector2d& { return m_vertex_attribute[v].m_posf; };
     const auto dist = [&](const size_t v) { return bx->distance(P(v)); };
     // l_k: EXPERIMENTAL_t_ops_growth_termination_len, explicit and separate from the trace's
@@ -197,14 +198,14 @@ void TopoOffsetTriMesh::t_ops_grow()
     size_t smooth_contact_n = 0; // log: R3d's front vertices off the level set given a move, summed
     size_t smooth_contact_band_n = 0; // log: of their tries, those the front rule refused, summed
     size_t collapse_contact_n = 0; // log: R3b's front edges off the level set that passed the band
-    // Per band: delta_k, its tolerance (sphere_trace_target_rel_tol x delta_k), and f_k,
+    // Per band: delta_k, its tolerance (tau, one for every band), and f_k,
     // the minimum over the pieces of I that entry k owns (m_region_offset) of their exact
     // distances. One entry: f_0 is f.
     std::vector<double> deltas(nb), tols(nb);
     std::vector<std::vector<int>> pieces(nb);
     for (size_t k = 0; k < nb; ++k) {
         deltas[k] = nb == 1 ? delta : m_offset_params.offsets[k].target_distance;
-        tols[k] = sphere_trace_tol(deltas[k]);
+        tols[k] = tol;
     }
     if (nb > 1) {
         for (size_t r = 0; r < m_region_band_exact.size() && r < m_region_offset.size(); ++r) {
@@ -225,33 +226,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto within_k = [&](const int k, const size_t v) {
         return dist_k(k, P(v)) <= deltas[size_t(k)] + tols[size_t(k)];
     };
-    // Task A2 (12-23), U8, EXPERIMENTAL env WMTK_GROW_TOL_SCHEDULE (off by default; one band): 3D's
-    // switch of that name (TOpsGrow3d.cpp, Task I1), read the same way: multipliers m_1, m_2, ...
-    // (each raised to at least 1); round r reads m_r, every round after the last reads the last.
-    // Here max_tol = m_r tol, main.tex's second tolerance, read by the cut rules (WMTK_GROW_CUTS,
-    // cr_at()), by the rise side of the exit's in_band() and by IL1's (ii) and (iii); tau, the
-    // vertex tolerance (tols[k]: within_k(), the classes inside, on the level set, beyond), stays
-    // tol. Where 2D differs: 3D's tau is tol / 2 under its WMTK_GROW_CUT=sheet, so m = 1 gives
-    // max_tol = 2 tau there; 2D has no such halving, m = 1 gives max_tol = tau, and
-    // thm:cuts-finite needs max_tol > tau (WMTK_GROW_CUTS=rules asks every m above 1). Unset:
-    // max_tol = tol, today's single tolerance.
-    const std::vector<double> tsched = [] {
-        std::vector<double> r;
-        const char* e = std::getenv("WMTK_GROW_TOL_SCHEDULE");
-        if (e == nullptr) return r;
-        std::string x(e);
-        size_t i = 0;
-        while (i < x.size()) {
-            size_t j = x.find(',', i);
-            if (j == std::string::npos) j = x.size();
-            if (j > i) r.push_back(std::max(1.0, std::stod(x.substr(i, j - i))));
-            i = j + 1;
-        }
-        return r;
-    }();
-    if (!tsched.empty() && nb != 1)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_TOL_SCHEDULE needs one band");
-    double max_tol = tols[0]; // set at each round's start under WMTK_GROW_TOL_SCHEDULE
+    // max_tol > tau, the tolerance of the exit test and of the rise and dip cut rules, one value
+    // fixed for the run (main.tex, sec:brief), read by the cut rules (cr_at()), by the rise side
+    // of the exit's in_band() and by IL1's (ii) and (iii).
+    const double max_tol = m_offset_params.t_ops_grow_max_tol;
 
     std::vector<CellTag> out_ids_k(nb);
     CellTag out_ids; // every band's
@@ -1892,18 +1870,18 @@ void TopoOffsetTriMesh::t_ops_grow()
     //   (iii) every edge of it passes the exit's rise test at max_tol (max_distance() <= delta +
     //         max_tol, the rise side of exit_front()'s in_band(); main.tex has no triangle clause
     //         for d = 2);
-    // otherwise by the band. max_tol: WMTK_GROW_TOL_SCHEDULE's (Task A2), tol when unset, the
-    // vertex test's tol (tols[k]). (ii) is not in main.tex. With the highest point read on the
-    // edges (below) it is implied: (i) without (ii) puts that point above delta + max_tol, on an
-    // edge, which then fails (iii). It is kept to mirror 3D; il_clause counts the calls where it
-    // decides (must be 0; only rounding can make it decide). The lowest and highest point are read
-    // on the three edges: min_distance(), exact orient2d crossing; max_distance(), exact up to
+    // otherwise by the band. max_tol: the run's fixed max_tol (EXPERIMENTAL_t_ops_grow_max_tol);
+    // the vertex test's tol is tau (tols[k]). (ii) is not in main.tex. With the highest point read
+    // on the edges (below) it is implied: (i) without (ii) puts that point above delta + max_tol,
+    // on an edge, which then fails (iii). It is kept to mirror 3D; il_clause counts the calls where
+    // it decides (must be 0; only rounding can make it decide). The lowest and highest point are
+    // read on the three edges: min_distance(), exact orient2d crossing; max_distance(), exact up to
     // rounding unless it answers by its rule (a), then, as 3D's tet_fmax(), f at the bound's point
     // and at 17 evenly spaced points of the edge, its ends among them, a certified lower bound.
     // The lowest point of a triangle lies on an edge unless I meets its inside; the highest can
     // lie inside (on the medial axis of I), and reading it low there can choose the band where
     // main.tex chooses the open region (plan_A.txt, U2). Values are kept by the three positions;
-    // the memo is cleared when max_tol changes (WMTK_GROW_TOL_SCHEDULE), as 3D's. A condition
+    // max_tol is fixed for the run. A condition
     // on the vertices comes first on each side:
     //   claim side: an open triangle on the level set is wanted by the band only if its three
     //     vertices are already in O (so front vertices, the triangle being open at each), and
@@ -2028,9 +2006,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         return m_face_extra[fid].label == 2 && il_open_wants(oriented_tri_vids(fid), false);
     };
     // Task A2 (12-23), EXPERIMENTAL env WMTK_GROW_CUTS=rules (off by default; any other value is an
-    // error; needs WMTK_GROW_REMESH=1, so one band, and WMTK_GROW_TOL_SCHEDULE with every
-    // multiplier above 1): main.tex's cut rules ("Cut rules", thm:cuts-finite), with edges only in
-    // 2D, in place of the take's metric cut S2 and third-edge cut S3 and of the give-up's root cuts
+    // error; needs WMTK_GROW_REMESH=1, so one band, and max_tol > tau, checked at setup):
+    // main.tex's cut rules ("Cut rules", thm:cuts-finite), with edges only in 2D, in place of the
+    // take's metric cut S2 and third-edge cut S3 and of the give-up's root cuts
     // S4 (release_at()). With tau = tol (tols[0]), tau' = tau / 2 and max_tol (above):
     //   R1  an edge with an inside end (f < delta - tau) and a beyond end (f > delta + tau) is cut
     //       at a point r with |f(r) - delta| <= tau';
@@ -2099,7 +2077,8 @@ void TopoOffsetTriMesh::t_ops_grow()
         bool found = false, proof = false; // proof: no point passes the test
         double best = 0., u = 0.;
     };
-    const double cr_tau = tols[0], cr_taup = 0.5 * tols[0], cr_eps = 1e-3 * tols[0];
+    const double cr_tau = tols[0], cr_taup = m_offset_params.t_ops_grow_tau_prime,
+                 cr_eps = 1e-3 * tols[0];
     const auto cr_q = [](const Vector2d& A, const Vector2d& B, const double u) -> Vector2d {
         return A + u * (B - A);
     };
@@ -3199,21 +3178,14 @@ void TopoOffsetTriMesh::t_ops_grow()
     // the band maps.
     if (nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
-    // Task A2 (the comment at cr_at()): the queues that take the stars the cuts change, and Rule
-    // F's drain at the end of a pass, are the claim-first order's, which only WMTK_GROW_REMESH
-    // runs; thm:cuts-finite needs max_tol > tau, which only the schedule gives in 2D.
-    if (cuts_rules && (tsched.empty() || *std::min_element(tsched.begin(), tsched.end()) <= 1.))
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules needs max_tol > tau: "
-            "WMTK_GROW_TOL_SCHEDULE with every multiplier above 1");
     if (cuts_rules)
         logger().info(
             "\t[grow] CUTS switches: WMTK_GROW_CUTS rules, WMTK_GROW_CUTS_FAIR {}; tau {:.6g}, "
-            "tau' {:.6g}, max_tol tau x WMTK_GROW_TOL_SCHEDULE ({})",
+            "tau' {:.6g}, max_tol {:.6g}",
             cuts_fair ? 1 : 0,
             cr_tau,
             cr_taup,
-            fmt::join(tsched, ", "));
+            max_tol);
     // settle_mark (step 7, Uday 12-16 and 12-17): the growth loop's exit test, as 3D's, with
     // edges only: a front edge is an edge of O in a band with a triangle in no band at it, and
     // the front has no faces. "vertex": every front vertex on the level set or within l_k of the
@@ -4616,7 +4588,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             return near_forbidden(k, q);
         };
         // "max": all of edge ab in the tolerance band (one entry: nb == 1 in the growth loop);
-        // its rise side at max_tol (Task A2, U8: WMTK_GROW_TOL_SCHEDULE; tol when unset).
+        // its rise side at max_tol (EXPERIMENTAL_t_ops_grow_max_tol).
         const auto in_band = [&](const size_t a, const size_t b) {
             return bx->min_distance({{P(a), P(b)}}) >= fdelta - ftol &&
                    bx->max_distance({{P(a), P(b)}}) <= fdelta + max_tol;
@@ -4928,22 +4900,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
         if (lk_ilow && !low_state().same_topology(low0)) ++low_bad;
-        if (!tsched.empty()) { // Task A2, U8: this round's max_tol
-            const double m = size_t(round) <= tsched.size() ? tsched[size_t(round) - 1]
-                                                            : tsched.back(); // as 3D's
-            if (m * tols[0] != max_tol) {
-                max_tol = m * tols[0];
-                il_memo.clear(); // IL1's (ii) and (iii) read max_tol, kept by positions
-                cr_memo.clear(); // and so do the cut rules
-            }
-            logger().info(
-                "\t[grow] round {} TOLSCHED (WMTK_GROW_TOL_SCHEDULE): multiplier {}, max_tol {} "
-                "(tau, the vertex tolerance, {})",
-                round,
-                m,
-                max_tol,
-                tols[0]);
-        }
         // The round's R3 counts.
         RemeshStats rs;
         bool r12_exit = false; // the exit check before R3 passed

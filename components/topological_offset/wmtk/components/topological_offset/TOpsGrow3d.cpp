@@ -579,8 +579,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     const double delta = region_delta(-1);
     const std::shared_ptr<const ExactBandIntegral>& bx = band_exact_for(-1);
-    // Contract, the metric: f = the exact distance to I, read with the trace's tolerance. As 2D's.
-    const double tol = sphere_trace_tol(delta);
+    // Contract, the metric: f = the exact distance to I. tol is tau, the vertex tolerance, fixed
+    // for the run (main.tex, sec:offset); init() checked max_tol > tau and 0 < tau' < min(tau,
+    // max_tol - tau) exactly. As 2D's.
+    const double tol = m_offset_params.t_ops_grow_tau;
     const auto P = [&](const size_t v) -> const Vector3d& { return m_vertex_attribute[v].m_posf; };
     // 12-16 night, exact: bx->distance(P(v)) kept per vertex with the position it was
     // read at, and read again when the position differs in any bit (a move, a new vertex in a
@@ -624,7 +626,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     std::vector<std::vector<int>> pieces(nb);
     for (size_t k = 0; k < nb; ++k) {
         deltas[k] = nb == 1 ? delta : m_offset_params.offsets[k].target_distance;
-        tols[k] = sphere_trace_tol(deltas[k]);
+        tols[k] = m_offset_params.t_ops_grow_max_tol; // max_tol, fixed for the run
     }
     if (nb > 1) {
         for (size_t r = 0; r < m_region_band_exact.size() && r < m_region_offset.size(); ++r) {
@@ -849,28 +851,12 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (e == nullptr) return 3;
         return std::string(e) == "R" ? 1 : std::string(e) == "RM" ? 2 : 3;
     }();
-    std::vector<double> vtols(nb); // the vertex tolerance: tol, or tau under WMTK_GROW_CUT=sheet
-    for (size_t k = 0; k < nb; ++k) vtols[k] = cut_sheet ? 0.5 * tols[k] : tols[k];
-    // Task I1 (12-20), env WMTK_GROW_TOL_SCHEDULE (taski1_edit.py): tols0 the config's tolerance;
-    // tols[] is set to tsched_m * tols0 at each round's start.
-    const std::vector<double> tols0 = tols;
-    const std::vector<double> tsched = [] {
-        std::vector<double> r;
-        const char* e = std::getenv("WMTK_GROW_TOL_SCHEDULE");
-        if (e == nullptr) return r;
-        std::string x(e);
-        size_t i = 0;
-        while (i < x.size()) {
-            size_t j = x.find(',', i);
-            if (j == std::string::npos) j = x.size();
-            if (j > i) r.push_back(std::max(1.0, std::stod(x.substr(i, j - i))));
-            i = j + 1;
-        }
-        return r;
-    }();
-    double tsched_m = 1.0;
-    if (!tsched.empty() && nb != 1)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: WMTK_GROW_TOL_SCHEDULE needs one band");
+    // The two tolerances of main.tex, each fixed for the run: vtols[k] = tau, the vertex
+    // tolerance (beyond f > delta + tau, inside f < delta - tau), and tols[k] = max_tol > tau, the
+    // tolerance of the exit test and of the rise and dip cut rules. tols0[k] is tau too: the
+    // vertex tests and the units of the logs that read it.
+    std::vector<double> vtols(nb, tol);
+    const std::vector<double> tols0 = vtols;
     const auto within_k = [&](const int k, const size_t v) {
         return (nb == 1 ? dist(v) : dist_k(k, P(v))) <= deltas[size_t(k)] + vtols[size_t(k)];
     };
@@ -1800,12 +1786,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     }();
     // Change A2 (12-23; code_A/plan_A.txt section 3 and its DECISIONS), EXPERIMENTAL env
     // WMTK_GROW_CUTS=rules (off by default; any other value is an error; needs WMTK_GROW_CUT=sheet,
-    // which gives the two values: tau = vtols = tol / 2, max_tol = tols = tol times TOL_SCHEDULE's
-    // multiplier, so max_tol >= 2 tau). The take's cut phase is the cut rules of main.tex
-    // (paragraph "Cut rules") in place of the sheet rules (R1, R2, R-dip, S and its sweep loop, M,
-    // D). Five clauses, each read from the simplex's vertices and f alone (memo by positions):
+    // the two values tau = vtols and max_tol = tols, fixed for the run, max_tol > tau). The take's
+    // cut phase is the cut rules of main.tex (paragraph "Cut rules") in place of the sheet rules
+    // (R1, R2, R-dip, S and its sweep loop, M, D). Five clauses, each read from the simplex's
+    // vertices and f alone (memo by positions):
     //   R1  an edge with an inside end and a beyond end: cut at a root r, |f(r) - delta| <= tau',
-    //       tau' = tau / 2 (U13); a root whose rounded point misses it is refused (counted);
+    //       tau' fixed for the run; a root whose rounded point misses it is refused (counted);
     //   X   an edge with no beyond end with a point f >= delta + max_tol: cut at its highest point;
     //   D   an edge with no inside end with a point f <= delta - max_tol: cut at its lowest point;
     //   TF  a triangle with no beyond vertex, X applying to none of its edges, with a point f >=
@@ -2608,8 +2594,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // tet_fmax() (max_distance() on each face, exact unless it answers by rule (a), then f at the
     // bound's point and at a 16-per-edge barycentric lattice, 153 points per face, the face's
     // vertices among them): a fixed function of the four positions. The three are assigned below
-    // dipq_min(); values in tol, kept by the four positions and cleared when tol changes
-    // (tsched_flush()). A condition on the vertices comes first on each side:
+    // dipq_min(); values in tol, kept by the four positions (max_tol is fixed for the run). A
+    // condition on the vertices comes first on each side:
     //   claim side: an open tet on the level set is wanted by the band only if its four vertices
     //     are already in O, and then iff the vertex test passes and RULE F2 does not give it to
     //     the open region. Such a claim fills between vertices of O; it brings no vertex into O.
@@ -9135,11 +9121,12 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (c < 0 && cu_once(1, {f[0], f[1], f[2]})) ++cus.undec_f;
         return c;
     };
-    // Whether f at a split point passes clause c's bound: R1 |f - delta| <= tau' = tau / 2 (U13),
-    // X and TF f >= delta + max_tol, D and DF f <= delta - max_tol.
+    // Whether f at a split point passes clause c's bound: R1 |f - delta| <= tau' (the constant of
+    // the cut rules, fixed for the run), X and TF f >= delta + max_tol, D and DF f <= delta -
+    // max_tol.
     const auto cu_point_ok = [&](const int c, const double fx) {
         const double dk = deltas[0], mt = tols[0];
-        if (c == 1) return std::abs(fx - dk) <= 0.5 * vtols[0];
+        if (c == 1) return std::abs(fx - dk) <= m_offset_params.t_ops_grow_tau_prime;
         return c == 2 || c == 4 ? fx >= dk + mt : fx <= dk - mt;
     };
     // The cuts. The point, checked at the position the split gives the new vertex: an edge at
@@ -14042,7 +14029,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                (m_vertex_attribute[a].m_sizing_scalar + m_vertex_attribute[b].m_sizing_scalar);
     };
     const double fdelta = deltas[0]; // the one entry's
-    const double& ftol = tols[0]; // Task I1: follows WMTK_GROW_TOL_SCHEDULE
+    const double& ftol = tols[0]; // max_tol
     const double fvtol = vtols[0]; // its vertex tolerance (tau under WMTK_GROW_CUT=sheet)
     const auto on_level_set = [&](const size_t v) { return std::abs(dist(v) - fdelta) <= fvtol; };
     // Whether triangle pqr lies in the trace's tolerance band, delta - tol <= f <= delta + tol on
@@ -14507,28 +14494,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     std::unordered_set<std::array<uint64_t, 7>, SCKeyHash> keep_below_e;
     std::set<std::array<double, 9>> keep_below_f;
     std::map<std::array<double, 6>, char> dipq_edge_memo; // by the ends' positions, as d_edge_memo
-    const auto tsched_flush = [&]() {
-        sheet_tip_memo.clear();
-        sheet_tipf_memo.clear();
-        d_edge_memo.clear();
-        rdip_tau_memo.clear();
-        keep_below_e.clear();
-        keep_below_f.clear();
-        scache.clear();
-        fc_max.clear();
-        fc_lo.clear();
-        fc_ref.clear();
-        // Task D1 (12-21): the dip query's answers are at delta - tol and kept by positions only,
-        // so
-        // a new tol makes them stale (review of agents/d_exit_test.txt); there is no face query memo
-        dipq_edge_memo.clear();
-        // Task IL1: RULE F2's (ii) and (iii) are at max_tol and its answers kept by positions only
-        il_memo.clear();
-    };
-    const auto tsched_set = [&](const double m) {
-        for (size_t k = 0; k < nb; ++k) tols[k] = m * tols0[k];
-        tsched_flush();
-    };
     const auto ks_below_edge = [&](const Vector3d& A, const Vector3d& B, const double thr) {
         std::vector<std::pair<Vector3d, Vector3d>> st{{A, B}};
         for (int spent = 0; !st.empty();) {
@@ -19490,17 +19455,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         x1_scan("after R3d", round); // Task X1, log only
         x2_scan("after R3d", round); // Task X2, log only
         keep_scan("after R3d"); // Task B1
-        // Task I1, log only: the scan again at the config's tol. Task T1: behind
-        // WMTK_GROW_TOLSCHED_KEEPLOG=1, off by default (it cost 2.4 to 90.8 s per run).
-        if (tsched_m != 1.0 && static_cast<const char*>(nullptr) != nullptr &&
-            std::string(static_cast<const char*>(nullptr)) == "1") {
-            tsched_set(1.0);
-            logger().info(
-                "\t[grow] round {} TOLSCHED: the next KEEP scan is at the config's tol",
-                round);
-            keep_scan("after R3d");
-            tsched_set(tsched_m);
-        }
         r1_io_count(false); // Task K-3, log only
         if (sheet_keep) { // Task B2: the round's refusals by WMTK_GROW_SHEET_KEEP and the test's
                           // time
@@ -20688,7 +20642,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         return !r3 && it != sh_made.end() && it->second.second >= 17 && it->second.second <= 21;
     };
     const auto sh_trace = [&](const int round, const std::string& when) {
-        const double tau = 0.5 * tols0[0]; // Task I1: tau unscaled
+        const double tau = vtols[0];
         std::vector<std::array<size_t, 3>> ff;
         count_folds(&ff);
         const auto cls = [&](const double g) {
@@ -20842,7 +20796,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // the vertices of the band's closure with f in (delta + tau, delta + tol], by the step that
     // made them (WMTK_GROW_SHEET_TRACE, log only)
     const auto sh_start = [&](const int round) {
-        const double tau = 0.5 * tols0[0]; // Task I1: tau unscaled
+        const double tau = vtols[0];
         std::set<size_t> vs;
         for (const size_t tid : all_tids())
             if (m_tet_attribute[tid].label == 2)
@@ -21978,18 +21932,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
         if (links_on && !lk_low_state().same_topology(lk_low0)) ++lk_low_bad;
-        if (!tsched.empty()) {
-            tsched_m = size_t(round) <= tsched.size() ? tsched[size_t(round) - 1]
-                                                      : tsched.back(); // Task E1
-            tsched_set(tsched_m);
-            logger().info(
-                "\t[grow] round {} TOLSCHED (WMTK_GROW_TOL_SCHEDULE): multiplier {}, tol {} "
-                "(config's tol {})",
-                round,
-                tsched_m,
-                tols[0],
-                tols0[0]);
-        }
         n3_made.clear(); // Task N-3, log only
         n3_hold.clear();
         x10_def.clear(); // Task X10
@@ -22500,8 +22442,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                             const size_t m13 = vert_capacity();
                             split_mid(y, s, &fr);
                             ++st.release_splits;
-                            if (cu_on && std::abs(f_band(k, m13) - dk) > 0.5 * vtols[size_t(k)])
-                                ++cus.rel_tau; // Change A2: R1's tau' (U13), counted only
+                            if (cu_on && std::abs(f_band(k, m13) - dk) >
+                                             m_offset_params.t_ops_grow_tau_prime)
+                                ++cus.rel_tau; // Change A2: R1's tau', counted only
                             continue;
                         }
                         Rational fr;
@@ -26217,8 +26160,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             // logged but never ends the run, so R3 runs every round until max_rounds.
             if (const char* e = static_cast<const char*>(nullptr); e && std::string(e) == "1")
                 r12_exit = false;
-            if (!tsched.empty() && tsched_m != tsched.back())
-                r12_exit = false; // Task E1: exit at the last multiplier
             if (cut_refine && rfx.tips > 0)
                 r12_exit = false; // WMTK_GROW_CUT=refine: no exit with a tip edge
             tip_vol("after growth"); // WMTK_GROW_TIP_MEAS, measurement only
@@ -26700,8 +26641,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             // WMTK_GROW_NO_EXIT=1 (scratch): also the check after R3 (12-19: it ended runs there).
             if (const char* e = static_cast<const char*>(nullptr); e && std::string(e) == "1")
                 r12_exit = false;
-            if (!tsched.empty() && tsched_m != tsched.back())
-                r12_exit = false; // Task E1: exit at the last multiplier
             if (cut_refine && rfx.tips > 0)
                 r12_exit = false; // WMTK_GROW_CUT=refine: no exit with a tip edge
         }

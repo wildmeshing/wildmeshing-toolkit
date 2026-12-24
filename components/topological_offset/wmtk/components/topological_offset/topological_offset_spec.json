@@ -29,6 +29,9 @@
       "EXPERIMENTAL_t_ops_keep_cannot_advance",
       "EXPERIMENTAL_t_ops_grow",
       "EXPERIMENTAL_t_ops_growth_termination_len",
+      "EXPERIMENTAL_t_ops_grow_tau",
+      "EXPERIMENTAL_t_ops_grow_max_tol",
+      "EXPERIMENTAL_t_ops_grow_tau_prime",
       "EXPERIMENTAL_t_ops_grow_claim_joinable",
       "EXPERIMENTAL_t_ops_grow_ids_descending",
       "EXPERIMENTAL_t_ops_grow_subcomplex",
@@ -274,7 +277,25 @@
     "pointer": "/EXPERIMENTAL_t_ops_growth_termination_len",
     "type": "float",
     "default": 0,
-    "doc": "With EXPERIMENTAL_t_ops_grow (Uday 12-13): l_k, the guard of precondition (C), an absolute length, the same for every band: a triangle breaking (C) whose size, the diameter of the largest disk inside it (4 area / perimeter), is below it is left; an edge is below it when every triangle holding it is. In 3D the size is read on tets, the diameter of the largest ball inside a tet (6 volume / surface area), and a face or an edge is below l_k when every tet holding it is. Required (> 0) with EXPERIMENTAL_t_ops_grow. Separate from sphere_trace_target_rel_tol, which sets the trace's tolerance and the claim margin (f <= delta + tol)."
+    "doc": "With EXPERIMENTAL_t_ops_grow (Uday 12-13): l_k, the guard of precondition (C), an absolute length, the same for every band: a triangle breaking (C) whose size, the diameter of the largest disk inside it (4 area / perimeter), is below it is left; an edge is below it when every triangle holding it is. In 3D the size is read on tets, the diameter of the largest ball inside a tet (6 volume / surface area), and a face or an edge is below l_k when every tet holding it is. Required (> 0) with EXPERIMENTAL_t_ops_grow. Separate from the vertex tolerance EXPERIMENTAL_t_ops_grow_tau."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_tau",
+    "type": "float",
+    "default": 0,
+    "doc": "With EXPERIMENTAL_t_ops_grow: tau, the vertex tolerance, an absolute length fixed for the run (main.tex, sec:offset): a point is beyond if f > delta + tau, on the level set if |f - delta| <= tau, inside if f < delta - tau. Read as the rational number the JSON value stores. Setup refuses the run unless 0 < tau' < min(tau, max_tol - tau), max_tol > tau and 0 <= envelope_size < delta - tau, decided exactly."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_max_tol",
+    "type": "float",
+    "default": 0,
+    "doc": "With EXPERIMENTAL_t_ops_grow: max_tol > tau, the tolerance of the exit test and of the rise and dip cut rules, an absolute length fixed for the run (main.tex, sec:brief and sec:offset). Read as the rational number the JSON value stores; the setup check is at EXPERIMENTAL_t_ops_grow_tau."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_tau_prime",
+    "type": "float",
+    "default": 0,
+    "doc": "With EXPERIMENTAL_t_ops_grow: tau', the constant of the cut rules, 0 < tau' < min(tau, max_tol - tau), an absolute length fixed for the run (main.tex, sec:offset, the root rule: |f(r) - delta| <= tau'; the rise rule on a triangle: f >= delta + max_tol - tau'). Read as the rational number the JSON value stores; the setup check is at EXPERIMENTAL_t_ops_grow_tau."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_grow_claim_joinable",

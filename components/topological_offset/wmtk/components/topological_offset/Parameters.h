@@ -4,6 +4,7 @@
 #include <wmtk/Types.hpp>
 #include <wmtk/components/simwild/expression_parser/Expression.hpp>
 #include <wmtk/components/simwild/expression_parser/Parser.hpp>
+#include <wmtk/utils/Rational.hpp>
 
 using ExpressionPtr = wmtk::components::simwild::expression_parser::ExpressionPtr;
 
@@ -176,6 +177,14 @@ struct Parameters : public wmtk::OptimizerParameters
     /// length, the same for every band; a simplex breaking (C) with diameter below it is left.
     /// Required (> 0) with t_ops_grow; before 12-13 l_k was sphere_trace_target_rel_tol x delta_k.
     double t_ops_growth_termination_len = 0;
+    /// EXPERIMENTAL_t_ops_grow_tau, _max_tol, _tau_prime (with t_ops_grow): tau, max_tol and tau'
+    /// of main.tex (sec:offset), absolute lengths fixed for the run, each the rational number its
+    /// double stores. "let delta, tau, max_tol, the envelope width env, the guard l and the
+    /// constant tau' of the cut rules be rational"; "max_tol > tau"; "0 < tau' < min(tau, max_tol
+    /// - tau)"; "0 <= env < delta - tau". init() refuses the run otherwise, deciding exactly.
+    double t_ops_grow_tau = 0;
+    double t_ops_grow_max_tol = 0;
+    double t_ops_grow_tau_prime = 0;
     /// The keys below belong to the earlier 12-12 rules, which no loop runs now; the 2D and 3D
     /// loops refuse them.
     /// EXPERIMENTAL_t_ops_grow_claim_joinable (see the spec): a take claims every candidate that
@@ -551,6 +560,9 @@ struct Parameters : public wmtk::OptimizerParameters
         t_ops_keep_cannot_advance = json_params["EXPERIMENTAL_t_ops_keep_cannot_advance"];
         t_ops_grow = json_params["EXPERIMENTAL_t_ops_grow"];
         t_ops_growth_termination_len = json_params["EXPERIMENTAL_t_ops_growth_termination_len"];
+        t_ops_grow_tau = json_params["EXPERIMENTAL_t_ops_grow_tau"];
+        t_ops_grow_max_tol = json_params["EXPERIMENTAL_t_ops_grow_max_tol"];
+        t_ops_grow_tau_prime = json_params["EXPERIMENTAL_t_ops_grow_tau_prime"];
         if (t_ops_grow && !t_ops_no_march) {
             log_and_throw_error("EXPERIMENTAL_t_ops_grow needs EXPERIMENTAL_t_ops_no_march");
         }
@@ -768,6 +780,37 @@ struct Parameters : public wmtk::OptimizerParameters
             envelope_size_rel = envelope_size / diag_l;
         } else {
             envelope_size = envelope_size_rel * diag_l;
+        }
+
+        // The parameters of the growth loop, rational (main.tex, sec:offset): every double is the
+        // rational number it stores, and the conditions are decided on those numbers exactly.
+        // "max_tol > tau", "0 < tau' < min(tau, max_tol - tau)", "0 <= env < delta - tau" (env:
+        // envelope_size, resolved above; delta: each entry's target_distance) and the guard l > 0.
+        if (t_ops_grow) {
+            const Rational tau(t_ops_grow_tau), max_tol(t_ops_grow_max_tol),
+                tau_p(t_ops_grow_tau_prime), env(envelope_size), l(t_ops_growth_termination_len),
+                zero(0);
+            if (!(tau_p > zero && tau_p < tau && tau_p < max_tol - tau && max_tol > tau))
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: needs max_tol > tau and 0 < tau' < min(tau, max_tol "
+                    "- tau) (EXPERIMENTAL_t_ops_grow_tau {}, _max_tol {}, _tau_prime {})",
+                    t_ops_grow_tau,
+                    t_ops_grow_max_tol,
+                    t_ops_grow_tau_prime);
+            if (!(l > zero))
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: needs the guard l > 0 "
+                    "(EXPERIMENTAL_t_ops_growth_termination_len {})",
+                    t_ops_growth_termination_len);
+            for (const Offset& o : offsets) {
+                if (!(env >= zero && env < Rational(o.target_distance) - tau))
+                    log_and_throw_error(
+                        "EXPERIMENTAL_t_ops_grow: needs 0 <= env < delta - tau (envelope_size {}, "
+                        "target_distance {}, EXPERIMENTAL_t_ops_grow_tau {})",
+                        envelope_size,
+                        o.target_distance,
+                        t_ops_grow_tau);
+            }
         }
 
         // The convergence epsilon, absolute or relative; relative to target_distance (resolved
