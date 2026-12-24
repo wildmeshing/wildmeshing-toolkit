@@ -512,7 +512,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // append to; the rules, the list and why are at cr_at(), before the take. WMTK_GROW_CUTS_FAIR
     // needs WMTK_GROW_CUTS=rules (an error otherwise, as 3D's: alone it would change nothing).
     const std::string cuts_mode = [] {
-        const char* e = std::getenv("WMTK_GROW_CUTS");
+        // Fixed to the manuscript's rules path; other values are unreachable.
+        const char* e = "rules";
         return e != nullptr ? std::string(e) : std::string();
     }();
     if (!cuts_mode.empty() && cuts_mode != "rules")
@@ -521,7 +522,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             cuts_mode);
     const bool cuts_rules = !cuts_mode.empty();
     const bool cuts_fair = [] {
-        const char* e = std::getenv("WMTK_GROW_CUTS_FAIR");
+        // Fixed to the manuscript's rules path; other values are unreachable.
+        const char* e = "1";
         return e != nullptr && std::string(e) == "1";
     }();
     if (cuts_fair && !cuts_rules)
@@ -913,10 +915,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     // WMTK_GROW_STEP_ROUNDS=a-b and WMTK_GROW_STEP_BOX=xmin,ymin,xmax,ymax select the rounds and
     // the vertices s. It only reads the mesh: the output is the same with it on or off.
     // Rendered by offset-runs/view_grow_steps.py.
-    const char* const sd_env = std::getenv("WMTK_GROW_STEP_DUMP");
+    const char* const sd_env = static_cast<const char*>(nullptr);
     const std::string sd_dir = sd_env ? sd_env : "";
     int sd_r0 = 0, sd_r1 = std::numeric_limits<int>::max();
-    if (const char* e = std::getenv("WMTK_GROW_STEP_ROUNDS")) {
+    if (const char* e = static_cast<const char*>(nullptr)) {
         if (std::sscanf(e, "%d-%d", &sd_r0, &sd_r1) == 1) sd_r1 = sd_r0;
     }
     std::array<double, 4> sd_box{
@@ -924,7 +926,7 @@ void TopoOffsetTriMesh::t_ops_grow()
          -std::numeric_limits<double>::infinity(),
          std::numeric_limits<double>::infinity(),
          std::numeric_limits<double>::infinity()}};
-    if (const char* e = std::getenv("WMTK_GROW_STEP_BOX")) {
+    if (const char* e = static_cast<const char*>(nullptr)) {
         std::sscanf(e, "%lf,%lf,%lf,%lf", &sd_box[0], &sd_box[1], &sd_box[2], &sd_box[3]);
     }
     if (!sd_dir.empty()) std::filesystem::create_directories(sd_dir);
@@ -943,7 +945,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // take at v (first order: the count is taken on the mesh this run refines). It only reads
     // the mesh: the output is the same with it on or off.
     int tf_r0 = 0, tf_r1 = -1;
-    if (const char* e = std::getenv("WMTK_GROW_TAKE_FRAMES")) {
+    if (const char* e = static_cast<const char*>(nullptr)) {
         if (std::sscanf(e, "%d-%d", &tf_r0, &tf_r1) == 1) tf_r1 = tf_r0;
     }
     const std::string tf_dir = m_offset_params.output_path + "_grow_takes";
@@ -1480,12 +1482,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         const char* e = std::getenv(name);
         return e != nullptr && std::string(e) == "1";
     };
-    // One switch, env WMTK_GROW_RULES=1 (Uday 12-23): Rules 1 and 2 as the manuscript states them,
-    // the mirror of 3D's rules_on. It sets what were five switches, all together: purity (Rule 1),
-    // the disc rule, Rule 2 (links, below, which replaces the disc test wherever it decides), Rule
-    // 2 at the lower-dimensional part of I (LINKS_ILOW) and the gap cut on simplices of every
-    // dimension (GAP_ALLDIM). Unset: every path as before, md5-identical.
-    const bool gd_rules = gd_env("WMTK_GROW_RULES");
+    // Rules 1 and 2 as the manuscript states them, the mirror of 3D's rules_on, always on: purity
+    // (Rule 1), the disc rule, Rule 2 (links, below, which replaces the disc test wherever it
+    // decides), Rule 2 at the lower-dimensional part of I (LINKS_ILOW) and the gap cut on
+    // simplices of every dimension (GAP_ALLDIM). The branches for gd_rules false are unreachable.
+    const bool gd_rules = true;
     const bool gd_pure = gd_rules;
     const bool gd_disc = gd_rules;
     using GdE = std::array<size_t, 2>; // an edge of L, sorted
@@ -1590,7 +1591,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // before, and two parts that pass alone can together make Lk_O(s) two arcs (a claim of two
     // separated triangles at a point of I; T0, code_links/t0_2d).
     const bool gd_links = gd_rules; // WMTK_GROW_RULES=1 (the comment at gd_rules)
-    const bool lk_check = gd_links && gd_env("WMTK_GROW_LINKS_CHECK");
+    const bool lk_check = false;
     const bool lk_parts = gd_links && gd_env("WMTK_GROW_DISC_PARTS");
     // Rules 1 and 2 for any input I (main.tex, sec:onedim and thm:manifold), EXPERIMENTAL, OFF BY
     // DEFAULT, env WMTK_GROW_LINKS_ILOW=1, read only under WMTK_GROW_LINKS. O_k: the triangles of O
@@ -1919,7 +1920,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // claimable triangles (3D's ef_star()), so nothing is read there. 2D's pieces are all defined
     // above, so none is assigned late as 3D's il_*_f are. Log: one IL1 line per round.
     const std::string il_mode = [] {
-        const char* e = std::getenv("WMTK_GROW_LABEL");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr ? std::string(e) : std::string();
     }();
     if (!il_mode.empty() && il_mode != "sideino2")

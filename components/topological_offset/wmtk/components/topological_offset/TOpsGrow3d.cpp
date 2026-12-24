@@ -655,7 +655,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
     };
     const bool fmemo_on = [] {
-        const char* e = std::getenv("WMTK_GROW_FMEMO");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     std::unordered_map<std::array<uint64_t, 3>, double, FMemoHash> fmemo;
@@ -689,7 +689,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // from both ends (1-Lipschitz) and a highest-point split more than tol - tau from every
     // vertex in V, the two margins equal; tol stays the bound on the band (PLAN.md 12-19 19:08).
     const bool cut_sheet = [] {
-        const char* e = std::getenv("WMTK_GROW_CUT");
+        // Fixed to the manuscript's rules path; other values are unreachable.
+        const char* e = "sheet";
         return e != nullptr && std::string(e) == "sheet";
     }();
     // SCRATCH, ablation for the port's milestones only (env WMTK_GROW_SHEET_STAGE): "R" runs the
@@ -711,7 +712,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // are claimed; one that does not dip lies inside the slab and stays out (coordinator 12-19
     // 21:30).
     const int sheet_label = [] { // 0 rule L, 1 L' (centroid), 2 L'' (inside)
-        const char* e = std::getenv("WMTK_GROW_SHEET_LABEL");
+        const char* e = static_cast<const char*>(nullptr);
         if (e == nullptr) return 0;
         return std::string(e) == "centroid" ? 1 : std::string(e) == "inside" ? 2 : 0;
     }();
@@ -726,7 +727,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // chords of the cylinder at an M vertex; no R2: R2 and D-edge cycled on one input edge (the R
     // block says how).
     const bool sheet_d = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_D");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     // EXPERIMENTAL (env WMTK_GROW_SHEET_RDIP=1, needs WMTK_GROW_SHEET_D=1; PLAN.md section 4e,
@@ -748,7 +749,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // the fixed point 0 in 5 of 6 cases (before: 8-39). The model's tip-side mirror (R-tip)
     // made a new chain on the inward L and is not built.
     const bool sheet_rdip = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_RDIP");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && (std::string(e) == "1" || std::string(e) == "tau");
     }();
     // EXPERIMENTAL (env WMTK_GROW_SHEET_RDIP=tau, Task T 12-20): R-dip as above, but its trigger
@@ -760,7 +761,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // every vertex put on that line is inside at tau and gets R1 toward the same outside vertex.
     // Python model: RESULTS_S.md section 20 (no change on the model's 12 runs).
     const bool sheet_rdip_tau = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_RDIP");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "tau";
     }();
     // EXPERIMENTAL (Task J 12-20, PLAN.md section 4g; each needs WMTK_GROW_CUT=sheet). Three
@@ -789,7 +790,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     //   18d): M splits with an inside vertex in the link go to 0 in all 7 inward runs (1-9
     //   before), for +0.7 to +4.6% vertices.
     const auto sheet_env = [](const char* n) {
-        const char* e = std::getenv(n);
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     };
     const bool sheet_cone = sheet_env("WMTK_GROW_SHEET_CONE");
@@ -823,11 +824,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     // passes. MEASURED 12-20 (PORT.md section 26): screw15_out stops in round 1 on a take that
     // alternates D-edge (at t = 0.5 of its edge) and R1, positions repeating every 4 generations.
     const bool sheet_dedge_mid = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_DEDGE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "mid";
     }();
     const bool sheet_dface_edge = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_DFACE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "edge";
     }();
     // EXPERIMENTAL (env WMTK_GROW_SHEET_S=incident, with WMTK_GROW_CUT=sheet): rule S cuts only
@@ -840,11 +841,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     // sweep, the new vertices converging on two points of that edge; 1445 of the round's 2887 S
     // cuts landed inside.
     const bool sheet_s_inc = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_S");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "incident";
     }();
     const int sheet_stage = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_STAGE");
+        const char* e = static_cast<const char*>(nullptr);
         if (e == nullptr) return 3;
         return std::string(e) == "R" ? 1 : std::string(e) == "RM" ? 2 : 3;
     }();
@@ -1251,7 +1252,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     int cut_last = -1; // FLATLOG: the last split's kind and edge
     size_t cut_a = size_t(-1), cut_b = size_t(-1);
     std::unique_ptr<std::ofstream> cutlog;
-    if (const char* e = std::getenv("WMTK_GROW_CUTLOG")) {
+    if (const char* e = static_cast<const char*>(nullptr)) {
         cutlog = std::make_unique<std::ofstream>(e);
         cutlog->precision(17);
     }
@@ -1260,11 +1261,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (ft_ops: splits by call site, claims, releases) and refusals (ft_ref) kept for the log.
     // WMTK_GROW_FOLD_TRACE_S=<v>: every take at v logged in full, folds or not.
     const bool ft_on = [] {
-        const char* e = std::getenv("WMTK_GROW_FOLD_TRACE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     const size_t ft_s = [] {
-        const char* e = std::getenv("WMTK_GROW_FOLD_TRACE_S");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr ? size_t(std::stoull(e)) : size_t(-1);
     }();
     std::vector<std::string> ft_ops, ft_ref;
@@ -1276,7 +1277,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // SCRATCH 12-19, measurement only (env WMTK_GROW_CLEAVE_TRACE=1): per tet a split here made,
     // the round and the split's kind (cut_kind); the tets at a round's start (cl_trace() below).
     const bool cl_trace_on = [] {
-        const char* e = std::getenv("WMTK_GROW_CLEAVE_TRACE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     std::unordered_map<T4, std::pair<int, int>, SimplexHash> cl_born;
@@ -1288,7 +1289,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // existed when it was made. Why: Uday, "do we need the spacing rule?"; the rule refuses cuts
     // within tol of a vertex, so this counts what it would have refused, by site.
     const bool tip_meas = [] {
-        const char* e = std::getenv("WMTK_GROW_TIP_MEAS");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     struct CutRec
@@ -1304,7 +1305,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // plane); sh_r3, the vertex ids R3 made in a round (R3a or the quality step); sh_moved, the
     // last round R3 moved it.
     const bool sh_trace_on = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_TRACE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     std::unordered_map<size_t, std::pair<int, int>> sh_made;
@@ -1322,13 +1323,13 @@ void TopoOffsetTetMesh::t_ops_grow()
     // face split: at the split's own point, before face_split_w() moves the vertex); a dump of
     // the cut edge's star from the 997th pass of a take on (the cycle stops at 1000).
     const bool o2_on = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_O2TRACE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     size_t o2_row = 0;
     // WMTK_GROW_SHEET_O2ROW=<n>: also dump the star of the cut at cut-log row n (log only)
     const size_t o2_row_dump = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_O2ROW");
+        const char* e = static_cast<const char*>(nullptr);
         return e == nullptr ? size_t(0) : size_t(std::strtoull(e, nullptr, 10));
     }();
     bool o2_dump = false;
@@ -1342,7 +1343,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (r2_prism: 445 of 477 D-face cuts by the longest edge, 445 of 4146 R1 cuts; screw15_in: the
     // tets inverted in doubles were born 2 rows after the first such R-dip cut).
     const bool sheet_valid = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_VALID");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     std::map<int, std::set<std::array<size_t, 2>>> v_ref; // per round: the refused edges, by kind
@@ -1351,7 +1352,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // it is and given no further take this round. MEASURED (port_2 PORT.md section 49): no take of
     // nine runs cut in more than 38 passes, a chain inside one take in 1000; N = 39 changed no md5.
     const size_t take_defer = [] {
-        const char* e = std::getenv("WMTK_GROW_TAKE_DEFER");
+        const char* e = static_cast<const char*>(nullptr);
         if (e == nullptr) return size_t(0);
         const long n = std::atol(e);
         return n > 0 ? size_t(n) : size_t(0);
@@ -1369,7 +1370,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // depth at most 14 over about 43,000 takes of nine runs; the chains of screw15_out at "20" pass
     // 260; N = 15 changed no md5.
     const long depth_defer = [] {
-        const char* e = std::getenv("WMTK_GROW_DEPTH_DEFER");
+        const char* e = static_cast<const char*>(nullptr);
         if (e == nullptr) return -1L;
         const long n = std::atol(e);
         return n >= 0 ? n : -1L;
@@ -1395,11 +1396,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     // the next round: no sweep loop, no chain inside one Growth. Why: section 28.10, 39240 of
     // screw15_out's 54766 round-1 D-edge splits cut edges whose ends R1 made in the same round.
     const int sheet_r1rounds = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_R1ROUNDS");
+        const char* e = static_cast<const char*>(nullptr);
         return e == nullptr ? 0 : std::atoi(e);
     }();
     const bool sheet_onesweep = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_ONESWEEP");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     // EXPERIMENTAL (T6, 12-22; STATEMENT G' of agents/rule_exit_driven_cuts.txt), env
@@ -1423,7 +1424,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // T2 (port_runs_i/T2/T2_report.txt), t100033_in at max_tol 20: round 1's Growth made 16858
     // cut vertices and R3 removed 15316, at least 98% of them made by that Growth.
     const bool exit_cuts = [] {
-        const char* e = std::getenv("WMTK_GROW_EXIT_CUTS");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     size_t os_v0 = 0; // vertex capacity when the round's Growth began (vertices below it are old)
@@ -1474,7 +1475,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // when the split's own placement is done. Records follow the vertex through consolidations
     // (VertexExtra::m_x5).
     const bool x5_on = [] {
-        const char* e = std::getenv("WMTK_GROW_X5");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     struct X5Rec
@@ -1794,7 +1795,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // R1 88 of 89, S 160 of 177, M-edge 40 of 40 cuts were on edges held only by tets of I or
     // tets the band may never claim, in every round, and the case never converged.
     const bool sheet_scope = cut_sheet && [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_SCOPE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     // Change A2 (12-23; code_A/plan_A.txt section 3 and its DECISIONS), EXPERIMENTAL env
@@ -1825,7 +1826,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // tets with no beyond vertex, D only on edges with both ends on, tracked and box triangles
     // never split, open tests), and thm:cuts-finite covers the statement only.
     const bool cu_on = [] {
-        const char* e = std::getenv("WMTK_GROW_CUTS");
+        // Fixed to the manuscript's rules path; other values are unreachable.
+        const char* e = "rules";
         if (e == nullptr) return false;
         if (std::string(e) != "rules")
             log_and_throw_error(
@@ -1847,7 +1849,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // switch the rules act on St(s) at each take only (main.tex's words), which the note after
     // thm:cuts-finite does not show fair.
     const bool cu_fair = [] {
-        const char* e = std::getenv("WMTK_GROW_CUTS_FAIR");
+        // Fixed to the manuscript's rules path; other values are unreachable.
+        const char* e = "1";
         return e != nullptr && std::string(e) == "1";
     }();
     if (cu_fair && !cu_on)
@@ -2234,7 +2237,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // 12-16 afternoon, output only (WMTK_GROW_END_FRAMES=1): the features file and the
     // start and end frames with the frames off, for the viewer of timing runs.
     const bool end_frames = frames || [] {
-        const char* e = std::getenv("WMTK_GROW_END_FRAMES");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     const std::string& out = m_offset_params.output_path;
@@ -2281,7 +2284,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // in topological_offset.cpp, before t_ops_grow(), and the setup above set it back to 1 (Z17C5S:
     // 0 label-2 tets with a vertex beyond delta + tau before the first Growth, every release
     // "releasable 0"). One band only.
-    if (const char* bt = std::getenv("WMTK_GROW_INIT_BAND_TAG")) {
+    if (const char* bt = static_cast<const char*>(nullptr)) {
         if (nb != 1) log_and_throw_error("WMTK_GROW_INIT_BAND_TAG needs one band");
         const auto it = m_tag_name_to_id.find(bt);
         if (it == m_tag_name_to_id.end())
@@ -2447,7 +2450,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     bool cycled = false;
     size_t oriented_from = 0;
     const bool carry_on = [] {
-        const char* e = std::getenv("WMTK_GROW_CARRY");
+        const char* e = static_cast<const char*>(nullptr);
         return e && std::string(e) == "1";
     }();
     const auto positively_oriented = [&](const int r, const size_t b) {
@@ -2621,7 +2624,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // on the level set, so no tet at it is decided here. Log: one IL1 line per round, how often
     // the rule decided against the vertex test.
     const std::string il_mode = [] {
-        const char* e = std::getenv("WMTK_GROW_LABEL");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr ? std::string(e) : std::string();
     }();
     if (!il_mode.empty() && il_mode != "sideino2")
@@ -2737,7 +2740,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // The value "1" runs R1 and R2; "r1" or "r2" one part alone (ablation); a suffix "nodip"
     // drops the zone cut's dips (ablation: zone cuts for stretches past only).
     std::string root_search_v = [] {
-        const char* e = std::getenv("WMTK_GROW_ROOT_SEARCH");
+        const char* e = static_cast<const char*>(nullptr);
         return std::string(e != nullptr ? e : "");
     }();
     // SCRATCH 12-19, env WMTK_GROW_CLEAVE=1 ("cut once, then claim"; lattice cleaving's order,
@@ -2756,7 +2759,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // 63 folds at a root cut the spacing rule refused). One band only (the scratch variants'
     // scope).
     const int cleave_v = [] {
-        const char* e = std::getenv("WMTK_GROW_CLEAVE");
+        const char* e = static_cast<const char*>(nullptr);
         return e == nullptr ? 0 : std::string(e) == "1" ? 1 : std::string(e) == "2" ? 2 : 0;
     }();
     const bool cleave = cleave_v > 0, cleave_dent = cleave_v == 2;
@@ -2802,11 +2805,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     // WMTK_GROW_E12_CLAIM=delta (measurement): the claim's vertex test (and E1's claimable tet)
     // at f <= delta, the model's claim, instead of f <= delta + tol.
     const bool cut_e12 = [] {
-        const char* e = std::getenv("WMTK_GROW_CUT");
+        // Fixed to the manuscript's rules path; other values are unreachable.
+        const char* e = "sheet";
         return e != nullptr && std::string(e) == "e12";
     }();
     const bool e12_claim_delta = cut_e12 && [] {
-        const char* e = std::getenv("WMTK_GROW_E12_CLAIM");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "delta";
     }();
     size_t e12_n0 = 0;
@@ -2866,7 +2870,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Why: the model, outward on the L, 0 folds and past <= 0.69 tol in 3 rounds; inward the
     // slides block (a claimed tet would invert) at the cell size, which R3 can refine.
     const bool cut_slide = [] {
-        const char* e = std::getenv("WMTK_GROW_CUT");
+        // Fixed to the manuscript's rules path; other values are unreachable.
+        const char* e = "sheet";
         return e != nullptr && std::string(e) == "slide";
     }();
     // The round's counts: edges read, skipped by the prefilter, by one nearest triangle, by the
@@ -2902,7 +2907,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Why: at a crease #1253's overshoot is about the distance from an edge's nearer end to the
     // crease, at most the edge's length; halving the edges there halves it each round.
     const bool cut_refine = [] {
-        const char* e = std::getenv("WMTK_GROW_CUT");
+        // Fixed to the manuscript's rules path; other values are unreachable.
+        const char* e = "sheet";
         return e != nullptr && std::string(e) == "refine";
     }();
     // The round's counts: edges read, skipped by the prefilter, by the two-line bound, exact
@@ -3050,43 +3056,43 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Under it WMTK_GROW_FOLD_RELEASE_BAND, _FREE and _STARTS are not read (logged at the pass when
     // set).
     const bool fold_step = [] {
-        const char* e = std::getenv("WMTK_GROW_FOLD_RELEASE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "step";
     }();
     // Task C9 (12-22 night), EXPERIMENTAL env WMTK_GROW_FOLD_STEP_ANY=1 (off by default; needs
     // WMTK_GROW_FOLD_RELEASE=step): THE PASS'' (comment at the fold release).
     const bool fold_any = [] {
-        const char* e = std::getenv("WMTK_GROW_FOLD_STEP_ANY");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && (std::string(e) == "1" || std::string(e) == "tet");
     }();
     // Task C10: =tet keeps C9's form (B's other side bounded on the whole tet); =1 reads it on T's
     // edges and faces
     const bool fold_any_tet = [] {
-        const char* e = std::getenv("WMTK_GROW_FOLD_STEP_ANY");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "tet";
     }();
     if (fold_any && !fold_step)
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_STEP_ANY needs WMTK_GROW_FOLD_RELEASE=step");
     const bool fold_band = !fold_step && [] {
-        const char* e = std::getenv("WMTK_GROW_FOLD_RELEASE_BAND");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     const bool fold_left = [] {
-        const char* e = std::getenv("WMTK_GROW_FOLD_LEFT");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
-    if (fold_band && std::getenv("WMTK_GROW_FOLD_RELEASE") == nullptr)
+    if (fold_band && static_cast<const char*>(nullptr) == nullptr)
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_RELEASE_BAND needs WMTK_GROW_FOLD_RELEASE "
             "(tau or v)");
     // Task R3 (12-21): rule R' at the fold release (comment there)
     const bool fold_free = !fold_step && [] {
-        const char* e = std::getenv("WMTK_GROW_FOLD_RELEASE_FREE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     if (fold_free) {
-        const char* e = std::getenv("WMTK_GROW_FOLD_RELEASE");
+        const char* e = static_cast<const char*>(nullptr);
         if (e == nullptr || std::string(e) != "v")
             log_and_throw_error(
                 "EXPERIMENTAL_t_ops_grow: WMTK_GROW_FOLD_RELEASE_FREE needs "
@@ -3094,7 +3100,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     }
     // Task R4 (12-21): rule R' with the larger start set at the fold release (comment there)
     const bool fold_starts = !fold_step && [] {
-        const char* e = std::getenv("WMTK_GROW_FOLD_RELEASE_STARTS");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     if (fold_starts && !fold_free)
@@ -3118,7 +3124,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // cases) and the take's commit (ours: labels 2 0 0 2 0 0 around an edge). The guard acts only
     // for a band whose self_touch is 0.
     const bool g_env = [] {
-        const char* e = std::getenv("WMTK_GROW_LC_GUARD");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     std::vector<char> g_act(nb, 0);
@@ -3134,7 +3140,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         // The x3 relabel sets the labels of an operation's new tets inside m_t_ops_grow_check(),
         // with no test; its switch is not part of the candidate configuration (task G1, point 4).
-        if (const char* e = std::getenv("WMTK_GROW_X3"); e != nullptr && std::string(e) == "1")
+        if (const char* e = static_cast<const char*>(nullptr);
+            e != nullptr && std::string(e) == "1")
             log_and_throw_error(
                 "EXPERIMENTAL_t_ops_grow: WMTK_GROW_LC_GUARD needs WMTK_GROW_X3 unset (its relabel "
                 "sets tet labels "
@@ -3555,7 +3562,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // WMTK_GROW_LC_GUARD=1): the rule and the simplex of each tet the take's commit refused this
     // round, read when it was refused (g_where()).
     const bool lcl_env = [] {
-        const char* e = std::getenv("WMTK_GROW_LC_LEFT");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     if (lcl_env && !g_env)
@@ -3707,7 +3714,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // the lower-dimensional part of I (LINKS_ILOW) and the gap cut on simplices of every dimension
     // (GAP_ALLDIM). Unset: every path as before, md5-identical.
     const bool rules_on = [] {
-        const char* e = std::getenv("WMTK_GROW_RULES");
+        // Fixed to the manuscript's rules path; other values are unreachable.
+        const char* e = "1";
         return e != nullptr && std::string(e) == "1";
     }();
     const bool pure_on = rules_on;
@@ -3810,7 +3818,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // MEASURED (T8, check D, arm G1 on t100033_in max_tol 20): the box test was 73% of round 1's
     // Growth samples, through tids_at_face().
     const bool box_memo = [] {
-        const char* e = std::getenv("WMTK_GROW_BOX_MEMO");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     // sig (sorted vertices) lies on the box: it is a face of a face with one tet
@@ -3853,7 +3861,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // of L in W outside Cl St_W(s) blocks the tets through it for good). One cut per release, as
     // one per take; tets thinner than l exempt.
     const bool c1_gap_on = disc_on && [] {
-        const char* e = std::getenv("WMTK_GROW_DISC_GAP");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && (std::string(e) == "1" || std::string(e) == "w");
     }();
     // Task PO1 (12-22), the manuscript's "Partial operations (option)", env WMTK_GROW_DISC_PARTS=1
@@ -3884,11 +3892,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (expected 0).
     const bool links_on = rules_on; // WMTK_GROW_RULES=1 (the comment at rules_on)
     const bool links_check = links_on && [] {
-        const char* e = std::getenv("WMTK_GROW_LINKS_CHECK");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     if (links_on) {
-        if (std::getenv("WMTK_GROW_DISC_GAP") != nullptr)
+        if (static_cast<const char*>(nullptr) != nullptr)
             log_and_throw_error("WMTK_GROW_RULES=1 is refused with WMTK_GROW_DISC_GAP");
         if (g_env) log_and_throw_error("WMTK_GROW_RULES=1 is refused with WMTK_GROW_LC_GUARD");
     }
@@ -3898,7 +3906,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // simplices of every dimension (the comment at breaking_raw() in the take).
     // WMTK_GROW_GAP_GIVEUP=1: the gap cut at s before a give-up (the comment in release_at()).
     const auto lk_env = [&](const char* n) {
-        const char* e = links_on ? std::getenv(n) : nullptr;
+        const char* e = links_on ? static_cast<const char*>(nullptr) : nullptr;
         return e != nullptr && std::string(e) == "1";
     };
     const bool lk_ilow = rules_on;
@@ -4421,7 +4429,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // out, past the level set, and the halving goes on (C1 (a), p05_piece15_in PR-1253: cap at 10
     // rounds, 793 band vertices past the level set at the end).
     const bool c1_gap_w = disc_on && [] {
-        const char* e = std::getenv("WMTK_GROW_DISC_GAP");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "w";
     }();
     struct C1Side
@@ -4465,7 +4473,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // tets are all outside D_W(s) and thinner than l; the gap cut on the give-up side only moves
     // the block.
     const bool c2_held_on = disc_on && [] {
-        const char* e = std::getenv("WMTK_GROW_DISC_HELD");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     // Task C3 (arm G): with WMTK_GROW_DISC_GAP the held test still makes no cut: take() side 1 is
@@ -4484,7 +4492,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // screw15_out:5): tet 227544, three front faces, is refused at its beyond vertex 44041 and left
     // with a fold edge after every fold switch.
     const bool c3_elog_on = disc_on && [] {
-        const char* e = std::getenv("WMTK_GROW_E_LOG");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     // rule B's link sets at s: A all of the link L with the cone, U the link triangles of the open
@@ -4750,7 +4758,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // edge (a, b) with the face (s, a, b) on the box is in U), P the link triangles of the band
     // tets given up.
     const bool star_on = [] {
-        const char* e = std::getenv("WMTK_GROW_STAR_LOG");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     struct StarEval
@@ -5490,7 +5498,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // SCRATCH 12-19, log only: WMTK_GROW_DIAG_INSIDE=1 logs, at a take's last pass at a front
     // vertex s below delta - tol, why each tet at s not in O stays unclaimed.
     const bool diag_in = [] {
-        const char* e = std::getenv("WMTK_GROW_DIAG_INSIDE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     const bool root_search = rs_r1 || rs_r2;
@@ -5672,7 +5680,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // skipped, and the search time (kept with the switch off too).
     // =2 (12-19 night): the upper test from the feet c_a, c_b of a and b instead (h_search()).
     const int search_cert_level = [] {
-        const char* e = std::getenv("WMTK_GROW_SEARCH_CERT");
+        const char* e = static_cast<const char*>(nullptr);
         if (e == nullptr) return 0;
         if (std::string(e) == "1") return 1;
         if (std::string(e) == "2") return 2;
@@ -5792,7 +5800,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // site (root cuts, crease p and q, the face hold's cut). Why: t100033 at delta / 2, growth's
     // crease vertices 0.86 - 1.05 l_k from front vertices, made again every round (a cycle with
     // R3b).
-    const char* spacing_lk_env = std::getenv("WMTK_GROW_SPACING_LK");
+    const char* spacing_lk_env = static_cast<const char*>(nullptr);
     const bool spacing_lk = spacing_lk_env != nullptr && std::string(spacing_lk_env) == "1";
     const double sg_h =
         std::max(*std::max_element(tols.begin(), tols.end()), spacing_lk ? l_term : 0.);
@@ -5832,7 +5840,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // the candidates (the vertex test), not of every star cell; ABL_NOCREASE no crease attempt
     // (c2 or h's step), the candidates refused; ABL_NOSPACING c3's rule off at every site.
     const auto env1 = [](const char* n) {
-        const char* e = std::getenv(n);
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     };
     const bool abl_nobrent = env1("WMTK_GROW_ABL_NOBRENT");
@@ -5852,7 +5860,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // within l_k of an edge, a near-flat child; R2's exact root cut of (3959, 6577) then made tet
     // (6021 6578 6024 6577), 6V exact 3.5e-20, negative in doubles.
     const std::string crease_exact_v = [] {
-        const char* e = std::getenv("WMTK_GROW_CREASE_EXACT");
+        const char* e = static_cast<const char*>(nullptr);
         return std::string(e != nullptr ? e : "");
     }();
     // The value 3 (ablation, SCRATCH 12-19): the crease face splits alone; every other rule as
@@ -6289,7 +6297,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // b, k's delta and tol, and f_k. Cleared at each round's start (R3 moves vertices). Per site
     // (0 R1, 1 R2): lookups and hits (counted with the switch on only).
     const bool search_cache = [] {
-        const char* e = std::getenv("WMTK_GROW_SEARCH_CACHE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     struct SCKeyHash
@@ -6632,11 +6640,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     // SCRATCH 12-19, log only: WMTK_GROW_DIAG_C7=1 logs c7's kept tets, and the crease vertices
     // and root cuts of a take's passes N to N + 15 (N = WMTK_GROW_DIAG_C7_PASS, default 60).
     const bool diag_c7 = [] {
-        const char* e = std::getenv("WMTK_GROW_DIAG_C7");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     const size_t diag_c7_pass = [] {
-        const char* e = std::getenv("WMTK_GROW_DIAG_C7_PASS");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr ? size_t(std::stoul(e)) : size_t(60);
     }();
     struct CStats
@@ -7506,7 +7514,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // the order asked. Positions do not change in place (a moved vertex has new coordinates), so
     // an entry stays true.
     const int face_cache_mode = [] {
-        const char* e = std::getenv("WMTK_GROW_FACE_CACHE");
+        const char* e = static_cast<const char*>(nullptr);
         return e == nullptr ? 0 : std::atoi(e);
     }();
     struct FCKey
@@ -7996,7 +8004,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // would answer "no tip" (its best is f read at points of the edge, which the bound bounds);
     // the callers read .t and .best only for a tip. One band only (nb == 1).
     const bool tipub_on = [] {
-        const char* e = std::getenv("WMTK_GROW_TIPUB");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     size_t tipub_tried = 0, tipub_proved = 0;
@@ -8018,7 +8026,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // config's tol (q_cfg), with their own memo entries.
     bool q_cfg = false;
     const int fouron_mode = [] {
-        const char* e = std::getenv("WMTK_GROW_FOURON");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "fold" ? 3 : 0;
     }();
     const auto sheet_tip = [&](const int k, const size_t a, const size_t b) {
@@ -8757,7 +8765,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // 29). Task W (PORT_I.md) measured this rule's work list at the start of round 2 of
     // t100033_in: 6671 plane cuts and bisections, against arm A1's 25771 round-2 Growth cuts.
     const bool sheet_v3 = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_V3");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     // WMTK_GROW_SHEET_V4=1 (Task X, PLAN.md 4k addendum 5, THEORY v4): Growth is R1 to
@@ -8768,15 +8776,15 @@ void TopoOffsetTetMesh::t_ops_grow()
     // release pass, plane cut or rule K. Why: v3's label breaks precondition (C) and its plane
     // cuts made more uncertified tets than they removed (PORT.md section 30).
     const bool sheet_v4 = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_V4");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     const bool v3_hull = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_V3_HULL");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "approx";
     }();
     const bool v3_tiptest = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_V3_TIPTEST");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     std::function<bool(const T4&)> v3_no_tip; // assigned after KEEP's tests (below)
@@ -8787,7 +8795,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // corner, a plane through the corner but not the triangle's; the cuts left 14073 tets
     // uncertified, against 2131 before them.
     const bool v3_plane_tri = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_V3_PLANE");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "tri";
     }();
     std::array<size_t, 5>
@@ -13901,7 +13909,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // =after ends with beyond growth's own was made by a front step (ENERGY_TRACK.md: L inward 0
     // fold edges up to r4S3_swap, 2 at r4S4_smooth; t100033_in 2 from growth, 37 after the first
     // front step), and remeshing may not undo growth's work.
-    const char* be_env = std::getenv("WMTK_GROW_BAND_ENERGY");
+    const char* be_env = static_cast<const char*>(nullptr);
     const std::string be_val = be_env ? be_env : "";
     // =after_settle: =after_nofold, with the old loop's whole settle step (see the energy round's
     // exit below).
@@ -13933,7 +13941,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // splits and swaps, or R3c: none changes a front face. Why: Uday 12-20 23:13, main's energy in
     // the remeshing loop, "smoothing only, or everywhere actually"; agents/design_E.txt (Q4).
     const std::string ge_mode = [] {
-        const char* e = std::getenv("WMTK_GROW_ENERGY");
+        const char* e = static_cast<const char*>(nullptr);
         return std::string(e != nullptr ? e : "");
     }();
     if (!ge_mode.empty() && ge_mode != "slide" && ge_mode != "all")
@@ -14614,7 +14622,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // MEASURED 12-20 (M2_b_in1, input1_in, round 1, binary m1): KEEP's dip tests took 44.6 s of
     // the 57.4 s of KEEP, face_min() 40.2 s of that (R3b 23.9 s, 267k calls; R3d 15.5 s, 59k).
     const int dipq_mode = [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_DIPQ");
+        const char* e = static_cast<const char*>(nullptr);
         if (e == nullptr) return 0;
         const std::string s(e);
         return s == "1" ? 1 : (s == "2" ? 2 : 0);
@@ -14944,11 +14952,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     // WMTK_GROW_SHEET_KEEPSCAN=end: after Growth and after R3d only (2.8 s a scan on input1_in).
     const bool keep_scan_on = sh_trace_on || env1("WMTK_GROW_SHEET_KEEPSCAN");
     const bool keep_scan_feat = [] { // Task E: =feat, as =end plus the tracked-feature candidates
-        const char* e = std::getenv("WMTK_GROW_SHEET_KEEPSCAN");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "feat";
     }();
     const bool keep_scan_end = keep_scan_feat || [] {
-        const char* e = std::getenv("WMTK_GROW_SHEET_KEEPSCAN");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "end";
     }();
     // Task I-1 (12-20), log only, with the scan: the tip and dip simplices under sheet26's scope
@@ -15452,7 +15460,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Task G', log only (WMTK_GROW_STUCK=N): the first failing test of R3's tries at the tets above
     // stop_energy, from round N; the reason each test sets when it refuses (st_why).
     const int st_round = [] {
-        const char* e = std::getenv("WMTK_GROW_STUCK");
+        const char* e = static_cast<const char*>(nullptr);
         return e ? std::atoi(e) : 0;
     }();
     std::string st_why, st_also;
@@ -15550,7 +15558,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // KEEP, R3d is 110.9 s of input1_in's 406.9 s (runs/in1_e5), 95% of its KEEP test in moves of
     // vertices within 10 tol of the level set (section 20).
     const int r3d_mode = [] {
-        const char* e = std::getenv("WMTK_GROW_R3D");
+        const char* e = static_cast<const char*>(nullptr);
         if (e == nullptr) return 0;
         const std::string v(e);
         if (v == "off") return 1;
@@ -15592,7 +15600,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Task G' (WMTK_GROW_R3D_LOW=v): the lower bound delta - v, v the run's volume tolerance
     // (tols[0]).
     const bool r3d_low_v = [] {
-        const char* e = std::getenv("WMTK_GROW_R3D_LOW");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "v";
     }();
     const bool r3d_low = env1("WMTK_GROW_R3D_LOW") || r3d_low_v;
@@ -15613,7 +15621,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // g3_label(); every R3 step, R3a included. Before: edges of the tets the operation replaces (a
     // collapse: both ends' stars); after: edges of the tets it made.
     const bool g2v = [] {
-        const char* e = std::getenv("WMTK_GROW_NOFOLD_R3");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "2";
     }();
     bool g2v_have = false;
@@ -18413,7 +18421,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             x2_installed = true;
             std::vector<long> tmp;
             x2_counters(tmp, &x2_cnames);
-            if (const char* s = std::getenv("WMTK_GROW_X2_EDGES")) {
+            if (const char* s = static_cast<const char*>(nullptr)) {
                 std::string str(s);
                 size_t pos = 0;
                 while (pos < str.size()) {
@@ -18763,7 +18771,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // (count_folds()) by how many of their two front faces are level-set faces (the unclaimed tet
     // across has a corner with f - delta > tau).
     const bool gp_on = [] {
-        const char* e = std::getenv("WMTK_GROW_GSTEP");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "2";
     }();
     const bool g_step_on = env1("WMTK_GROW_GSTEP") || gp_on;
@@ -19112,7 +19120,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         // the attempt event to the outcome event; attempts per edge; and attempts of an operation
         // (directed edge) refused before whose neighbourhood -- the vertices of the tets around
         // either end -- no collapse done since then has touched.
-        const char* t1_env = std::getenv("WMTK_GROW_T1");
+        const char* t1_env = static_cast<const char*>(nullptr);
         const bool t1_on = round == 1 && t1_env != nullptr && std::string(t1_env) == "1";
         using T1Clock = std::chrono::steady_clock;
         struct T1Acc
@@ -19484,8 +19492,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         keep_scan("after R3d"); // Task B1
         // Task I1, log only: the scan again at the config's tol. Task T1: behind
         // WMTK_GROW_TOLSCHED_KEEPLOG=1, off by default (it cost 2.4 to 90.8 s per run).
-        if (tsched_m != 1.0 && std::getenv("WMTK_GROW_TOLSCHED_KEEPLOG") != nullptr &&
-            std::string(std::getenv("WMTK_GROW_TOLSCHED_KEEPLOG")) == "1") {
+        if (tsched_m != 1.0 && static_cast<const char*>(nullptr) != nullptr &&
+            std::string(static_cast<const char*>(nullptr)) == "1") {
             tsched_set(1.0);
             logger().info(
                 "\t[grow] round {} TOLSCHED: the next KEEP scan is at the config's tol",
@@ -21659,7 +21667,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // at the beyond vertex gives up none and the step at another vertex gives up 19 (none of them
     // with an inside vertex).
     const bool c4_on = disc_on && [] {
-        const char* e = std::getenv("WMTK_GROW_STEP_EVERY");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     // Task C7 (12-22 night), arm G2, EXPERIMENTAL (WMTK_GROW_STEP_EVERY=1 with
@@ -21693,7 +21701,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // front vertex with a candidate (release_at(p, true), as c4_passes()), then the claim side
     // (drain()). No new test. Guard: 100 passes per call (an error line).
     const bool c8_fix_on = [] {
-        const char* e = std::getenv("WMTK_GROW_STEP_FIX");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     if (c8_fix_on && !c4_on)
@@ -21716,7 +21724,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // x11_left (WMTK_GROW_DEPTH_DEFER); they end cut chains (a take that cuts in N passes, a chain
     // of takes deeper than N) and are caps.
     const bool c14_fresh = [] {
-        const char* e = std::getenv("WMTK_GROW_FRESH");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     if (c14_fresh && !c8_fix_on)
@@ -21732,7 +21740,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // t100033_in max_tol 20): one call made 86 passes, 97221 visits, about 96000 of them changing
     // nothing, 152 s of 177.6 s of Growth; 97% of the time in the give-up take() of the visit.
     const bool step_dirty = [] {
-        const char* e = std::getenv("WMTK_GROW_STEP_DIRTY");
+        const char* e = static_cast<const char*>(nullptr);
         return e != nullptr && std::string(e) == "1";
     }();
     if (step_dirty && !c4_on)
@@ -22154,7 +22162,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             // it; the first WMTK_GROW_FOLD_TRACE_DETAIL (default 3) takes that raise the count,
             // and every take at WMTK_GROW_FOLD_TRACE_S, logged in full.
             const size_t ft_detail_max = [] {
-                const char* e = std::getenv("WMTK_GROW_FOLD_TRACE_DETAIL");
+                const char* e = static_cast<const char*>(nullptr);
                 return e != nullptr ? size_t(std::stoull(e)) : size_t(3);
             }();
             const auto ft_folds = [&]() {
@@ -23095,7 +23103,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                     // Output only (WMTK_GROW_DRAIN_FRAMES=1): a frame every 20000 pops of a long
                     // drain.
-                    if (q1_pops % 20000 == 0 && frames && std::getenv("WMTK_GROW_DRAIN_FRAMES"))
+                    if (q1_pops % 20000 == 0 && frames && static_cast<const char*>(nullptr))
                         frame(
                             fmt::format("{}_drain_r{:03d}_{:07d}.vtu", out, round, q1_pops),
                             false);
@@ -26207,7 +26215,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             tl_exit = elapsed() - t_round - tl_grow;
             // EXPERIMENTAL env WMTK_GROW_NO_EXIT=1 (12-18, scratch only): the exit check above is
             // logged but never ends the run, so R3 runs every round until max_rounds.
-            if (const char* e = std::getenv("WMTK_GROW_NO_EXIT"); e && std::string(e) == "1")
+            if (const char* e = static_cast<const char*>(nullptr); e && std::string(e) == "1")
                 r12_exit = false;
             if (!tsched.empty() && tsched_m != tsched.back())
                 r12_exit = false; // Task E1: exit at the last multiplier
@@ -26501,7 +26509,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (sh_trace_on) sh_trace(round, "after growth"); // log only
             if (frames) write_debug_frame(fmt::format("r{}G_growth", round));
             if (!stopped && !r12_exit) {
-                if (round <= 3 && std::getenv("WMTK_GROW_FRAME_BEFORE_R3"))
+                if (round <= 3 && static_cast<const char*>(nullptr))
                     frame(fmt::format("{}_grow_before_r3_r{}.vtu", out, round), true);
                 const double t0 = elapsed();
                 std::unordered_map<size_t, Vector3d> sh_pos; // WMTK_GROW_SHEET_TRACE, log only
@@ -26690,7 +26698,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 r12_exit = r12_exit && settled;
             }
             // WMTK_GROW_NO_EXIT=1 (scratch): also the check after R3 (12-19: it ended runs there).
-            if (const char* e = std::getenv("WMTK_GROW_NO_EXIT"); e && std::string(e) == "1")
+            if (const char* e = static_cast<const char*>(nullptr); e && std::string(e) == "1")
                 r12_exit = false;
             if (!tsched.empty() && tsched_m != tsched.back())
                 r12_exit = false; // Task E1: exit at the last multiplier
@@ -26852,7 +26860,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         // The value is the round probed (1 = after round 1's R3, as before); each tet above
         // stop_energy is also listed (at most 30): label, AMIPS, its corners' (f - delta) / tol and
         // tracked feature dimension, shortest and longest edge / l_k.
-        const char* r3probe_env = std::getenv("WMTK_GROW_R3PROBE");
+        const char* r3probe_env = static_cast<const char*>(nullptr);
         if (r3probe_env != nullptr && std::atoi(r3probe_env) == int(round)) {
             const double se = m_params.stop_energy;
             std::map<std::string, size_t> tab;
@@ -27862,7 +27870,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // edges left on 5 of the 40 Z17k runs are refused by "no point above delta + tau" (6), "dips
     // more than it rises" (1), the contact test (2), "more than two front faces" (2), or never
     // tried (3).
-    if (const char* x13 = std::getenv("WMTK_GROW_FOLD_RELEASE"); x13 && !(converged && nb == 1)) {
+    if (const char* x13 = static_cast<const char*>(nullptr); x13 && !(converged && nb == 1)) {
         logger().info(
             "\t[grow] fold release: skipped (the run did not converge, or more than one band)");
         if (fold_left)
@@ -29181,7 +29189,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             // 3 fold edges where tets 118249 and 221618 are free and pass P1 each, and giving up
             // one alone makes no fold edge to go on from.
             const bool c7_search_start = [] {
-                const char* e = std::getenv("WMTK_GROW_FOLD_STEP_SEARCH");
+                const char* e = static_cast<const char*>(nullptr);
                 return e != nullptr && std::string(e) == "start";
             }() || c9_any; // Task C9: part of THE PASS''
             const auto c7_cands = [&](const size_t a, const size_t b) {
@@ -29338,7 +29346,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                  {"WMTK_GROW_FOLD_RELEASE_BAND",
                   "WMTK_GROW_FOLD_RELEASE_FREE",
                   "WMTK_GROW_FOLD_RELEASE_STARTS"})
-                if (std::getenv(n)) c7_ign += fmt::format(" {}", n);
+                if (static_cast<const char*>(nullptr)) c7_ign += fmt::format(" {}", n);
             logger().info(
                 "\t[grow] fold release step (WMTK_GROW_FOLD_RELEASE=step, THE PASS'; max_tol "
                 "{:.4g} tol): converged {}, bands {}; before the "
@@ -30323,7 +30331,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                                 : "fold edges not fewer");
             };
             std::vector<T4> all_released;
-            const bool seed_any = std::getenv("WMTK_GROW_FOLD_RELEASE_ANY") != nullptr;
+            const bool seed_any = static_cast<const char*>(nullptr) != nullptr;
             bool any = true;
             while (any) {
                 any = false;
@@ -31069,7 +31077,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             wsx_run.c_undone,
             warp_hold_undone);
     if (rs_c6 || rs_c7 || rs_e || rs_sgrid || [] {
-            const char* e = std::getenv("WMTK_GROW_BAND_OVERSHOOT");
+            const char* e = static_cast<const char*>(nullptr);
             return e != nullptr && std::string(e) == "1";
         }()) {
         // The band's overshoot on the final mesh (log only): every edge of a band tet marched as
@@ -31204,7 +31212,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     (wsmp - dk0) / tk0,
                     wsl / tk0,
                     nbad ? (bx->distance(wat) - dk0) / tk0 : 0.);
-                const char* dd = std::getenv("WMTK_GROW_MAXD_DUMP");
+                const char* dd = static_cast<const char*>(nullptr);
                 if (nbad && dd != nullptr) {
                     const std::string D(dd);
                     std::ofstream fo(D + "/face.txt");
