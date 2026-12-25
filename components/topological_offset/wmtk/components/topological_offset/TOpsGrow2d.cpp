@@ -3593,14 +3593,18 @@ void TopoOffsetTriMesh::t_ops_grow()
         left_last = st.left;
         const size_t forbidden_now = forbidden_in_O();
         forbidden_max = std::max(forbidden_max, forbidden_now);
+        // The topology of O and I (topo_str()) is not in the round's line: it only feeds the log,
+        // and computed in every round it took 8 to 11 % of a run (MEASURED, vertex convergence:
+        // screw15_out, v05_input1_out, r2_sphere_convex_a). It is logged once, at the end of the
+        // run, where the mesh is the last round's.
         logger().info(
             "\t[grow] round {}: {} front vertices in {} batches; takes: {} claimed ({} simplices), "
             "{} nothing to take; {} gap cuts, splits of edges {}; breaking simplices not smaller "
             "than l left when the take runs {} (summed over the takes); metric cuts {}; claimed "
             "simplices outside D(s) {} (must be 0); claimed triangles with a face their band "
             "forbids {} (must be 0); "
-            "topology (components, Euler characteristic) {}; {}; triangles not positively "
-            "oriented after the batches: {}; round {:.3f} s, total {:.3f} s",
+            "{}; triangles not positively oriented after the batches: {}; round {:.3f} s, total "
+            "{:.3f} s",
             round,
             F.size(),
             batches,
@@ -3613,7 +3617,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             st.cuts,
             st.outside_D,
             forbidden_now,
-            topo_str(),
             counts_str(),
             stopped ? "SOME (see above)" : "none",
             elapsed() - t_round,
@@ -3904,6 +3907,11 @@ void TopoOffsetTriMesh::t_ops_grow()
             low1.len,
             low_bad);
     }
+    // Log only: the topology of O and I, once, at the end of the run (the rounds' lines leave it
+    // out, see there); the mesh is the last round's, so it is that round's topology.
+    logger().info(
+        "\t[grow] at the end: topology (components, Euler characteristic) {}",
+        topo_str());
     const auto [short_o, short_at_o] = shortest_edges();
     logger().info(
         "\t[grow] run summary: {} after {} rounds; claimed simplices {}; {} gap cuts, splits "
