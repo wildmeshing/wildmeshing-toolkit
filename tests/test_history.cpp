@@ -3,12 +3,14 @@
 #include <wmtk/history/History.hpp>
 #include <wmtk/history/InputHistory.hpp>
 #include <wmtk/history/Replay.hpp>
+#include <wmtk/history/VolumeHistory.hpp>
 #include <wmtk/io/ComponentIO.hpp>
 #include <wmtk/utils/FeatureInputs.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -611,4 +613,44 @@ TEST_CASE("history-reads-version-7", "[history]")
     CHECK(h.edits[0].moves[0].pos == Eigen::Vector3d(0.5, 0.5, 0));
     CHECK(h.edits[0].moves[0].lo == Eigen::Vector3d::Zero());
     CHECK(h.vertices_lo.empty());
+}
+
+TEST_CASE("history-preserves-signed-zero-bits", "[history]")
+{
+    // surface_key() hashes raw IEEE-754 double bits of move positions, so serialization must
+    // preserve -0.0 vs +0.0 bit-for-bit rather than folding a move with -0.0 into the predicted
+    // midpoint flag (whose coordinate is +0.0).
+    const auto bit_equal = [](const Eigen::Vector3d& a, const Eigen::Vector3d& b) {
+        return std::memcmp(a.data(), b.data(), 3 * sizeof(double)) == 0;
+    };
+
+    history::SurfaceHistory h;
+    h.vertices = {Eigen::Vector3d(0, 0, 0), Eigen::Vector3d(1, 0, 0), Eigen::Vector3d(0, 1, 0)};
+    h.vertices_lo = {
+        Eigen::Vector3d::Zero(),
+        Eigen::Vector3d(0.0, -0.0, 0.0),
+        Eigen::Vector3d::Zero()};
+    h.vertex_alive = {1, 1, 1};
+    h.faces = {{0, 1, 2}};
+    h.face_alive = {1};
+
+    // Predicted midpoint of edge (0, 1) is (0.5, +0.0, +0.0); move carries -0.0 in y.
+    history::Edit split{history::EditKind::split_edge, {0, 1, 3}, {0, 1}, {}};
+    split.moves.push_back({3, Eigen::Vector3d(0.5, -0.0, 0.0), Eigen::Vector3d::Zero()});
+    h.edits.push_back(split);
+
+    // Move whose low part carries -0.0 in z.
+    history::Edit move{history::EditKind::move_vertices, {}, {}, {}};
+    move.moves.push_back({2, Eigen::Vector3d(0, 1, 0), Eigen::Vector3d(0.0, 0.0, -0.0)});
+    h.edits.push_back(move);
+
+    const auto g = history::SurfaceHistory::from_bytes(h.to_bytes());
+    REQUIRE(g.vertices_lo.size() == 3);
+    CHECK(bit_equal(g.vertices_lo[1], h.vertices_lo[1]));
+    REQUIRE(g.edits.size() == 2);
+    REQUIRE(g.edits[0].moves.size() == 1);
+    REQUIRE(g.edits[1].moves.size() == 1);
+    CHECK(bit_equal(g.edits[0].moves[0].pos, h.edits[0].moves[0].pos));
+    CHECK(bit_equal(g.edits[1].moves[0].lo, h.edits[1].moves[0].lo));
+    CHECK(history::surface_key(g) == history::surface_key(h));
 }

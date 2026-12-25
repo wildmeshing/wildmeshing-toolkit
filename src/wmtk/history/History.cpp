@@ -246,6 +246,12 @@ std::optional<std::pair<Eigen::Vector3d, Eigen::Vector3d>> predicted(
     return m;
 }
 
+/// Bitwise equality of three IEEE-754 doubles (distinguishes -0.0 from +0.0).
+bool same_bits(const Eigen::Vector3d& a, const Eigen::Vector3d& b)
+{
+    return std::memcmp(a.data(), b.data(), 3 * sizeof(double)) == 0;
+}
+
 } // namespace
 
 template <int N>
@@ -379,7 +385,8 @@ std::vector<uint8_t> History<N>::to_bytes() const
 
     w.varint(vertices.size());
     for (size_t i = 0; i < vertices.size(); ++i) {
-        const bool low = vertex_alive[i] && i < vertices_lo.size() && !vertices_lo[i].isZero(0);
+        const bool low = vertex_alive[i] && i < vertices_lo.size() &&
+                         !same_bits(vertices_lo[i], Eigen::Vector3d::Zero());
         w.put(uint8_t(vertex_alive[i] ? (low ? 3 : 1) : 0));
         if (vertex_alive[i]) w.position(vertices[i]);
         if (low) w.position(vertices_lo[i]);
@@ -441,10 +448,11 @@ std::vector<uint8_t> History<N>::to_bytes() const
         const auto mid = predicted(e, r);
         w.varint(e.moves.size());
         for (const VertexMove& m : e.moves) {
-            // Exact comparisons: `lo` is zero or a real low part, never a rounding residue.
-            const bool zero_lo = m.lo == Eigen::Vector3d::Zero();
-            const bool at_dd_mid = mid && m.pos == mid->first && m.lo == mid->second;
-            const bool at_hi_mid = mid && m.pos == mid->first && zero_lo;
+            // Bitwise comparisons so serialization round-trips -0.0 and preserves surface_key().
+            const bool zero_lo = same_bits(m.lo, Eigen::Vector3d::Zero());
+            const bool at_dd_mid =
+                mid && same_bits(m.pos, mid->first) && same_bits(m.lo, mid->second);
+            const bool at_hi_mid = mid && same_bits(m.pos, mid->first) && zero_lo;
             if (at_dd_mid || at_hi_mid) {
                 w.varint(m.vid << 2 | uint64_t(at_dd_mid && !zero_lo) << 1 | 1);
             } else {

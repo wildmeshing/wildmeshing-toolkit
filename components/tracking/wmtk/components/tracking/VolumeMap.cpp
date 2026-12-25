@@ -4661,6 +4661,7 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
     // Certified, every point is tried as doubles first (still starting at its exact point, and
     // checked against it below): nearly all are in tets where doubles return them to it, and
     // one that does not is mapped again at its own precision at least.
+    constexpr size_t kMostTerms = 8;
     const auto K = [](const size_t L) { return L == 0 ? size_t(0) : L + 1; };
     const size_t min_level =
         (m_options.certify && m_options.source_accuracy < 0x1p-51) ? size_t(1) : size_t(0);
@@ -4670,7 +4671,7 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
         level[n] = m_options.certify
                        ? (pts[n].tail.empty()
                               ? min_level
-                              : std::max(min_level, std::min(pts[n].tail.size(), size_t(4))))
+                              : std::max(min_level, std::min(pts[n].tail.size(), kMostTerms)))
                        : pts[n].tail.size();
         as_first[n] = K(level[n]);
     }
@@ -4696,7 +4697,6 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
         if (fin[n]) pending.push_back(n);
     }
     VolumeMapStats seen;
-    constexpr size_t kMostTerms = 8;
     while (!pending.empty()) {
         std::vector<VolumePoint> q;
         std::vector<size_t> prec;

@@ -3836,8 +3836,8 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 }
                 const StarPatch& S1 = forward ? *rp->Sb : *rp->Sa;
                 const StarPatch& S2 = forward ? *rp->Sa : *rp->Sb;
-                for (const StarPatch* S : {&S1, &S2}) {
-                    const int side = S == &S1 ? s1 : s2;
+                // Check each side explicitly: VolumeMap::add() may alias Sb and Sa to one patch.
+                for (const auto& [S, side] : {std::make_pair(&S1, s1), std::make_pair(&S2, s2)}) {
                     for (const Tet& t : S->tets()) {
                         for (const Vid v : t) {
                             if (v >= geo.Xq[side].size() ||
@@ -5626,7 +5626,10 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
 
                 const auto make_rounded = [&](const uint32_t id, const size_t terms) {
                     const auto w = where_r.find(id);
-                    if (w == where_r.end()) return round_terms(pos[id], terms);
+                    // Outside T2 there are no barycentric weights to stay on an outer face;
+                    // coordinate-wise rounding in space would pull a boundary vertex off a tilted
+                    // surface, so keep its exact position.
+                    if (w == where_r.end()) return pos[id];
                     Nz nz = w->second;
                     size_t m = 0;
                     for (size_t i = 1; i < nz.size(); ++i) {
@@ -6927,6 +6930,122 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
             rem[u][d] = rem[u][d] - q0;
         }
         extend_tail(u, kBaseTail);
+    }
+    // A degree-1 boundary vertex whose exact position lies on one or more tracked target surface
+    // triangles must stay on all of them: finite double expansions cannot stay on a tilted plane,
+    // so emit its exact coordinates whenever the truncated expansion leaves any matched triangle.
+    {
+        std::map<std::tuple<uint32_t, uint32_t, uint32_t>, int> sh_edge_cnt;
+        for (const auto& t : out.triangles) {
+            for (int k = 0; k < 3; ++k) {
+                uint32_t a = t.v[k], b = t.v[(k + 1) % 3];
+                if (a > b) std::swap(a, b);
+                ++sh_edge_cnt[std::make_tuple(t.sheet, a, b)];
+            }
+        }
+        std::vector<char> is_deg1(out_pos.size(), 0);
+        size_t n_cand = 0;
+        for (const auto& [ek, cnt] : sh_edge_cnt) {
+            if (cnt != 1) continue;
+            for (const uint32_t v : {std::get<1>(ek), std::get<2>(ek)}) {
+                if (!is_deg1[v] && u_has_rem[v]) {
+                    is_deg1[v] = 1;
+                    ++n_cand;
+                }
+            }
+        }
+        const auto& s_verts = forward ? m_surface.output_vertices() : m_surface.input_vertices();
+        const auto& s_faces = forward ? m_surface.output_faces() : m_surface.input_faces();
+        const auto& s_alive =
+            forward ? m_surface.output_face_alive() : m_surface.input_face_alive();
+        if (n_cand > 0 && !s_faces.empty()) {
+            struct SurfTriBox
+            {
+                Eigen::Vector3d lo, hi;
+                std::array<uint64_t, 3> f;
+            };
+            std::vector<SurfTriBox> sboxes;
+            sboxes.reserve(s_faces.size());
+            const double inf = std::numeric_limits<double>::infinity();
+            for (size_t fi = 0; fi < s_faces.size(); ++fi) {
+                if (fi < s_alive.size() && !s_alive[fi]) continue;
+                const auto& f = s_faces[fi];
+                if (f[0] >= s_verts.size() || f[1] >= s_verts.size() || f[2] >= s_verts.size()) {
+                    continue;
+                }
+                const Eigen::Vector3d lo =
+                    s_verts[f[0]].cwiseMin(s_verts[f[1]]).cwiseMin(s_verts[f[2]]);
+                const Eigen::Vector3d hi =
+                    s_verts[f[0]].cwiseMax(s_verts[f[1]]).cwiseMax(s_verts[f[2]]);
+                sboxes.push_back(
+                    {{std::nextafter(lo[0], -inf),
+                      std::nextafter(lo[1], -inf),
+                      std::nextafter(lo[2], -inf)},
+                     {std::nextafter(hi[0], inf),
+                      std::nextafter(hi[1], inf),
+                      std::nextafter(hi[2], inf)},
+                     f});
+            }
+            const auto point_on_tri_exact = [&](const ExactPoint& P,
+                                                const std::array<uint64_t, 3>& f) -> bool {
+                const auto& va = s_verts[f[0]];
+                const auto& vb = s_verts[f[1]];
+                const auto& vc = s_verts[f[2]];
+                const ExactPoint A = {{Rat(va[0]), Rat(va[1]), Rat(va[2])}};
+                const ExactPoint B = {{Rat(vb[0]), Rat(vb[1]), Rat(vb[2])}};
+                const ExactPoint C = {{Rat(vc[0]), Rat(vc[1]), Rat(vc[2])}};
+                const Rat abx = B[0] - A[0], aby = B[1] - A[1], abz = B[2] - A[2];
+                const Rat acx = C[0] - A[0], acy = C[1] - A[1], acz = C[2] - A[2];
+                const Rat apx = P[0] - A[0], apy = P[1] - A[1], apz = P[2] - A[2];
+                const Rat nx = aby * acz - abz * acy;
+                const Rat ny = abz * acx - abx * acz;
+                const Rat nz = abx * acy - aby * acx;
+                if ((nx * apx + ny * apy + nz * apz).get_sign() != 0) return false;
+                const int ax = nx.get_sign() != 0 ? 0 : (ny.get_sign() != 0 ? 1 : 2);
+                const int u0 = (ax + 1) % 3, u1 = (ax + 2) % 3;
+                const auto cross2 = [&](const ExactPoint& X,
+                                        const ExactPoint& Y,
+                                        const ExactPoint& Z) {
+                    return (Y[u0] - X[u0]) * (Z[u1] - X[u1]) - (Y[u1] - X[u1]) * (Z[u0] - X[u0]);
+                };
+                const int s_area = cross2(A, B, C).get_sign();
+                if (s_area == 0) return false;
+                const int s0 = cross2(A, B, P).get_sign();
+                const int s1c = cross2(B, C, P).get_sign();
+                const int s2c = cross2(C, A, P).get_sign();
+                return (s0 == 0 || s0 == s_area) && (s1c == 0 || s1c == s_area) &&
+                       (s2c == 0 || s2c == s_area);
+            };
+            std::vector<size_t> matched;
+            for (size_t u = 0; u < out_pos.size(); ++u) {
+                if (!is_deg1[u]) continue;
+                const Eigen::Vector3d& pd = out.vertices[u].position;
+                matched.clear();
+                for (size_t sbi = 0; sbi < sboxes.size(); ++sbi) {
+                    const auto& tb = sboxes[sbi];
+                    if (pd[0] < tb.lo[0] || pd[0] > tb.hi[0] || pd[1] < tb.lo[1] ||
+                        pd[1] > tb.hi[1] || pd[2] < tb.lo[2] || pd[2] > tb.hi[2]) {
+                        continue;
+                    }
+                    if (point_on_tri_exact(out_pos[u], tb.f)) matched.push_back(sbi);
+                }
+                if (matched.empty()) continue;
+                bool all_on = true;
+                for (const size_t sbi : matched) {
+                    if (!point_on_tri_exact(emit_pos[u], sboxes[sbi].f)) {
+                        all_on = false;
+                        break;
+                    }
+                }
+                if (!all_on) {
+                    out.vertices[u].exact = std::make_shared<const ExactPoint>(out_pos[u]);
+                    emit_pos[u] = out_pos[u];
+                    for (int d = 0; d < 3; ++d) rem[u][d] = Rat(0.);
+                    u_exact[u] = 1;
+                    refresh_rem_meta(u);
+                }
+            }
+        }
     }
     // Stage 0 (when certify is enabled): every emitted vertex with further terms (a non-zero
     // residual past them) must map back, by the inverse volume map, to within source_accuracy *

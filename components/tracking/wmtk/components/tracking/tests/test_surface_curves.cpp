@@ -773,3 +773,40 @@ TEST_CASE("surface-curves-through-thin-embed", "[tracking][curves][dd]")
     CHECK((sliver_back[0][0][0].bary[0] - in_sliver[0].bary[0]).norm() < 1e-12);
     CHECK((sliver_back[0][0][0].bary[1] - in_sliver[0].bary[1]).norm() < 1e-12);
 }
+
+TEST_CASE("surface-curves-exact-distance-unnormalized-bary", "[surfaces][tracking]")
+{
+    // A segment with unnormalized barycentric coordinates at its second endpoint (sum = 0.5)
+    // crosses a split edge at t = 0.75. When the cut point maps back (sum = 1.0), exact_distance
+    // must compare dot * b.sum against ww * q.sum; omitting the weights treats t > 0.5 as past
+    // endpoint b and emits a spurious imprecise warning.
+    history::SurfaceHistory h;
+    h.vertices = {
+        Eigen::Vector3d(0.0, 0.0, 0.0),
+        Eigen::Vector3d(1.0, 0.0, 0.0),
+        Eigen::Vector3d(0.0, 1.0, 0.0),
+    };
+    h.vertex_alive = {1, 1, 1};
+    h.faces = {{0, 1, 2}};
+    h.face_alive = {1};
+    history::Edit split{history::EditKind::split_edge, {1, 2, 3}, {0, 1}, {}};
+    split.moves.push_back({3, Eigen::Vector3d(0.5, 0.5, 0.0), Eigen::Vector3d::Zero()});
+    h.edits.push_back(split);
+
+    tracking::SurfaceMapOptions opts;
+    opts.certify = true;
+    const tracking::SurfaceMap map(h, opts);
+
+    // a = (0.7, 0.1, 0) with sum 1.0; b = (0.3, 0.5, 0) with unnormalized sum 0.5.
+    // The split edge x = y cuts [a, b] at t = 0.75.
+    const tracking::SurfaceCurve curve = {tracking::SurfaceSegment{
+        0,
+        {Eigen::Vector3d(0.2, 0.7, 0.1), Eigen::Vector3d(0.1, 0.15, 0.25)}}};
+    tracking::MapWarnings w;
+    const auto out = map.curves_to_output({curve}, &w);
+    REQUIRE(out.size() == 1);
+    REQUIRE(out[0].size() == 1);
+    REQUIRE(out[0][0].size() == 2);
+    CHECK(w.imprecise == 0);
+    CHECK(w.total() == 0);
+}

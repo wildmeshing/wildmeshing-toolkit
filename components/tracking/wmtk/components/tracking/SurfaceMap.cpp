@@ -2882,7 +2882,8 @@ double exact_distance(const ExactPosition& q, const ExactPosition& a, const Exac
     const Dyadic dot = U[0] * W[0] + U[1] * W[1] + U[2] * W[2];
     const Dyadic ww = W[0] * W[0] + W[1] * W[1] + W[2] * W[2];
     if (ww.sign() == 0 || dot.sign() <= 0) return exact_difference(a, q).norm();
-    if ((dot - ww).sign() >= 0) return exact_difference(b, q).norm();
+    // (q - a) . (b - a) >= |b - a|^2  <=>  dot * sb >= ww * sq.
+    if ((dot * b.sum - ww * q.sum).sign() >= 0) return exact_difference(b, q).norm();
     // |U x W| / |W| = dist sa sq.
     const Dyadic c0 = U[1] * W[2] - U[2] * W[1], c1 = U[2] * W[0] - U[0] * W[2],
                  c2 = U[0] * W[1] - U[1] * W[0];
