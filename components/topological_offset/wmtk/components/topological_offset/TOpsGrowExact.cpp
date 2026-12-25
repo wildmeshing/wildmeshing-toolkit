@@ -504,6 +504,40 @@ bool InputComplex::below(const std::vector<Vector3r>& pts, const double c) const
     return false;
 }
 
+bool InputComplex::below_on_parts(const std::vector<Vector3r>& pts, const double c) const
+{
+    // The parts' vertices are midpoints taken in doubles. With u and M as at bound_error(): a
+    // vertex of pts is off by at most 2 u M per coordinate, and a midpoint 0.5 (a + b) by at most
+    // as much as a and b plus u M: the sum is at most 2 M, and halving it is exact up to
+    // underflow, which the last term of bound_error() covers. So after k <= 16 halvings a vertex,
+    // at most M, is off by (2 + k) u M, the sum in dist_ub() by (14 + k) u M <= 30 u M per
+    // coordinate, and the bound by (30 sqrt(3) + 28) u M, below the 128 u M of bound_error(). A
+    // part is settled only where dist_ub() < c, so only where this is sure.
+    std::array<Vector3d, 3> p;
+    for (int i = 0; i < 3; ++i) p[i] = to_d(pts[i]);
+    const double err = bound_error(std::max(m_near->M, coord_max(p.data(), 3)));
+    std::vector<int> near;
+    for (const int f : faces_within(pts, c))
+        if (m_near->maximal[f]) near.push_back(f);
+    const auto settled =
+        [&](const auto& self, const std::array<Vector3d, 3>& q, const int halvings) -> bool {
+        for (int& f : near) {
+            const SimplexD& S = m_near->s[f];
+            if (!std::all_of(q.begin(), q.end(), [&](const Vector3d& x) {
+                    return dist_ub(x, S, err) < c;
+                }))
+                continue;
+            std::swap(f, near[0]); // the next part is likely settled by the same simplex
+            return true;
+        }
+        if (halvings == 0) return false;
+        const Vector3d a = 0.5 * (q[0] + q[1]), b = 0.5 * (q[1] + q[2]), d = 0.5 * (q[2] + q[0]);
+        return self(self, {{a, b, d}}, halvings - 1) && self(self, {{q[0], a, d}}, halvings - 1) &&
+               self(self, {{a, q[1], b}}, halvings - 1) && self(self, {{d, b, q[2]}}, halvings - 1);
+    };
+    return settled(settled, p, 16);
+}
+
 Rational InputComplex::sq_dist(const Vector3r& p) const
 {
     bool any = false;
@@ -1570,6 +1604,28 @@ std::optional<Vector3r> triangle_reaches(
     const Rational& bound,
     const Rational& tau_p)
 {
+    const auto cb = bracket(bound);
+    const Rational zero(0), one(1);
+    const Part T{{{{zero, zero}}, {{one, zero}}, {{zero, one}}}, {a, b, c}};
+    // Where below_on_parts() settles T, f < bound on T, so (a) returns nothing, as each point it
+    // takes has f >= bound: (a) is not read. Why: 5 halvings settle 99.3 % of the calls
+    // (screw15_out, max_tol 5 tau, rounds 1 to 5: all but 4535 of 627709), but the others, only 42
+    // of them cuts, took 55.1 of the 59.0 s of all calls. This settles the other 4493 in 0.4 s;
+    // with 12 halvings in place of 16, 70 of them stay and take 2.4 s.
+    // ONE BEHAVIOUR DIFFERS from reading (a) at once: where (a) would throw, this may return
+    // nothing, the right answer, first.
+    //  - "sign at a real root not decided" (sign_at(), after 4000 halvings): there is no proof
+    //    that (a) cannot throw it on a T settled here. Never seen.
+    //  - "no coordinates separate the common points": (a) never throws it. The coefficient of Y^2
+    //    of a curve, c3 k^2 + c4 k + c5, is zero for at most 2 values of k: with c3 = c4 = c5 = 0,
+    //    q >= 0 is linear, so constant, and has no curve. Two curves with finitely many common
+    //    points have at most 4, complex ones included, and two of these have the same X = x - k y
+    //    for at most one k. So at most 2 + 2 + 6 = 10 of the 64 values of k fail.
+    //  - The throws of plane_min() need a q that is not convex or not bounded below, but q is a
+    //    squared distance; those of (b) need a point of T with f >= bound.
+    if (!on_parts_left(I, T, cb.first, 5, [](const Part&) { return true; }) ||
+        I.below_on_parts(T.p, cb.first))
+        return std::nullopt;
     const Vector3r u = sub(b, a), v = sub(c, a);
     const Rational c2 = bound * bound;
     Quad cq;
@@ -1611,7 +1667,6 @@ std::optional<Vector3r> triangle_reaches(
     // (a) on a part of T: a point P with f(P) = c that the proof of (a) names lies in a part that
     // is left, on two curves of faces at distance c from P, which the list for that part holds.
     std::optional<Vector3r> out;
-    const auto cb = bracket(bound);
     const auto exact = [&](const Part& S) {
         const auto faces = I.faces_within(S.p, cb.second);
         std::array<Lin, 3> in; // the part's barycentric coordinates, times one factor > 0
@@ -1676,13 +1731,7 @@ std::optional<Vector3r> triangle_reaches(
         }
         return false;
     };
-    const Rational zero(0), one(1);
-    on_parts_left(
-        I,
-        Part{{{{zero, zero}}, {{one, zero}}, {{zero, one}}}, {a, b, c}},
-        cb.first,
-        5,
-        exact);
+    on_parts_left(I, T, cb.first, 5, exact);
     return out;
 }
 

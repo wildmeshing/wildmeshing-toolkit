@@ -76,10 +76,11 @@ bool f_order_less(const Rational& f2a, int64_t a, const Rational& f2b, int64_t b
  * point outside them the nearest point of a tetrahedron lies on the boundary of their union, which
  * the triangles in one tetrahedron cover. So leaving them out changes no result.
  *
- * Certified bounds: faces_within(), upper_bound(), lower_bound() and below() read doubles, with
- * the rounding of every operation bounded (bound_error() in the .cpp). Each answers only what is
- * sure: a face they leave out, or a simplex they settle, is one that the exact test would leave out
- * or settle, so they change no result, only its cost.
+ * Certified bounds: faces_within(), upper_bound(), lower_bound(), below() and below_on_parts() read
+ * doubles, with the rounding of every operation bounded (bound_error() in the .cpp). Each answers
+ * only what is sure: a face they leave out, or a simplex they settle, is one that the exact test
+ * would leave out or settle, so they change no result, only its cost (but see triangle_reaches() in
+ * the .cpp for an exact test that throws).
  */
 class InputComplex
 {
@@ -120,6 +121,11 @@ public:
     /// largest value at pts, and for one of those nearest to the middle of the hull that value is
     /// below c. False decides nothing.
     bool below(const std::vector<Vector3r>& pts, double c) const;
+    /// True only if f < c at every point of the triangle pts, by the bound of below() on parts of it,
+    /// each with a simplex of its own: a part at whose vertices one simplex is closer than c is
+    /// settled, another is halved into 4 at its edge midpoints, up to 16 times. The parts cover the
+    /// triangle, so f < c on all of it once all are settled. False decides nothing.
+    bool below_on_parts(const std::vector<Vector3r>& pts, double c) const;
 
 private:
     struct Near;
@@ -267,6 +273,8 @@ std::optional<Vector3r> dip_on_triangle(
  * bound somewhere on T, the proof of (a) names a point P of T with f(P) = bound on two curves of
  * faces of I_0 at distance bound from P; P lies in a part that is left, and the faces within the
  * bound of this part hold both. So (a) is read on each part that is left, with these faces alone.
+ * If any is left, InputComplex::below_on_parts() is asked about T first; where it is true, nothing
+ * is returned and (a) is not read.
  *
  * (a): the points are the common points of two curves C_rho = {q_rho = bound^2} on the plane of
  * T, for the faces rho of I_0 with q_rho not constant and smaller than bound^2 somewhere on the
