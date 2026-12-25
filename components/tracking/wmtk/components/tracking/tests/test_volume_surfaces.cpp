@@ -1233,3 +1233,124 @@ TEST_CASE("volume-surfaces-capping-extreme-scales", "[volume_surfaces]")
         }
     }
 }
+
+TEST_CASE("volume-surfaces-shared-star-patch-side-check", "[volume_surfaces]")
+{
+    // A boundary vertex smooth whose pre-move star is not star-shaped while its post-move star is:
+    // VolumeMap::add() shares one StarPatch between Sb and Sa (p->Sb = p->Sa). The identity-region
+    // check in map_surfaces must still compare S2 against the second side's positions, rather than
+    // aliasing both sides to s1 via pointer equality and leaving moving triangles unmapped.
+    using namespace wmtk::history;
+
+    const std::vector<Eigen::Vector3d> vol_pos = {
+        {59.610534641455288, 11.150524861581856, 2.8932568787132995},
+        {60.316855940867171, 8.59793528713179, 3.5300106502405475},
+        {62.607780962516493, 6.2845609448164188, 4.0725495520606882},
+        {63.625697522587451, 9.5422586803431013, 4.9514566889430194},
+        {63.896516335657083, 7.5519258318365683, 4.367485505181433},
+        {65.166269900398035, 9.9706759859620853, 4.8846383129048085},
+        {63.254345592440622, 10.004707247502896, 2.9029127405855384},
+        {63.171701288610336, 14.028948612187829, 2.6617221065566739},
+        {62.309772478162408, 10.282114763979109, -0.095863266121927332},
+        {62.612850546262592, 10.069894943843149, 4.9270254258099078},
+        {63.132228279819678, 6.8639768008070101, 2.2841257181604711},
+        {62.473454042884768, 13.973091672012265, -0.080906376614366088},
+    };
+    const Eigen::Vector3d moved_pos(63.238451571600343, 10.033132594579877, 3.009713073211588);
+    const std::vector<uint64_t> vol_to_surf = {0, kNoVertex, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+
+    SurfaceHistory sh;
+    sh.vertices = {
+        vol_pos[0],
+        vol_pos[2],
+        vol_pos[3],
+        vol_pos[4],
+        vol_pos[5],
+        vol_pos[6],
+        vol_pos[7],
+        vol_pos[8],
+        vol_pos[9],
+        vol_pos[10],
+        vol_pos[11],
+    };
+    sh.faces = {
+        {0, 5, 6},
+        {5, 0, 8},
+        {1, 3, 2},
+        {1, 2, 5},
+        {1, 9, 3},
+        {1, 5, 8},
+        {2, 4, 5},
+        {4, 3, 5},
+        {3, 9, 5},
+        {5, 10, 6},
+        {9, 7, 5},
+        {5, 7, 10},
+    };
+    sh.vertex_alive.assign(sh.vertices.size(), 1);
+    sh.face_alive.assign(sh.faces.size(), 1);
+    Edit se;
+    se.kind = EditKind::move_vertices;
+    se.moves.push_back(VertexMove{5, moved_pos, Eigen::Vector3d::Zero()});
+    sh.edits.push_back(se);
+
+    VolumeHistory vh;
+    vh.regions = {{0}};
+    vh.surface = surface_key(sh);
+    VolumeEdit ve;
+    ve.op = VolumeOp::smooth;
+    ve.first_edit = 0;
+    ve.n_edits = 1;
+    ve.vertices = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+    ve.positions = vol_pos;
+    ve.surface_before = vol_to_surf;
+    ve.surface_after = vol_to_surf;
+    ve.moved = {{6, moved_pos}};
+    ve.tets = {
+        {{3, 5, 4, 6}},
+        {{2, 6, 3, 4}},
+        {{1, 6, 0, 9}},
+        {{2, 6, 1, 9}},
+        {{10, 6, 1, 2}},
+        {{2, 4, 10, 6}},
+        {{6, 0, 8, 1}},
+        {{0, 6, 11, 7}},
+        {{0, 6, 8, 11}},
+        {{1, 10, 8, 6}},
+    };
+    ve.regions.assign(ve.tets.size(), 0);
+    ve.op_vertices = {6};
+    vh.edits.push_back(ve);
+
+    VolumeMap vm(sh, vh);
+    vm.build_all();
+    const auto st_map = vm.stats();
+    REQUIRE(st_map.built == 1);
+    REQUIRE(st_map.failed == 0);
+    REQUIRE(st_map.real_pairs == 1);
+
+    // Triangle inside the moving star (outside the cap cones) that must move under
+    // surfaces_to_input.
+    VolumePoint p0, p1, p2;
+    p0.position = Eigen::Vector3d(63.188771628426352, 8.1526540313793543, 4.5657646384409745);
+    p1.position = Eigen::Vector3d(63.191172374106806, 8.156028246278364, 4.5719219658699899);
+    p2.position = Eigen::Vector3d(63.188763807794281, 8.1526512926356567, 4.5657401986127431);
+    const auto ref = vm.to_input({p0, p1, p2});
+    REQUIRE((ref[0].position - p0.position).norm() > 1e-4);
+
+    VolumeSurfaceMesh in;
+    in.vertices = {p0, p1, p2};
+    in.triangles.push_back({{{0, 1, 2}}, 0, VolumePoint::kAnyRegion});
+    VolumeSurfaceStats st;
+    const auto out = vm.surfaces_to_input(in, &st, true);
+    CHECK(st.ops_touched == 1);
+    CHECK(st.warnings() == 0);
+    REQUIRE(out.vertices.size() >= 3);
+    for (int i = 0; i < 3; ++i) {
+        double best = 1e30;
+        for (const auto& v : out.vertices) {
+            best = std::min(best, (v.position - ref[i].position).norm());
+        }
+        CHECK(best < 1e-12);
+    }
+}

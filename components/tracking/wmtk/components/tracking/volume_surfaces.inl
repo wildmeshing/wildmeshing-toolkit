@@ -3836,8 +3836,8 @@ VolumeSurfaceMesh VolumeMap::map_surfaces(
                 }
                 const StarPatch& S1 = forward ? *rp->Sb : *rp->Sa;
                 const StarPatch& S2 = forward ? *rp->Sa : *rp->Sb;
-                for (const StarPatch* S : {&S1, &S2}) {
-                    const int side = S == &S1 ? s1 : s2;
+                // Check each side explicitly: VolumeMap::add() may alias Sb and Sa to one patch.
+                for (const auto& [S, side] : {std::make_pair(&S1, s1), std::make_pair(&S2, s2)}) {
                     for (const Tet& t : S->tets()) {
                         for (const Vid v : t) {
                             if (v >= geo.Xq[side].size() ||
