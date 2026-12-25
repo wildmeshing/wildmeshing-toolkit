@@ -1354,3 +1354,143 @@ TEST_CASE("volume-surfaces-shared-star-patch-side-check", "[volume_surfaces]")
         CHECK(best < 1e-12);
     }
 }
+
+TEST_CASE("volume-surfaces-tilted-outer-boundary-exactness", "[volume_surfaces]")
+{
+    // Closed conforming 3-tet mesh on 6 vertices with a tilted outer boundary on x + y + z = 1:
+    //   Stationary Tet A1 (not in T2): (v0, v1, v5, v3) -> outer face (v1, v5, v3) on x+y+z=1
+    //   Stationary Tet A2 (not in T2): (v0, v5, v2, v3) -> outer face (v5, v2, v3) on x+y+z=1
+    //   Moving     Tet B  (in T2):     (v0, v5, v1, v4) -> face (v0, v5, v4) lies on x = y,
+    //                                  which cuts the tilted outer face outside Tet B (z > 0).
+    using namespace wmtk::history;
+
+    const std::vector<Eigen::Vector3d> vol_pos = {
+        {0.0, 0.0, 0.0},
+        {1.0, 0.0, 0.0},
+        {0.0, 1.0, 0.0},
+        {0.0, 0.0, 1.0},
+        {0.3, 0.1, -1.0},
+        {0.5, 0.5, 0.0},
+    };
+    const Eigen::Vector3d moved_v4(0.32, 0.12, -0.96);
+
+    SurfaceHistory sh;
+    sh.vertices = vol_pos;
+    sh.faces = {
+        {1, 5, 3},
+        {5, 2, 3},
+        {0, 3, 2},
+        {0, 1, 3},
+        {0, 2, 5},
+        {0, 5, 4},
+        {5, 1, 4},
+        {1, 0, 4},
+    };
+    sh.vertex_alive.assign(sh.vertices.size(), 1);
+    sh.face_alive.assign(sh.faces.size(), 1);
+    Edit se;
+    se.kind = EditKind::move_vertices;
+    se.moves.push_back(VertexMove{4, moved_v4, Eigen::Vector3d::Zero()});
+    sh.edits.push_back(se);
+
+    VolumeHistory vh;
+    vh.regions = {{0}};
+    vh.surface = surface_key(sh);
+    VolumeEdit ve;
+    ve.op = VolumeOp::smooth;
+    ve.first_edit = 0;
+    ve.n_edits = 1;
+    ve.vertices = {0, 5, 1, 4};
+    ve.positions = {vol_pos[0], vol_pos[5], vol_pos[1], vol_pos[4]};
+    ve.surface_before = {0, 5, 1, 4};
+    ve.surface_after = {0, 5, 1, 4};
+    ve.moved = {{3, moved_v4}};
+    ve.tets = {{{0, 1, 2, 3}}};
+    ve.regions = {0};
+    ve.op_vertices = {3};
+    vh.edits.push_back(ve);
+
+    VolumeMap vm(sh, vh);
+    vm.build_all();
+    REQUIRE(vm.stats().built == 1);
+    REQUIRE(vm.stats().failed == 0);
+
+    const auto check_tilted_coplanar = [](const VolumeSurfaceMesh& out, const size_t min_expected) {
+        size_t checked = 0;
+        for (const auto& v_out : out.vertices) {
+            if (v_out.position[2] < 0.245) continue;
+            ++checked;
+            ExactPoint q_out;
+            if (v_out.exact) {
+                q_out = *v_out.exact;
+            } else {
+                for (int d = 0; d < 3; ++d) {
+                    wmtk::Rational s(v_out.position[d]);
+                    for (const auto& t : v_out.tail) s = s + wmtk::Rational(t[d]);
+                    q_out[d] = s;
+                }
+            }
+            const wmtk::Rational residual = q_out[0] + q_out[1] + q_out[2] - wmtk::Rational(1);
+            CHECK(residual.get_sign() == 0);
+        }
+        CHECK(checked >= min_expected);
+    };
+
+    SECTION("capping keeps exact coordinates outside T2 on a tilted boundary")
+    {
+        // Exact point p1 on x+y+z = 1 (x < y, z > 0) with > 20 GMP limbs so clipping against
+        // Tet B's face plane x = y creates a > 20 limb cut vertex outside Tet B.
+        wmtk::Rational p_pow(1);
+        for (int i = 0; i < 500; ++i) p_pow = p_pow * wmtk::Rational(3);
+        wmtk::Rational q_pow(1);
+        for (int i = 0; i < 350; ++i) q_pow = q_pow * wmtk::Rational(5);
+        const wmtk::Rational x1 = wmtk::Rational(1) / wmtk::Rational(8) + wmtk::Rational(1) / p_pow;
+        const wmtk::Rational y1 = wmtk::Rational(5) / wmtk::Rational(8) + wmtk::Rational(1) / q_pow;
+        const wmtk::Rational z1 = wmtk::Rational(1) - x1 - y1;
+        REQUIRE(x1 + y1 + z1 == wmtk::Rational(1));
+        REQUIRE(mpz_size(mpq_numref(z1.value)) + mpz_size(mpq_denref(z1.value)) > 20);
+
+        VolumePoint p0, p1, p2;
+        p0.position = Eigen::Vector3d(0.55, 0.05, -0.05);
+        p1.exact = std::make_shared<ExactPoint>(ExactPoint{{x1, y1, z1}});
+        p1.position = Eigen::Vector3d(x1.to_double(), y1.to_double(), z1.to_double());
+        p2.position = Eigen::Vector3d(0.625, 0.125, 0.25);
+
+        VolumeSurfaceMesh in;
+        in.vertices = {p0, p1, p2};
+        in.triangles.push_back({{{0, 1, 2}}, 0, VolumePoint::kAnyRegion});
+
+        VolumeSurfaceStats st;
+        const auto out = vm.surfaces_to_output(in, &st, true);
+        CHECK(st.ops_touched == 1);
+        CHECK(st.capping_candidates >= 1);
+        CHECK(st.warnings() == 0);
+        check_tilted_coplanar(out, 3);
+    }
+
+    SECTION("emission keeps exact coordinates on a tilted boundary without capping")
+    {
+        // Short-limb non-dyadic point on x+y+z = 1: bit-length capping does not fire, so only
+        // output emission is tested.
+        const wmtk::Rational x1 = wmtk::Rational(1) / wmtk::Rational(6);
+        const wmtk::Rational y1 = wmtk::Rational(1) / wmtk::Rational(2);
+        const wmtk::Rational z1 = wmtk::Rational(1) / wmtk::Rational(3);
+
+        VolumePoint p0, p1, p2;
+        p0.position = Eigen::Vector3d(0.55, 0.05, -0.05);
+        p1.exact = std::make_shared<ExactPoint>(ExactPoint{{x1, y1, z1}});
+        p1.position = Eigen::Vector3d(x1.to_double(), y1.to_double(), z1.to_double());
+        p2.position = Eigen::Vector3d(0.625, 0.125, 0.25);
+
+        VolumeSurfaceMesh in;
+        in.vertices = {p0, p1, p2};
+        in.triangles.push_back({{{0, 1, 2}}, 0, VolumePoint::kAnyRegion});
+
+        VolumeSurfaceStats st;
+        const auto out = vm.surfaces_to_output(in, &st, true);
+        CHECK(st.ops_touched == 1);
+        CHECK(st.capping_candidates == 0);
+        CHECK(st.warnings() == 0);
+        check_tilted_coplanar(out, 2);
+    }
+}
