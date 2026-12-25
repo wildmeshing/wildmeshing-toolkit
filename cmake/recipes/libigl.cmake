@@ -4,29 +4,20 @@ endif()
 
 message(STATUS "Third-party: creating target 'igl::core'")
 
-
-# aeeea9b4 is polyfem's pin, so a build with both has one libigl. It split
-# igl/predicates/predicates.h into one header per predicate, and ipc-toolkit (src/ipc/ipc.cpp,
-# src/ipc/geometry/intersection.cpp) still includes predicates.h: the patch puts back a
-# predicates.h that includes the split headers. It is polyfem's
-# cmake/patches/igl_predicates_compat.patch, verbatim.
-#
-# With WMTK_WITH_POLYFEM, polyfem's own libigl patches instead (they include the same
-# predicates.h), read from polyfem's sources: with hypre on (recipes/polysolve.cmake), Shewchuk's
-# predicates.h, vendored under another name, no longer clashes with hypre's, and the SVD preamble
-# compiles on Linux.
-if(WMTK_WITH_POLYFEM)
-    include(polyfem_source)
-    file(GLOB WMTK_LIBIGL_PATCHES "${polyfem_SOURCE_DIR}/cmake/patches/igl_*.patch")
-else()
-    set(WMTK_LIBIGL_PATCHES "${CMAKE_CURRENT_LIST_DIR}/../patches/igl_predicates_compat.patch")
-endif()
+# libigl main (b2f437c6) plus the two fixes that let this build use it unpatched:
+#   - libigl#2614: igl::parallel_for keeps a pool of threads since 2.6.4, and a process forked
+#     after its first use hung in the next parallel loop. Python's multiprocessing forks by
+#     default on Linux before 3.14: qslim hung in such a worker.
+#   - libigl#2615: libigl includes Shewchuk's predicates as <libigl_predicates.h>. As
+#     <predicates.h> it could find hypre's header of that name, which WMTK_WITH_POLYFEM has on
+#     the include path (recipes/polysolve.cmake turns hypre on there).
+# polyfem pins its own libigl, but its include(libigl) finds this recipe, so a build with both
+# has one libigl, this one.
 include(FetchContent)
 CPMAddPackage(
     libigl
     GIT_REPOSITORY https://github.com/libigl/libigl.git
-    GIT_TAG aeeea9b416a5b5474cb9d12c07ff1238a4c83ba1
-    PATCHES ${WMTK_LIBIGL_PATCHES}
+    GIT_TAG 14a0b6a87c4ae82c2ea0f3a9919e67d20a231f09
     OPTIONS
         # ipc-toolkit (and polyfem) link igl::predicates. This line read `LIBIGL_PREDICATES OFF`,
         # unquoted, which CPM takes as two options, LIBIGL_PREDICATES and OFF, each set ON: the
