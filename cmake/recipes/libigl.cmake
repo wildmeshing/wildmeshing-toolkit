@@ -4,7 +4,7 @@ endif()
 
 message(STATUS "Third-party: creating target 'igl::core'")
 
-# libigl main (b2f437c6) plus the two fixes that let this build use it unpatched:
+# libigl main, with the two fixes that let this build use it unpatched:
 #   - libigl#2614: igl::parallel_for keeps a pool of threads since 2.6.4, and a process forked
 #     after its first use hung in the next parallel loop. Python's multiprocessing forks by
 #     default on Linux before 3.14: qslim hung in such a worker.
@@ -17,7 +17,7 @@ include(FetchContent)
 CPMAddPackage(
     libigl
     GIT_REPOSITORY https://github.com/libigl/libigl.git
-    GIT_TAG 14a0b6a87c4ae82c2ea0f3a9919e67d20a231f09
+    GIT_TAG 6ef11ac680bb75910698443206ef8de21899f03d
     OPTIONS
         # ipc-toolkit (and polyfem) link igl::predicates. This line read `LIBIGL_PREDICATES OFF`,
         # unquoted, which CPM takes as two options, LIBIGL_PREDICATES and OFF, each set ON: the

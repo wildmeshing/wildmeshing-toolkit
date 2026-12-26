@@ -1,7 +1,7 @@
 # IPC Toolkit (https://github.com/ipc-sim/ipc-toolkit)
 # License: MIT
 #
-# Upstream main (253aecad) plus ipc-toolkit#333, which includes libigl's predicates by the headers
+# Upstream main (f6df0203, ipc-toolkit#333), which includes libigl's predicates by the headers
 # current libigl has. polyfem pins its own ipc, but its include(ipc_toolkit) finds this recipe, so
 # a build with both has one ipc. The esp work wmtk used to take from the wildmeshing mirror of
 # fsichetti/ipc-toolkit@upstream-merge (626e27e1) is upstream as "Extremum Sum Potential (#259)",
@@ -39,7 +39,7 @@ include(CPM)
 CPMAddPackage(
     NAME ipc_toolkit
     GITHUB_REPOSITORY ipc-sim/ipc-toolkit
-    GIT_TAG d06fc84bb4d4b5a200c5b2100c8ed6313cbf8790
+    GIT_TAG f6df02035036629f4b7a526e577fdc25c1d29a94
     OPTIONS
     "IPC_TOOLKIT_BUILD_TESTS OFF"
     "IPC_TOOLKIT_BUILD_PYTHON OFF"
