@@ -100,9 +100,11 @@ CPMAddPackage(
     # simplification of a dense surface -- and skips the prisms whose box misses an LPI point,
     # bounded from the indirect predicates' interval lambdas, before testing the point exactly.
     # Every answer unchanged.
+    #
+    # And PR #19, which follows VolumeRemesher #46 onto NFG 5ea6b9f. Identical NFG pins again.
     GITHUB_REPOSITORY wildmeshing/fast-envelope
     # main. A commit rather than a branch name, so the build stays reproducible.
-    GIT_TAG 268940caa3f2cf1162eadb011ab307f4322b66d8
+    GIT_TAG 8b9512625805325d257a66168e99782bfab86eea
     OPTIONS
     "FAST_ENVELOPE_WITH_UNIT_TESTS OFF"
 )

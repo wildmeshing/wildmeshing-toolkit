@@ -8,6 +8,6 @@ include(CPM)
 CPMAddPackage(
     NAME polyfem
     GITHUB_REPOSITORY polyfem/polyfem
-    GIT_TAG aa17c219c3366429573d400efcbcfdabe06245cd
+    GIT_TAG 2896b4a384a6fde0fac5183c9bae4dcd8e22e8a6
     DOWNLOAD_ONLY YES
 )

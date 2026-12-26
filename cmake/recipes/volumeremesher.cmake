@@ -197,11 +197,17 @@ message(STATUS "Third-party: creating target 'VolumeRemesher::VolumeRemesher'")
 # moves (its points lose their forcing triangles: 7270 -> 7319 vertices, Hausdorff 0.0018 ->
 # 0.0014, every vertex rounded, Euler characteristic 2), and tetwild_crown and tetwild_octocat,
 # on 10 threads, differ from run to run anyway.
+#
+# Then #46: NFG moves to upstream 5ea6b9f, for tight (recipes/tight.cmake). It is aeec975 plus
+# MarcoAttene/NFG#8: bigrational::get_d() keeps the sign of a value too large for a double and
+# returns a subnormal or zero, not an infinity, for one too small. Only tight and VolumeRemesher's
+# round_vertices option, which is not used here, call it. fast-envelope #19 pins the same NFG
+# (fenvelope.cmake).
 include(CPM)
 CPMAddPackage(
     NAME VolumeRemesher
     GITHUB_REPOSITORY wildmeshing/VolumeRemesher
-    GIT_TAG c10f9170af61d3b0bde27e19b8008154368eaed1
+    GIT_TAG 959a84085d53210b37e8de684154d661b83cfb8e
     OPTIONS
     "VOLUMEREMESHER_BUILD_TESTS OFF"
 )
