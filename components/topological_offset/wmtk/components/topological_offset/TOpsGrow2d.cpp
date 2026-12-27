@@ -3670,7 +3670,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             // empty" (main.tex, Implementation). Q1 is taken by the queue key, a vertex off the
             // front dropped. thm:round-ends proves that a round ends (d <= 3); more than 100 x the
             // vertex slots taken from Q1 in one round contradicts it and throws.
-            size_t q1_pops = 0, r2_passes = 0;
+            size_t q1_pops = 0;
             // Growth takes a front vertex, from either queue or in a sweep of max_tol cuts, only if
             // it is not on the level set (within tau) or a front edge at it is past max_tol; during
             // a trial, only one of the trial's. As 3D's.
@@ -3682,6 +3682,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                     if (kc_wide && s < kc_v0) kc_took.insert(s);
                     return true;
                 }
+                // The pass from I takes only vertices off the level set, as 3D's.
+                if (kc_buf) return false;
                 for (const size_t x : link(s))
                     if (front_edge(s, x) && cr_test(ekey(s, x)).rule > 1) return true;
                 return false;
@@ -3716,100 +3718,57 @@ void TopoOffsetTriMesh::t_ops_grow()
             // take that can be done goes before any restoring (Uday 12-13; measured: round 1,
             // takes 137 and 138 left vertices that could take without restoring while the
             // restoring takes went on).
-            size_t r1_passes = 0, n_restored = 0, n_nothing = 0;
-            std::string per_r1 = "-";
+            size_t n_nothing = 0;
             {
                 // The Q1 / Q2 passes, until both queues are empty.
-                const auto swp_passes = [&](const bool swp_first) {
+                const auto swp_passes = [&]() {
                     drain();
-                    // The changed round (Uday 12-24): "Q1 empty: take each front vertex s of Q2: a
-                    // gap cut if the pre-condition still fails, then the operation if it holds,
-                    // then L3. When all are taken, back to L2"; "the round ends when Q1 is empty
-                    // and Q2 holds no front vertex". A vertex may be taken from Q2 more than once
-                    // in a round: after a gap cut at s, L3 puts s in Q1 again and L2 puts it in Q2
-                    // if the pre-condition still fails, so the gap cut is repeated at s until every
-                    // simplex that breaks the pre-condition at s is smaller than l. No cap: at one
-                    // vertex the gap cuts stop after at most
+                    // While Q2 holds a front vertex, one is taken and Q1 is emptied again. A vertex
+                    // may be taken from Q2 more than once in a round: after a gap cut at s, s goes
+                    // in Q1 again, and from there in Q2 if the pre-condition still fails, so the
+                    // gap cut is repeated at s until every simplex that breaks the pre-condition at
+                    // s is smaller than l. No cap: at one vertex the gap cuts stop after at most
                     // 1 + log2(longest edge at s / l), because each gap cut splits the edges at s before
                     // the others. Why: with at most one gap cut per vertex in a round, a remeshing
                     // without a rule on Psi can undo that gap cut in every round (a 2D example: one
                     // gap cut at s, three collapses give back the same state), and no round ends
                     // with no gap cut due. take(TAKE_RESTORED) checks again, makes the gap cut if
                     // the pre-condition still fails, and the operation if it then holds.
-                    const auto restorable = [&](const size_t s) { return on_front(s); };
-                    const auto any_restorable = [&]() {
-                        for (const Key& q : queue2)
-                            if (restorable(q.second)) return true;
-                        return false;
-                    };
-                    if (swp_first) {
-                        r1_passes = 1;
-                        per_r1 = fmt::format("{}/{}", st.n_claimed, st.cuts);
-                    } else
-                        ++r1_passes;
                     logger().info(
                         "\t[grow] round {} R1 pass 1: claims {}, cuts {}; queue2 {}",
                         round,
                         st.n_claimed,
                         st.cuts,
                         queue2.size());
-                    while (!stopped && any_restorable()) {
-                        ++r2_passes;
-                        const size_t q2_size = queue2.size(), restored0 = n_restored,
-                                     nothing0 = n_nothing, claimed0 = st.n_claimed,
-                                     splits00 = st.splits();
-                        const std::vector<Key> q2(queue2.begin(), queue2.end());
-                        for (const Key& q : q2) {
-                            if (stopped) break;
-                            const size_t s = q.second;
-                            if (!queue2.count(q) || !restorable(s)) continue;
-                            queue2.erase(q);
-                            if (!qr_takes(s)) continue;
-                            ++q2_takes;
-                            ++n_restored;
-                            claimed_vs.clear();
-                            const size_t splits0 = st.splits(), passes0 = st.passes;
-                            if (!gap_cuts_at.count(s)) {
-                                double longest = 0;
-                                for (const size_t x : link(s))
-                                    longest = std::max(longest, (P(x) - P(s)).norm());
-                                gap_cuts_at[s] = {0, longest};
-                            }
-                            note_pre(s);
-                            od_queue = "Q2", od_op = batches + 1, od_s = long(s);
-                            take(s, st, TAKE_RESTORED, claimed_vs);
-                            gap_cuts_at[s].first += st.passes - passes0;
-                            n_nothing += claimed_vs.empty() && st.splits() == splits0;
-                            after_take(s, splits0);
+                    // Q2, one vertex at a time, the first by the queue key, and only while Q1 is
+                    // empty (Uday 12-27): so a gap cut is made only where no front vertex can
+                    // claim.
+                    while (!stopped && !queue2.empty()) {
+                        const size_t s = queue2.begin()->second;
+                        queue2.erase(queue2.begin());
+                        if (!on_front(s) || !qr_takes(s)) continue;
+                        ++q2_takes;
+                        claimed_vs.clear();
+                        const size_t splits0 = st.splits(), passes0 = st.passes;
+                        if (!gap_cuts_at.count(s)) {
+                            double longest = 0;
+                            for (const size_t x : link(s))
+                                longest = std::max(longest, (P(x) - P(s)).norm());
+                            gap_cuts_at[s] = {0, longest};
                         }
-                        logger().info(
-                            "\t[grow] round {} R2 pass {}: queue2 {}, taken {} (changed nothing "
-                            "{}), "
-                            "splits {}, claims {}",
-                            round,
-                            r2_passes,
-                            q2_size,
-                            n_restored - restored0,
-                            n_nothing - nothing0,
-                            st.splits() - splits00,
-                            st.n_claimed - claimed0);
-                        const size_t c0 = st.n_claimed, k0 = st.cuts;
+                        note_pre(s);
+                        od_queue = "Q2", od_op = batches + 1, od_s = long(s);
+                        take(s, st, TAKE_RESTORED, claimed_vs);
+                        gap_cuts_at[s].first += st.passes - passes0;
+                        n_nothing += claimed_vs.empty() && st.splits() == splits0;
+                        after_take(s, splits0);
                         drain();
-                        ++r1_passes;
-                        per_r1 += fmt::format(", {}/{}", st.n_claimed - c0, st.cuts - k0);
-                        logger().info(
-                            "\t[grow] round {} R1 pass {}: claims {}, cuts {}; queue2 {}",
-                            round,
-                            r1_passes,
-                            st.n_claimed - c0,
-                            st.cuts - k0,
-                            queue2.size());
                     }
                 };
                 const bool first = redo_first;
                 const auto first_pass = [&]() {
                     if (!first) queue1.clear();
-                    swp_passes(true);
+                    swp_passes();
                 };
                 redo_vs.clear();
                 if (!first) first_pass();
@@ -4201,7 +4160,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                                     kc_wide = att == 1;
                                     kc_took = {v};
                                     queue1.insert(key(v));
-                                    swp_passes(false);
+                                    swp_passes();
                                     kc_wide = false;
                                     const bool ok = kc_end();
                                     kc_s = -1;
@@ -4299,7 +4258,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                         ++sw_n[sw_c];
                         if (on_front(m)) sw_q += queue1.insert(key(m)).second;
                         const size_t b0 = batches; // Growth at the cut just made
-                        swp_passes(false);
+                        swp_passes();
                         sw_ops += batches - b0;
                         if (kc_end()) continue;
                         --sw_n[sw_c];
@@ -4439,14 +4398,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 read_or(left.size()));
             cr_r = CrRound();
             logger().info(
-                "\t[grow] round {}: R1 passes {} (claims/metric cuts "
-                "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
-                "held on re-check 0",
+                "\t[grow] round {}: vertices taken from Q2 {} (changed nothing {})",
                 round,
-                r1_passes,
-                per_r1,
-                r2_passes,
-                n_restored,
+                q2_takes,
                 n_nothing);
             logger().info("\t[grow] round {}: R1 takes skipped, closed star unchanged 0", round);
             queue1.clear();

@@ -4933,7 +4933,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             // empty" (main.tex, Implementation). Q1 is taken by the queue key, a vertex off the
             // front dropped. thm:round-ends proves that a round ends (d <= 3); more than 100 x the
             // vertex slots taken from Q1 in one round contradicts it and throws.
-            size_t q1_pops = 0, r2_passes = 0;
+            size_t q1_pops = 0;
             // Growth takes a front vertex, from either queue or in a sweep of max_tol cuts, only if
             // it is not on the level set (within tau) or a front edge or triangle at it is past
             // max_tol; during a trial, only one of the trial's.
@@ -4949,6 +4949,12 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (kc_wide && s < kc_v0) kc_took.insert(s);
                     return true;
                 }
+                // The pass from I takes only vertices off the level set (Uday 12-26: "bring the
+                // front to the tol ... and then handle max_tol"). Why: a vertex on the level set
+                // taken for a dip past max_tol gets gap cuts and no cut of its own, and the slits
+                // they make close only through folds (p025_piece07_in: 92 folds after the pass, 12
+                // so).
+                if (kc_buf) return false;
                 for (const F3& f : front_faces_at(s)) {
                     if (cu_tri(f).rule > 1) return true;
                     for (const E2& e : edges_of_face(f))
@@ -4980,19 +4986,17 @@ void TopoOffsetTetMesh::t_ops_grow()
                     q2_pushed.insert(s);
                 }
             };
-            size_t r1_passes = 0, n_restored = 0, n_nothing = 0;
-            std::string per_r1 = "-";
+            size_t n_nothing = 0;
             {
                 // The Q1 / Q2 passes, until both queues are empty.
-                const auto swp_passes = [&](const bool swp_first) {
+                const auto swp_passes = [&]() {
                     drain_q1();
                     // The round order (Uday 12-16, both dimensions): the drain above is the round's
-                    // first R1, over the whole front. While a vertex of queue2 is restorable (on
-                    // the front), R2 takes each restorable vertex of queue2 once and R1 runs again
-                    // over the whole front. Then the exit test, read where each part is certified
-                    // (Uday 12-24): its conditions on Growth's work, settle_mark's tests on the
-                    // front (G: every front vertex within tau of delta or exempt, no tested point
-                    // past max_tol, no gap cut due), on the state after the Growth phase; its
+                    // first R1, over the whole front. While Q2 holds a front vertex, one is taken
+                    // and Q1 is emptied again. Then the exit test, read where each part is
+                    // certified (Uday 12-24): its conditions on Growth's work, settle_mark's tests
+                    // on the front (G: every front vertex within tau of delta or exempt, no tested
+                    // point past max_tol, no gap cut due), on the state after the Growth phase; its
                     // quality clause (every tet has AMIPS <= stop_energy) on the mesh after R3,
                     // which runs in every round. The loop stops after the first round with both.
                     // The test does not ask that the round's growth was quiet (claimed, cut and
@@ -5010,19 +5014,14 @@ void TopoOffsetTetMesh::t_ops_grow()
                     // can end up to eps above where G read it. The quality is the result's.
                     // MEASURED (remesh_minimal, 18 runs, the front fixed in R3): 14 converge,
                     // against 11 with the whole test read before R3 (and R3 skipped in the last
-                    // round, as from 12-17) and 13 with it read again after R3; none lost. Why R2
-                    // and R1 alternate until nothing is restorable, whether or not the last R1
-                    // claimed: MEASURED (r1a, R2 only after an R1 that claimed nothing), the R1
-                    // after R2 usually claims (the restored vertex takes), so R3 runs and the
-                    // vertices the gap cut made wait a round: one halving per round (wall 3
-                    // -> 26 rounds; r10_sphere_convex_d_in and r2_sphere_convex_c capped at 30).
-                    // The changed round (Uday 12-24): "Q1 empty: take each front vertex s of Q2: a
-                    // gap cut if the pre-condition still fails, then the operation if it holds,
-                    // then L3. When all are taken, back to L2"; "the round ends when Q1 is empty
-                    // and Q2 holds no front vertex". A vertex may be taken from Q2 more than once
-                    // in a round: after a gap cut at s, L3 puts s in Q1 again and L2 puts it in Q2
-                    // if the pre-condition still fails, so the gap cut is repeated at s until every
-                    // simplex that breaks the pre-condition at s is smaller than l. No cap: at one
+                    // round, as from 12-17) and 13 with it read again after R3; none lost. Why
+                    // until Q2 holds no front vertex: MEASURED (r1a, Q2 left at the first claim),
+                    // R3 runs and the vertices the gap cut made wait a round: one halving per round
+                    // (wall 3 -> 26 rounds; r10_sphere_convex_d_in and r2_sphere_convex_c capped at
+                    // 30). A vertex may be taken from Q2 more than once in a round: after a gap cut
+                    // at s, s goes in Q1 again, and from there in Q2 if the pre-condition still
+                    // fails, so the gap cut is repeated at s until every simplex
+                    // that breaks the pre-condition at s is smaller than l. No cap: at one
                     // vertex the gap cuts stop after at most
                     // 1 + log2(longest edge at s / l), because each gap cut splits the edges at s before
                     // the others. Why: with at most one gap cut per vertex in a round, a remeshing
@@ -5030,17 +5029,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     // gap cut at s, three collapses give back the same state), and no round ends
                     // with no gap cut due. take(TAKE_RESTORED) checks again, makes the gap cut if
                     // the pre-condition still fails, and the operation if it then holds.
-                    const auto restorable = [&](const size_t s) { return on_front(s); };
-                    const auto any_restorable = [&]() {
-                        for (const Key& q : queue2)
-                            if (restorable(q.second)) return true;
-                        return false;
-                    };
-                    if (swp_first) {
-                        r1_passes = 1;
-                        per_r1 = fmt::format("{}/{}", st.n_claimed, st.cuts);
-                    } else
-                        ++r1_passes;
                     logger().info(
                         "\t[grow] round {} R1 pass 1 over the whole front: "
                         "claims {}, metric cuts {}; queue2 {}",
@@ -5048,65 +5036,36 @@ void TopoOffsetTetMesh::t_ops_grow()
                         st.n_claimed,
                         st.cuts,
                         queue2.size());
-                    while (!stopped && any_restorable()) {
-                        // R2: each restorable vertex of queue2 once.
-                        ++r2_passes;
-                        const size_t q2_size = queue2.size(), restored0 = n_restored,
-                                     nothing0 = n_nothing, claimed0 = st.n_claimed,
-                                     splits00 = st.splits();
-                        const std::vector<Key> q2(queue2.begin(), queue2.end());
-                        for (const Key& q : q2) {
-                            if (stopped) break;
-                            const size_t s = q.second;
-                            if (!queue2.count(q) || !restorable(s)) continue;
-                            queue2.erase(q);
-                            if (!qr_takes(s)) continue;
-                            ++q2_takes;
-                            ++n_restored;
-                            claimed_vs.clear();
-                            const size_t splits0 = st.splits(), passes0 = st.passes;
-                            if (!gap_cuts_at.count(s)) {
-                                double longest = 0;
-                                for (const size_t x : get_one_ring_vids_for_vertex(s))
-                                    longest = std::max(longest, (P(x) - P(s)).norm());
-                                gap_cuts_at[s] = {0, longest};
-                            }
-                            note_pre(s);
-                            take(s, st, TAKE_RESTORED, claimed_vs);
-                            gap_cuts_at[s].first += st.passes - passes0;
-                            n_nothing += claimed_vs.empty() && st.splits() == splits0;
-                            if (!claimed_vs.empty() || st.splits() != splits0)
-                                od_ev("Q2", batches + 1, long(s), "operation");
-                            after_take(s, splits0);
+                    // Q2, one vertex at a time, the first by the queue key, and only while Q1 is
+                    // empty (Uday 12-27): so a gap cut is made only where no front vertex can
+                    // claim.
+                    while (!stopped && !queue2.empty()) {
+                        const size_t s = queue2.begin()->second;
+                        queue2.erase(queue2.begin());
+                        if (!on_front(s) || !qr_takes(s)) continue;
+                        ++q2_takes;
+                        claimed_vs.clear();
+                        const size_t splits0 = st.splits(), passes0 = st.passes;
+                        if (!gap_cuts_at.count(s)) {
+                            double longest = 0;
+                            for (const size_t x : get_one_ring_vids_for_vertex(s))
+                                longest = std::max(longest, (P(x) - P(s)).norm());
+                            gap_cuts_at[s] = {0, longest};
                         }
-                        logger().info(
-                            "\t[grow] round {} R2 pass {}: queue2 {}, taken {} (changed nothing "
-                            "{}), "
-                            "splits {}, claims {}",
-                            round,
-                            r2_passes,
-                            q2_size,
-                            n_restored - restored0,
-                            n_nothing - nothing0,
-                            st.splits() - splits00,
-                            st.n_claimed - claimed0);
-                        const size_t c0 = st.n_claimed, k0 = st.cuts;
+                        note_pre(s);
+                        take(s, st, TAKE_RESTORED, claimed_vs);
+                        gap_cuts_at[s].first += st.passes - passes0;
+                        n_nothing += claimed_vs.empty() && st.splits() == splits0;
+                        if (!claimed_vs.empty() || st.splits() != splits0)
+                            od_ev("Q2", batches + 1, long(s), "operation");
+                        after_take(s, splits0);
                         drain_q1();
-                        ++r1_passes;
-                        per_r1 += fmt::format(", {}/{}", st.n_claimed - c0, st.cuts - k0);
-                        logger().info(
-                            "\t[grow] round {} R1 pass {}: claims {}, cuts {}; queue2 {}",
-                            round,
-                            r1_passes,
-                            st.n_claimed - c0,
-                            st.cuts - k0,
-                            queue2.size());
                     }
                 };
                 const bool first = redo_first;
                 const auto first_pass = [&]() {
                     if (!first) queue1.clear();
-                    swp_passes(true);
+                    swp_passes();
                 };
                 redo_vs.clear();
                 if (!first) first_pass();
@@ -5538,7 +5497,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                                     kc_wide = att == 1;
                                     kc_took = {v};
                                     queue1.insert(key(v));
-                                    swp_passes(false);
+                                    swp_passes();
                                     kc_wide = false;
                                     const bool ok = kc_end();
                                     kc_s = -1;
@@ -5623,7 +5582,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         if (stopped) return;
                         if (on_front(m)) n_put += queue1.insert(key(m)).second;
                         const size_t b0 = batches;
-                        swp_passes(false);
+                        swp_passes();
                         ops1 += batches - b0;
                     };
                     const auto& len = kc_far;
@@ -5769,14 +5728,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             }
             // st starts the round at 0: its claims and cuts are the round's.
             logger().info(
-                "\t[grow] round {}: R1 passes {} (claims/metric cuts "
-                "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
-                "held on re-check 0",
+                "\t[grow] round {}: vertices taken from Q2 {} (changed nothing {})",
                 round,
-                r1_passes,
-                per_r1,
-                r2_passes,
-                n_restored,
+                q2_takes,
                 n_nothing);
             logger().info("\t[grow] round {}: R1 takes skipped, closed star unchanged 0", round);
             queue1.clear();
