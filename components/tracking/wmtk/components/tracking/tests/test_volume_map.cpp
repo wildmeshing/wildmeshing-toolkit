@@ -1754,3 +1754,105 @@ TEST_CASE("volume-spherical-fallback", "[volume_map]")
     CHECK(S->sees_all(*c));
     CHECK((*Q)[0] == P[0]); // the apex stays
 }
+
+TEST_CASE("volume-map-preserves-more-than-four-tail-terms", "[volume_map]")
+{
+    // Three smooth operations:
+    //   1) tet A squashes v3 in z by 2^-260;
+    //   2) tet A lifts v1=(3,0,0) to (3,0,1), mapping p=(1, 0.25, 0.25) to (1, 0.25, 1/3 + 2^-262)
+    //      which needs >= 6 tail terms to retain the 2^-262 component;
+    //   3) an enclosing tet B with side length 6 moves its apex slightly, so inside B the point's
+    //      z-barycentric coordinate is 2/9 + 2^-262/6 (non-dyadic).
+    // On to_input(), capping starting precision to 4 tail terms (K = 5 doubles) rounds that
+    // barycentric coordinate to ~265 bits after op 3, losing the 2^-262 offset before op 1
+    // expands it by 2^260, while the internal self-check contracts the error back by 2^-260 and
+    // accepts silently.
+    using namespace wmtk::history;
+
+    const std::vector<Eigen::Vector3d> pA = {
+        {0.0, 0.0, 0.0},
+        {3.0, 0.0, 0.0},
+        {0.0, 1.0, 0.0},
+        {0.0, 0.0, 1.0},
+    };
+    const std::vector<Eigen::Vector3d> pB = {
+        {-1.0, -1.0, -1.0},
+        {5.0, -1.0, -1.0},
+        {-1.0, 5.0, -1.0},
+        {-1.0, -1.0, 5.0},
+    };
+    const double h = std::ldexp(1.0, -260);
+    const Eigen::Vector3d v3_1(0.0, 0.0, h);
+    const Eigen::Vector3d v1_2(3.0, 0.0, 1.0);
+    const Eigen::Vector3d v7_3(-1.0, -1.0, 5.5);
+
+    SurfaceHistory sh;
+    sh.vertices = pA;
+    sh.vertices.insert(sh.vertices.end(), pB.begin(), pB.end());
+    sh.faces = {
+        {0, 2, 1},
+        {0, 1, 3},
+        {1, 2, 3},
+        {2, 0, 3},
+        {4, 6, 5},
+        {4, 5, 7},
+        {5, 6, 7},
+        {6, 4, 7},
+    };
+    sh.vertex_alive.assign(8, 1);
+    sh.face_alive.assign(8, 1);
+    const auto add_move = [&](const uint64_t vid, const Eigen::Vector3d& pos) {
+        Edit se;
+        se.kind = EditKind::move_vertices;
+        se.moves.push_back(VertexMove{vid, pos, Eigen::Vector3d::Zero()});
+        sh.edits.push_back(se);
+    };
+    add_move(3, v3_1);
+    add_move(1, v1_2);
+    add_move(7, v7_3);
+
+    VolumeHistory vh;
+    vh.regions = {{0}};
+    vh.surface = surface_key(sh);
+    std::vector<Eigen::Vector3d> curA = pA;
+    const auto add_vol_move = [&](const size_t edit_idx,
+                                  const std::vector<uint64_t>& vids,
+                                  std::vector<Eigen::Vector3d>& cur,
+                                  const uint32_t local_v,
+                                  const Eigen::Vector3d& dst) {
+        VolumeEdit ve;
+        ve.op = VolumeOp::smooth;
+        ve.first_edit = edit_idx;
+        ve.n_edits = 1;
+        ve.vertices = vids;
+        ve.positions = cur;
+        ve.surface_before = vids;
+        ve.surface_after = vids;
+        ve.moved = {{local_v, dst}};
+        ve.tets = {{{0, 1, 2, 3}}};
+        ve.regions = {0};
+        ve.op_vertices = {local_v};
+        vh.edits.push_back(ve);
+        cur[local_v] = dst;
+    };
+    add_vol_move(0, {0, 1, 2, 3}, curA, 3, v3_1);
+    add_vol_move(1, {0, 1, 2, 3}, curA, 1, v1_2);
+    std::vector<Eigen::Vector3d> curB = pB;
+    add_vol_move(2, {4, 5, 6, 7}, curB, 3, v7_3);
+
+    VolumeMap vm(sh, vh);
+    vm.build_all();
+    REQUIRE(vm.stats().built == 3);
+    REQUIRE(vm.stats().failed == 0);
+
+    VolumePoint pt;
+    pt.position = Eigen::Vector3d(1.0, 0.25, 0.25);
+    const auto there = vm.to_output({pt});
+    REQUIRE(there.size() == 1);
+    REQUIRE(there[0].tail.size() >= 5);
+
+    const auto back = vm.to_input(there);
+    REQUIRE(back.size() == 1);
+    CHECK(vm.stats().uncertified == 0);
+    CHECK((back[0].position - pt.position).norm() < 1e-12);
+}
