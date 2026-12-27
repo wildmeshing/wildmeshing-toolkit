@@ -3,7 +3,7 @@
 # License: GPL-3.0
 #
 # This recipe exists for the two choices below, TIGHT_SIMD and NFG_GIT_TAG. The commit is the one
-# misolib pins, 9f1006b1.
+# misolib pins, 251317f9.
 #
 # misolib loads tight with include(tight) after appending its own recipe directory to
 # CMAKE_MODULE_PATH, so this recipe, earlier on the path, is the one found (as polyfem's
@@ -38,11 +38,11 @@ set(TIGHT_SIMD ${_wmtk_tight_simd} CACHE STRING
 # and fast-envelope pin (recipes/volumeremesher.cmake). With equal pins it does not matter whose
 # declaration wins (it has varied with the CMake version and with what the CPM cache already
 # holds). Keep it equal to theirs.
-set(NFG_GIT_TAG "5ea6b9f525769c0a2a39009ff6f399129ec14a38" CACHE STRING "NFG commit tight builds against")
+set(NFG_GIT_TAG "554012a553a59f4c174ed55afaa1e31824f52359" CACHE STRING "NFG commit tight builds against")
 
 include(CPM)
 CPMAddPackage(
     NAME tight
     GITLAB_REPOSITORY minimize-solve/tight
-    GIT_TAG 9f1006b1d6d3b84c0b309928e520dfba2e3f803c
+    GIT_TAG 251317f93abcfc9f46096204ba8f8cd82305023d
 )
