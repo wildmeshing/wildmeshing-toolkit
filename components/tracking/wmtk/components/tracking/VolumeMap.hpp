@@ -40,15 +40,20 @@ struct VolumePoint
     /// the last place of its coordinates); `position` alone is still the point to within a
     /// unit in the last place. A map given a point with terms starts from that point.
     std::vector<Eigen::Vector3d> tail;
-    /// The point exactly, where no sum of doubles says it: set on a surface vertex
-    /// (VolumeMap::surfaces_to_output / surfaces_to_input) that needs terms below the doubles'
-    /// range, 2^-1074 -- one closer to another vertex, or with triangles thinner, than that, as
-    /// a map back of a forward map's output can leave them, cutting near its own cuts. Then
-    /// `position` and `tail` are its rounding (two such vertices may share them), and this is
-    /// the vertex: the output stays the exact image, its vertices apart and its triangles the
-    /// right way round. A surface given vertices with it starts from them exactly; a point map
-    /// (to_output / to_input) starts from it where the point has further terms, else from
-    /// `position`, within 2^-1074 of it. Null for nearly every point.
+    /// The point exactly, where no sum of doubles will do: set on a surface vertex
+    /// (VolumeMap::surfaces_to_output / surfaces_to_input) that
+    /// - is on a slanted outer face of the mesh, which its terms would leave: as many as the
+    ///   surface has there, along its border as a rule (none in a mesh that fills a box, whose
+    ///   faces are along the axes); or
+    /// - needs terms below the doubles' range, 2^-1074 -- one closer to another vertex, or with
+    ///   triangles thinner, than that, as a map back of a forward map's output can leave them,
+    ///   cutting near its own cuts: rare.
+    /// Then `position` and `tail` are its rounding (two such vertices may share them; `tail` is
+    /// not extended as other vertices' are), and this is the vertex: the output stays the exact
+    /// image, its vertices apart, its triangles the right way round and its border on the mesh's.
+    /// A surface given vertices with it starts from them exactly; a point map (to_output /
+    /// to_input) starts from it where the point has further terms, else from `position`, within
+    /// 2^-1074 of it.
     std::shared_ptr<const history::ExactPoint> exact;
 };
 

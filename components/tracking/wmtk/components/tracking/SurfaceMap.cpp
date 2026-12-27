@@ -1465,6 +1465,7 @@ bool same_loop(const std::vector<uint64_t>& loop, const std::vector<uint64_t>& i
 
 SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions& options)
     : m_in_vertices(h.vertices)
+    , m_in_vertices_lo(h.vertices_lo)
     , m_in_faces(h.faces)
     , m_in_face_alive(h.face_alive)
 {
@@ -2515,6 +2516,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
     }
 
     m_out_vertices = r.vertices();
+    m_out_vertices_lo = r.vertices_lo();
     m_out_faces = r.faces();
     m_out_face_alive = r.face_alive();
     m_out_features = r.features();
@@ -2882,7 +2884,8 @@ double exact_distance(const ExactPosition& q, const ExactPosition& a, const Exac
     const Dyadic dot = U[0] * W[0] + U[1] * W[1] + U[2] * W[2];
     const Dyadic ww = W[0] * W[0] + W[1] * W[1] + W[2] * W[2];
     if (ww.sign() == 0 || dot.sign() <= 0) return exact_difference(a, q).norm();
-    if ((dot - ww).sign() >= 0) return exact_difference(b, q).norm();
+    // (q - a) . (b - a) >= |b - a|^2  <=>  dot * sb >= ww * sq.
+    if ((dot * b.sum - ww * q.sum).sign() >= 0) return exact_difference(b, q).norm();
     // |U x W| / |W| = dist sa sq.
     const Dyadic c0 = U[1] * W[2] - U[2] * W[1], c1 = U[2] * W[0] - U[0] * W[2],
                  c2 = U[0] * W[1] - U[1] * W[0];

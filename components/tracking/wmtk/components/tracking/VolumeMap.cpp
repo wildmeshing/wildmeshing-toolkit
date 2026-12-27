@@ -151,11 +151,6 @@ Rat round_terms(const Rat& x, const size_t terms)
     return sum;
 }
 
-ExactPoint round_terms(const ExactPoint& x, const size_t terms)
-{
-    return {{round_terms(x[0], terms), round_terms(x[1], terms), round_terms(x[2], terms)}};
-}
-
 /// b with each coordinate rounded to `terms` doubles, scaled exactly to sum to one.
 /// b (made non-negative and to sum to one) with every coordinate but the largest rounded to
 /// `terms` doubles and the largest one minus the others: the four sum to one exactly and are
@@ -4658,20 +4653,18 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
     // A point stored with L further terms is carried through the operations at K(L) doubles:
     // as doubles for L = 0, else with exact coordinates through each pair, rounded to L + 1
     // doubles between them (so a point mapped back with its terms takes the same path).
-    // Certified, every point is tried as doubles first (still starting at its exact point, and
-    // checked against it below): nearly all are in tets where doubles return them to it, and
-    // one that does not is mapped again at its own precision at least.
+    // Certified, a point given as doubles is tried as doubles first: nearly all are in tets where
+    // doubles return them to it, and one that does not is mapped again, more precisely. One given
+    // with further terms is carried with all of them from the start, however many: with fewer it
+    // is another point, and the check below can miss that (the way back can shrink the
+    // difference).
     const auto K = [](const size_t L) { return L == 0 ? size_t(0) : L + 1; };
     const size_t min_level =
         (m_options.certify && m_options.source_accuracy < 0x1p-51) ? size_t(1) : size_t(0);
     std::vector<size_t> level(pts.size(), 0);
     std::vector<size_t> as_first(pts.size(), 0);
     for (size_t n = 0; n < pts.size(); ++n) {
-        level[n] = m_options.certify
-                       ? (pts[n].tail.empty()
-                              ? min_level
-                              : std::max(min_level, std::min(pts[n].tail.size(), size_t(4))))
-                       : pts[n].tail.size();
+        level[n] = m_options.certify ? std::max(min_level, pts[n].tail.size()) : pts[n].tail.size();
         as_first[n] = K(level[n]);
     }
     std::vector<std::optional<ExactPoint>> fin;
@@ -4727,9 +4720,7 @@ std::vector<VolumePoint> VolumeMap::map(std::vector<VolumePoint> pts, const bool
                 ++seen.uncertified;
                 continue;
             }
-            level[n] = (level[n] == 0 && pts[n].tail.size() > 1)
-                           ? size_t(1)
-                           : std::max(level[n] + 1, pts[n].tail.size());
+            ++level[n];
             again.push_back(pts[n]);
             again_prec.push_back(K(level[n]));
             next.push_back(n);
