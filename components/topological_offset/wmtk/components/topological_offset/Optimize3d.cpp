@@ -2236,11 +2236,6 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
     if (tetwild_rules()) {
         // The grow loop's smoothing pass. As 2D's.
         if (m_t_ops_grow_smooth_role) {
-            // CANDU_REMESH_1253=1: PR 1253's dispatch (its smooth_after()): role 2, a front
-            // vertex on the level set, slides on it; the tries only under its flag. Role 3 (its
-            // contact slide) is not brought: its targets come from 1253's exit check. As 2D's.
-            if (m_t_ops_grow_r1253 && m_t_ops_grow_smooth_role(vid) == 2)
-                return smooth_front_on_level_set(t);
             // 2D's tries (12-16 night). A vertex on a tracked surface or curve keeps the engine's
             // single step (its tries would leave the input between the start and the projected
             // point). MEASURED (n48, r2_sphere_convex_c and _d_in, every round from 4 on): each
@@ -2250,8 +2245,7 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
             const auto& VA = m_vertex_attribute;
             const bool held =
                 VA[vid].m_is_on_surface || (m_track_feature_edges && vertex_has_tagged_edge(vid));
-            if ((m_t_ops_grow_r1253 && !m_t_ops_grow_smooth_tries) || !m_t_ops_grow_check || held)
-                return TetOptimizerMesh::smooth_after(t);
+            if (!m_t_ops_grow_check || held) return TetOptimizerMesh::smooth_after(t);
             const Vector3d x0 = VA[vid].m_posf;
             const auto locs = get_one_ring_tets_for_vertex(t);
             double before = 0.;

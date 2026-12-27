@@ -1,5 +1,4 @@
 #include "TOpsGrowExact.hpp"
-#include "TOpsGrowR1253.hpp"
 #include "TopoOffsetTetMesh.h"
 
 #include "SimplicialComplexBVH.hpp"
@@ -29,8 +28,8 @@
 #include <vector>
 
 namespace {
-// CANDU_KEEP_CUT (prototype): the mesh's connectivity, private in the engine, read and written back
-// when a max_tol cut is undone. An explicit instantiation may name a private member.
+// The mesh's connectivity, private in the engine, read and written back when a trial is put back.
+// An explicit instantiation may name a private member.
 auto kc_members();
 template <auto V, auto T>
 struct KcMembers
@@ -510,172 +509,81 @@ void TopoOffsetTetMesh::t_ops_grow()
     double sr_prev = 0.;
     int sr_cooldown = 0;
     size_t gap_opp_cuts = 0; // the gap cut's bisections of edges off s with a forbidden end
-    // The switches of the prototype, each off when its environment variable is not set.
-    //  CANDU_ONEPASS 1 (default 0): today's two queues, but the Growth phase ends
-    //   after the first pass through queue2, and what that pass changes puts nothing into queue1.
-    //  CANDU_ONEPASS 2: the pass through queue2 fills queue1 as today; queue1 is then drained once
-    //   more, a vertex whose pre-condition fails there goes into no queue, and the Growth phase
-    //   ends.
-    //  CANDU_CUT_AT_S 1 (default 0; may be set with CANDU_ONEPASS): the cut of an offset growth
-    //  operation at s applies the cut rules only
-    //   to the faces of the d-simplices that contain s, in passes, until no rule applies to such a
-    //   face; the d-simplices at s that its own cuts make are read, the vertices its cuts made add
-    //   none. Everything else is today's. Diagnostic (Uday
-    //   12-25, "may one operation's cuts travel, or do they stop at the cells at s?").
-    const auto u_env = [](const char* name, const int dflt) {
-        const char* e = std::getenv(name);
-        return e && *e ? std::atoi(e) : dflt;
-    };
-    const bool u_cutats = u_env("CANDU_CUT_AT_S", 0) == 1;
-    // CANDU_CUT_LISTED=1 (with CANDU_CUT_AT_S=1; unset = no change; Uday 12-26): the
-    // faces of the d-simplices at s are listed when a pass starts, and every listed face still in
-    // the mesh is cut, also one that an earlier cut of the same pass took out of the d-simplices at
-    // s. The vertices made add no d-simplices, so an operation still cuts only faces that were at
-    // s. Motivation: screw_tip out, max_tol 5 tau: the root cut of the edge from s to a beyond
-    // vertex took the triangle opposite s (lowest point 5.49 tau inside, a dip cut due) out of the
-    // tets at s; it was passed over, a smaller triangle was cut at the same point instead, and the
-    // new vertex was the next s with the same tet: 28 operations at one point, the Growth phase
-    // never ended.
-    const bool u_listed = u_cutats && u_env("CANDU_CUT_LISTED", 0) == 1;
-    // CANDU_MT_SWEEP (prototype; unset = no change; Uday 12-25 and 12-26, "bring the front to the
-    // tol with max_tol off (no canyons), and then handle max_tol"): an offset growth operation
-    // makes root cuts only. After the Q1 / Q2 passes of a Growth phase, a sweep lists the edges and
-    // triangles at the front vertices to which a rise or a dip rule applies, edges first, and makes
-    // these cuts one at a time: the cut, then the Q1 / Q2 passes until both queues are empty, then
-    // the next listed one, if the rule still applies to it. So every max_tol cut starts from a
-    // front at the level set. The sweeps repeat until one cuts nothing (guard: 100 sweeps). Why:
-    // screw_tip out, max_tol 5 tau: the first canyons start at vertices of dip cuts made while the
-    // front still advances (144 front vertices left inside); with max_tol off none is left and
-    // there is no fold. Why one at a time: clipped screw out, all cuts of a sweep made first: their
-    // vertices lie next to each other up to 36 tau inside, Growth lifts one while its neighbour is
-    // still deep, and 5 canyons stay, the deepest 27 tau.
-    const bool u_swp = u_env("CANDU_MT_SWEEP", 0) != 0;
-    // CANDU_RISE_CUT=1 (with CANDU_MT_SWEEP; unset = no change): an offset growth operation makes
-    // its rise cuts too, before its claim, as it does without the sweeps, an edge's at the point
-    // where f is largest; the dip cuts alone wait for the sweeps. Why: with root cuts only, a claim
-    // takes a cell whose vertices are all within delta + tau of I, but at two parts of I that face
-    // each other, with a point past max_tol between them. O then holds a piece of the other part's
-    // region, and no operation gives it back, as the two parts of O may not merge (27 to 157
-    // vertices beyond in the larger 3D models, none of which ended in 230 s; with these cuts five
-    // of seven end, 0 folds). The vertex of a rise cut is beyond, so no claim takes it and it is
-    // not left inside; the first canyons came from dip cuts.
-    const bool u_rise = u_env("CANDU_RISE_CUT", 0) != 0;
-    // CANDU_ROOT_NEAREST=1 (unset = no change): the root cut of an edge is at the root nearest to
-    // its inside end. Why: a long edge that leaves the band of one part of I and passes through
-    // another part's has three roots; the search by halving may end at the last one, and the next
-    // claim jumps over the gap between the two parts (2D, m6: O of one ball in the band of another,
-    // front vertices at 1.41 delta at the end, which no operation gives back).
-    const bool u_rootn = u_env("CANDU_ROOT_NEAREST", 0) != 0;
-    const bool u_qr = u_env("CANDU_QUEUE_RULE", 0) != 0; // the comment at qr_takes
-    // CANDU_KEEP_CUT=1 (with CANDU_MT_SWEEP; unset = no change; 12-26, "make sure growth never
-    // creates a fold", "avoid ever forming a canyon"): a max_tol cut is kept only if Growth
-    // finishes it. Before the cut every front vertex is on the level set or was left before; if,
-    // after the cut
-    // and the Q1 / Q2 passes that follow, a front vertex is off the level set that was not one
-    // before, the mesh and O are put back as they were before the cut, and the edge or triangle
-    // stays past max_tol. It is tried again once a tet at one of its vertices has changed; the
-    // sweeps end when one keeps no cut. Only front edges and front triangles are listed: they alone
-    // are part of the result, and next to an undone cut the cuts of other faces repeated for ever.
-    // The farthest edge from the level set is cut first, and an edge waits while a farther one of
-    // its two front triangles is past max_tol. Why: next to an edge whose cut is undone, every cut
-    // made new front edges to its ends, past max_tol again (609 -> 1404 in 14 sweeps). For the same
-    // reason a cut is also undone when it gives the front a new edge or triangle past max_tol that
-    // is as far from the level set as the one that was cut, or farther: each kept cut replaces one
-    // by nearer ones only. It is undone too when it puts a new vertex on the front at an edge
-    // shorter than l, the length the remeshing works to, from a front vertex that was there: so
-    // only finitely many cuts are kept. Such a vertex is never needed: f is 1-Lipschitz, so a point
-    // past max_tol is at least max_tol - tau = 2 l from both ends of its edge. Two new vertices may
-    // be nearer to each other; the remeshing collapses their edge. Why: one long edge was cut again
-    // in every sweep, its end moving by 0.1 to 2 tau each time. The growth of a trial is local: a
-    // vertex is taken only if it is new or a vertex of the tets at the edge, triangle or front
-    // vertex the trial is for. Why: clipped screw out, round 2: a trial also took the other edges
-    // past max_tol around it and made up to 2000 vertices before it was undone; clipped screw in,
-    // round 3: the trials of some 90 front vertices off the level set each took all the others next
-    // to them too, 450 splits and 0.35 s each, and were undone. A front vertex whose trial is
-    // undone has a second one that takes the other front vertices off the level set too, and all
-    // those it took wait until a tet at them changes. Why: without it 40 front vertices next to
-    // each other stay beyond (clipped screw in). The fold test is read at the end of the trial, the
-    // cut and all the growth after it being one operation: it is undone if it makes a fold. Why:
-    // the test at every claim refuses a claim that covers a thin cell next to it, which the claim
-    // at a neighbour would take (screw, 6 of the first 9 undone cuts). From round 2 on, the first
-    // part of the Growth phase is made of trials too: each front vertex off the level set, the
-    // farthest first, is taken with all the growth after it, and that is kept only if the vertex is
-    // then not off the level set any more, no other one is that was not before, and there is no new
-    // fold. A front vertex on the level set is left to the max_tol cuts. Where both tries at a
-    // vertex are undone, the gap cuts due at it are made and kept, and it is tried again: a gap cut
-    // changes neither O nor the shape of the front, so there is nothing to undo in it. Why: clipped
-    // screw in ended with one vertex at which a gap cut was due and undone in every round. Why:
-    // clipped screw out, 4 front vertices are off the level set after round 1's remeshing, 26 after
-    // that part.
-    const bool u_keep = u_swp && u_env("CANDU_KEEP_CUT", 0) != 0;
-    // CANDU_KEEP_SIZE (with CANDU_KEEP_CUT; unset = no change; 12-26, after Uday's): after each
-    // Growth phase, at every front edge and triangle still past max_tol, and every front vertex off
-    // the level set, the sizing scalar of the vertices of the tets at it is halved, each vertex
-    // once per round, floored at l_term / l, then graded outward (gradation_smooth_sizing()); the
-    // remeshing splits by it. Why: such an edge is left because a claim at its cut puts an old mesh
-    // edge of 80 to 200 tau, as far from the level set, on the front (clipped screw out, 21 of the
-    // last 36 undone tries); shorter edges there leave none that far. 1 = the exit test as it is, 2
-    // = the run also goes on while such an edge has a vertex above the floor. CANDU_KEEP_WAIT=1
-    // (unset = no change): an edge past max_tol waits for a farther one of a front triangle at it
-    // only while that one is still to be tried. Why: it also waited for one whose try was undone,
-    // which is not cut again: clipped screw out, max_tol 10 tau, 70 of the 98 edges left after
-    // round 1 were waiting, none of them tried.
-    const bool u_kwait = u_env("CANDU_KEEP_WAIT", 0) != 0;
-    // CANDU_KEEP_STOP=1 (unset = until a sweep makes no cut): a sweep of max_tol cuts is repeated
-    // only while it lowers the number of front edges and triangles past max_tol; the others wait
-    // for the remeshing. Why: t100033 in, max_tol 20 tau, round 4: 24 sweeps, 100 s, and the number
-    // went from 1326 to 2319.
-    const bool u_kstop = u_env("CANDU_KEEP_STOP", 0) != 0;
-    // CANDU_NEARER=1 (with CANDU_KEEP_CUT; unset = no change; 12-27): the operations that start at
-    // a front vertex off the level set, from round 2 on, are kept too if they leave other front
-    // vertices off the level set, each at least tol nearer to it than that vertex was; a new fold
-    // still undoes them. Why: t100026 out, max_tol 20 tau: from 40 tol inside, 317 new vertices, 11
-    // of them left at most 14 tol off beside flat cells; undone, so the remeshing never got those
-    // cells, and the vertices off the level set went 2, 18, 61, 124, 472 over the rounds.
-    const bool u_near = u_env("CANDU_NEARER", 0) != 0;
-    // CANDU_REDO=1 (unset = no change): the pass over the whole front that starts from I is undone
-    // if it leaves a front vertex of the mesh it started from off the level set, or a fold; the
-    // sizing is halved at the tets at those vertices and at the tets of that mesh that hold the
-    // middle of a fold edge, the remeshing follows, and the next round starts with the pass again.
-    // Why: such a vertex stays on I with the front around it at delta, and no operation gets it out
-    // without a fold or a long run of gap cuts (screw15: two vertices out, two in, all lasting
-    // folds around them).
-    const bool u_redo = u_env("CANDU_REDO", 0) != 0;
-    // CANDU_START_CUT=1 (prototype; with CANDU_REDO; unset = no change): before every pass from I,
-    // every edge of the mesh outside O that has a point beyond the level set and no vertex beyond
-    // is cut at its farthest point. One sweep: each new edge holds the new vertex, which is beyond.
-    // Why: where the body is 1.0 to 1.2 times 2 delta thick (t126196, t100026, in) all mesh
-    // vertices are within delta, the claims go through the gap between two sheets of the front, and
-    // the pass was undone 10 rounds and more.
-    const bool u_scut = u_env("CANDU_START_CUT", 0) != 0;
-    // CANDU_UNREACH=1 (unset = no change): a front vertex off the level set does not count as left
-    // behind where two parts of O face each other: the cells at it that are not in O and have no
-    // vertex beyond lie in a gap that touches two components of O, which may not merge. Uday 12-25:
-    // such vertices are left out of the count. Why: two_segments (1.25 apart, delta 1): 76, 1051,
-    // 8702 vertices left at the plane between the two parts, the pass from I undone every round,
-    // the mesh finer without end. A gap cut that is due there is still made, and the mesh is still
-    // refined there while one is due (clause 1 of the exit test). Not covered: one part facing
-    // itself around a hole. A test by V - E + F that did also took a few vertices in the grooves of
-    // screw15 for such ones (out, max_tol 20 tau: two rounds more). The same holds where the gap
-    // has a cell that its tags forbid, or that has a face, an edge or a vertex they forbid; and a
-    // fold with a cell of such a gap at one of its ends does not undo anything: the front has to
-    // turn around a forbidden simplex, and O may not close around it. Why: every 3D case of the
-    // suite with a forbidden simplex had the pass from I undone in all 12 tries (point: the walls
-    // of the canal from P to the outside; r10_sphere_convex_a: 255 vertices on the surface of the
-    // forbidden ball).
-    const bool u_unr = u_env("CANDU_UNREACH", 0) != 0;
-    // Value 2: also where V - E + F - T of the simplices of the gap that are not in O is not 0: to
-    // claim all of it changes O's topology. In 2D the reverse holds too (TOpsGrow2d.cpp, un_gap).
-    const bool u_unr2 = u_env("CANDU_UNREACH", 0) == 2;
-    // Value 1: of the remeshing after an undone pass only the splits run; 2: all of it. Why: the
-    // other steps coarsen the input around I before the first pass (screw15 out: front vertices
-    // 4460 -> 2549, and with max_tol on the runs that end in 41 s and 56 s do not end in 200 s).
-    const bool u_redo_split = u_env("CANDU_REDO", 0) == 1;
+    // One round. (0) Before a pass from I: the start cut. (1) The offset growth operations, by the
+    // two queues, bring the front to the level set; they start from I until such a pass is kept,
+    // from then on each operation that starts at a front vertex off the level set is a trial. (2)
+    // The max_tol cuts that are left, one at a time, each a trial. (3) The exit test. (4) The
+    // remeshing. A pass from I and a trial are put back (the mesh and O as they were before) when
+    // they break their conditions, below; what is put back is left to the remeshing.
+    //
+    // The cuts of an operation at s are of faces of the d-simplices at s: they are listed when a
+    // pass over them starts, and every listed face still in the mesh is cut, also one that an
+    // earlier cut of the pass took away from s. The vertices made add no d-simplices. Why listed:
+    // screw_tip out, max_tol 5 tau: a triangle passed over for that reason was cut smaller at the
+    // same point by the next operation, 28 operations at one point, without end.
+    //
+    // An operation makes root cuts, at the root nearest to the edge's inside end, and rise cuts, at
+    // the point where f is largest. Why the nearest root: a long edge that leaves the band of one
+    // part of I and passes through another part's has three roots; from the last one the next claim
+    // jumps over the gap between the two (2D, m6: front vertices at 1.41 delta at the end). Why the
+    // rise cuts here: with root cuts alone a claim takes a cell whose vertices are all within delta
+    // + tau of I, but at two parts of I that face each other, with a point past max_tol between
+    // them, and no operation gives it back (27 to 157 vertices beyond in the larger 3D models).
+    // The dip cuts wait for (2): their vertices are inside, and next to a front that still advances
+    // they are left there (screw_tip out, max_tol 5 tau: 144 of them, the first folds).
+    //
+    // A front vertex is taken only if it is off the level set or a front edge or triangle at it is
+    // past max_tol. Why: clipped screw out, from round 5 on nothing is past max_tol after the
+    // remeshing, and the next round claimed the cells across the grooves again.
+    //
+    // A trial is kept if it makes no fold and leaves no front vertex off the level set that was not
+    // off before. One that starts at a front vertex off the level set (from round 2 on, the
+    // farthest first) may leave others, if each is at least tau nearer to the level set than that
+    // vertex was. Why: t100026 out, max_tol 20 tau: from 40 tau inside, 317 new vertices, 11 of
+    // them at most 14 tau off beside flat cells; undone, the remeshing never got those cells, and
+    // the vertices off the level set went 2, 18, 61, 124, 472 over the rounds. A trial takes the
+    // front vertices of its own tets only; undone, it has a second try that takes the others off
+    // the level set too. Where both are undone, the gap cuts due at the vertex are made and kept: a
+    // gap cut changes neither O nor the shape of the front.
+    //
+    // A max_tol cut is also put back when it gives the front an edge or a triangle past max_tol
+    // that is as far from the level set as the one cut, or farther, or a new vertex nearer than l,
+    // the length the remeshing works to, to a front vertex it had: so only finitely many are kept.
+    // Such a vertex is never needed: f is 1-Lipschitz, a point past max_tol is at least max_tol -
+    // tau from both ends of its edge. The farthest is cut first, and an edge waits for a farther
+    // one of its front triangles that is still to be tried. What was put back is tried again when a
+    // tet at it has changed. A sweep over what is past max_tol is repeated only while it lowers the
+    // number of front edges and triangles past max_tol. Why: t100033 in, max_tol 20 tau, round 4:
+    // 24 sweeps, 100 s, 1326 -> 2319.
+    //
+    // A pass from I is put back if it leaves a vertex of the mesh it started from off the level
+    // set, or a fold; the sizing is halved at the tets there, the splits of the remeshing follow,
+    // and the next round starts from I again. Why: such a vertex stays on I with the front around
+    // it at delta, and no operation gets it out without a fold (screw15: two out, two in). Why the
+    // splits alone: the other steps coarsen the input around I before the first pass (screw15 out:
+    // front vertices 4460 -> 2549).
+    //
+    // The start cut: before a pass from I, every edge outside O that has a point beyond the level
+    // set and no vertex beyond is cut at its farthest point. Why: where the body is 1.0 to 1.2
+    // times 2 delta thick (t126196, t100026, in) all mesh vertices are within delta, the claims go
+    // through the gap between two sheets of the front, and the pass was put back 10 rounds and
+    // more.
+    //
+    // A front vertex off the level set, or a fold, does not count in the above where the level set
+    // cannot be reached (unreachable(), kc_folds_of()): the cells there that are not in O and have
+    // no vertex beyond lie in a gap that touches two parts of O, which may not merge, or that holds
+    // a cell its tags forbid or a cell with a face, an edge or a vertex they forbid. Why:
+    // two_segments (1.25 apart, delta 1): 76, 1051, 8702 vertices left at the plane between the two
+    // parts, the mesh finer without end. A gap cut that is due there is still made. Not covered:
+    // one part facing itself around a hole.
+    //
+    // After (1) and (2), the sizing scalar is halved at the tets at every front edge and triangle
+    // past max_tol and every front vertex off the level set, floored at l, and graded outward; the
+    // run goes on while one of them has a vertex above the floor.
     bool redo_first = true; // the next Growth phase starts from I
     size_t redo_n = 0;
     std::vector<size_t>
         redo_vs; // the vertices left by the pass just undone, and of the tets at its folds
-    const int u_ksize = u_keep ? u_env("CANDU_KEEP_SIZE", 0) : 0;
     bool kc_on = false; // a max_tol cut is on trial
     std::set<size_t> kc_vs; // the vertices whose stars the trial may have changed
     std::set<size_t> kc_zone; // the vertices of the tets at what is cut
@@ -683,27 +591,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     std::set<size_t> kc_took; // those it took
     size_t kc_v0 = 0; // the first vertex index of the trial
     std::string kc_dump; // the operation dump of the trial
-    bool kc_buf = false; // CANDU_REDO: the dump of a pass that may be undone goes there too
-    const bool u_onepass = u_env("CANDU_ONEPASS", 0) == 1,
-               u_thenq1 = u_env("CANDU_ONEPASS", 0) == 2;
-    // CANDU_EXIT_AFTER_GROWTH 1 or 2 (default 0, unset = today's exit test): the 3D mirror of
-    // 2D's switch (Uday 12-25 18:01 asked for the 3D page with it). The exit test is read at one
-    // place, the end of each Growth phase, before the remeshing (Uday 12-25 17:40). 1 = the first
-    // reading of clause 1 (a front vertex off the level set fails when the pre-condition holds);
-    // 2 = Uday's correction 12-25 17:40 (it fails when a gap cut is due, i.e. the pre-condition
-    // fails). The test and its log are at the exit check below.
-    const int u_eag_mode = u_env("CANDU_EXIT_AFTER_GROWTH", 0);
-    const bool u_eag = u_eag_mode == 1 || u_eag_mode == 2;
-    const bool u_eag2 = u_eag_mode == 2;
-    // CANDU_CUT_AT_S, log only (the CUT_AT_S line): per Growth phase, the cuts of offset growth
-    // operations (ca_cuts) and those of them whose face (an edge or triangle) was in no d-simplex
-    // at s when it was cut (ca_off; 0 with the switch); per run, the largest number of cuts in one
-    // offset growth operation (ca_max; ca_op counts the take running now), with its round,
-    // its s and the largest distance from s to a vertex its cuts made, in delta.
-    size_t ca_cuts = 0, ca_off = 0, ca_op = 0, ca_max = 0;
-    long ca_max_s = -1;
-    int ca_max_round = 0;
-    double ca_op_far = 0, ca_max_far = 0;
+    bool kc_buf = false; // the dump of a pass that may be put back goes there too
     // Per band: delta_k, its tolerance and f_k. As 2D's.
     std::vector<double> deltas(nb), tols(nb);
     std::vector<std::vector<int>> pieces(nb);
@@ -1130,30 +1018,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     std::ofstream od_o;
     if (std::getenv("WMTK_GROW_OP_DUMP") != nullptr)
         od_o.open(m_offset_params.output_path + "_operations.txt");
-    // CANDU_CUT_DUMP (environment, dump and log only; 12-25, screw15_partial_3d; the 3D mirror of
-    // 2D's): the dump is flushed after each record, so a run stopped by its pid at its wall-time
-    // cap keeps the records of every operation that finished, and its page can be built from them.
-    // screw15_out ran 66 minutes with no log line after round 1 began and nothing could be shown.
-    // With it, one log line per take that can change the mesh (TAKE_NO_SPLIT, TAKE_RESTORED,
-    // TAKE_GAP), flushed: its number, s (id, class), the cuts it made by rule (root, rise, dip;
-    // rise and dip count edges and triangles) and its seconds; and one line every 1000 cuts of a
-    // take that is still running, so a take that does not end is seen in the log.
-    const bool od_flush = std::getenv("CANDU_CUT_DUMP") != nullptr;
-    size_t tk_n = 0, tk_cur = 0,
-           tk_s = 0; // CANDU_CUT_DUMP: takes so far, the running one (0: none), its s
-    std::array<size_t, 6> tk_split0{};
-    std::chrono::steady_clock::time_point tk_t0;
-    struct TkEnd // CANDU_CUT_DUMP: the take's log line, on every way out of take()
-    {
-        std::function<void()> f;
-        ~TkEnd()
-        {
-            try {
-                if (f) f();
-            } catch (...) {
-            }
-        }
-    };
     int od_round = 0;
     std::string od_why = "cut", od_cuts;
     std::vector<std::array<long, 5>> od_t; // by tet: vertices, label; label -1: not in the mesh
@@ -1200,7 +1064,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             return;
         }
         od_o << b;
-        if (od_flush) od_o.flush(); // CANDU_CUT_DUMP, dump only
     };
 
     // Framework, restoring (C)'s splits: a tet at its centroid (split_tet), a face at its
@@ -1350,10 +1213,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     // The cuts are made in passes per offset growth operation (cu_star()), and lem:steps-fair
     // proves that order fair.
-    if ((nb != 1))
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules needs WMTK_GROW_CUT=sheet (its tau and "
-            "max_tol) and one band");
+    if (nb != 1)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
     const auto sc_t = [&](const int k, const size_t tid) {
         const int lab = m_tet_attribute[tid].label;
         if (lab == 2) return true;
@@ -2009,8 +1870,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // rule (links) and the meeting set (the comment at LkOver below), for any input I (the comment
     // at lk_low_f() below); the gap cut on simplices of every dimension (the comment at Breaking in
     // the take).
-    logger().info(
-        "\t[grow] WMTK_GROW_RULES 1 (LINKS_ILOW 1, GAP_ALLDIM 1), WMTK_GROW_GAP_GIVEUP 0");
     // over the run, [0] claims, [1] give-ups: operations refused by the manifold rule at an edge
     // with both ends in I_{<k}
     std::array<size_t, 2> lk_edge_n{};
@@ -2507,10 +2366,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // faces, the vertices of the tets at s whose front faces form more than one group. A label
     // change at s changes front faces only on faces of tets at s, so a place it makes is among
     // these. Read before and after each change.
-    if ((nb != 1))
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUT=sheet runs without "
-            "WMTK_GROW_ROOT_SEARCH and WMTK_GROW_CLEAVE, one band");
     // R3's running operation, for the refusal counts by kind (r3_forb_refused): 1 collapses,
     // 2 swaps, 3 moves, 0 splits.
     int fd_phase = 0;
@@ -2665,10 +2520,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     const auto cu_split_e = [&](const E2& e, const int c) {
         const VtxF &a = vf(e[0]), &b = vf(e[1]);
-        Rational from_a = c > 1
-                              ? cu_edge(e, c == 2)->t
-                              : grow_exact::root_on_edge(I0, a.p, b.p, a.f2, b.f2, cp, u_rootn)->t;
-        if (c == 2 && u_rise) { // at the largest f, if the rule allows that point
+        Rational from_a = c > 1 ? cu_edge(e, c == 2)->t
+                                : grow_exact::root_on_edge(I0, a.p, b.p, a.f2, b.f2, cp, true)->t;
+        if (c == 2) { // at the largest f, if the rule allows that point
             const Rational y(kc_top(e, from_a.to_double()).second);
             const Vector3r q = a.p + (b.p - a.p) * y;
             if (Rational(0) < y && y < Rational(1) &&
@@ -2708,18 +2562,16 @@ void TopoOffsetTetMesh::t_ops_grow()
     // after(m) runs after each split; true ends the step (ended).
     const auto cu_star =
         [&](const size_t s, const std::function<bool(size_t)>& after, bool& ended) -> size_t {
-        std::vector<size_t> at{s}; // s and the vertices that the step's cuts made
         size_t made = 0;
         for (int pass = 1;; ++pass) {
             std::vector<E2> es;
             std::vector<F3> fs;
-            for (const size_t v : at)
-                for (const size_t t : tids_at(v)) {
-                    if (!cu_tet(t)) continue; // no rule applies to a face of it
-                    const T4 q = sorted_tet(t);
-                    for (const E2& e : edges_of_tet(q)) es.push_back(e);
-                    for (const F3& f : faces_of(q)) fs.push_back(f);
-                }
+            for (const size_t t : tids_at(s)) {
+                if (!cu_tet(t)) continue; // no rule applies to a face of it
+                const T4 q = sorted_tet(t);
+                for (const E2& e : edges_of_tet(q)) es.push_back(e);
+                for (const F3& f : faces_of(q)) fs.push_back(f);
+            }
             std::sort(es.begin(), es.end());
             es.erase(std::unique(es.begin(), es.end()), es.end());
             std::sort(fs.begin(), fs.end());
@@ -2727,62 +2579,21 @@ void TopoOffsetTetMesh::t_ops_grow()
             std::vector<std::pair<E2, int>> le; // the pass's list: edges, then triangles
             std::vector<std::pair<F3, int>> lf;
             for (const E2& e : es)
-                if (const int c = cu_eclause(e); c > 0 && (!u_swp || c == 1 || (u_rise && c == 2)))
-                    le.emplace_back(e, c);
-            if (!u_swp || u_rise) // CANDU_MT_SWEEP: root cuts only
-                for (const F3& f : fs)
-                    if (const int c = cu_tri(f).rule; c > 0 && (!u_swp || c == 4))
-                        lf.emplace_back(f, c);
+                if (const int c = cu_eclause(e); c == 1 || c == 2) le.emplace_back(e, c);
+            for (const F3& f : fs)
+                if (const int c = cu_tri(f).rule; c == 4) lf.emplace_back(f, c);
             if (le.empty() && lf.empty()) return made;
             const auto done = [&](const size_t m) {
                 ++made;
-                if (tk_cur != 0 && made % 1000 == 0) { // CANDU_CUT_DUMP, log only
-                    const auto& z = cus.split;
-                    logger().info(
-                        "\t[grow] round {} take {} at s {}: still running, cuts so far root {} "
-                        "rise {} dip {}; {:.1f} s",
-                        od_round,
-                        tk_cur,
-                        tk_s,
-                        z[1] - tk_split0[1],
-                        z[2] + z[4] - tk_split0[2] - tk_split0[4],
-                        z[3] + z[5] - tk_split0[3] - tk_split0[5],
-                        std::chrono::duration<double>(std::chrono::steady_clock::now() - tk_t0)
-                            .count());
-                    logger().flush();
-                }
-                if (!u_cutats) at.push_back(m);
                 ended = after(m);
                 return ended;
             };
-            // Whether a listed edge or triangle (still in the mesh) is still a face of a tet at s;
-            // with CANDU_CUT_AT_S, without CANDU_CUT_LISTED, one that is not is passed over, and
-            // the next pass reads St(s) again.
-            const auto at_s = [&](const std::vector<size_t>& vs) {
-                if (std::find(vs.begin(), vs.end(), s) != vs.end()) return true;
-                for (const size_t t : tids_at(s)) {
-                    const T4 q = sorted_tet(t);
-                    bool all = true;
-                    for (const size_t v : vs)
-                        all = all && std::find(q.begin(), q.end(), v) != q.end();
-                    if (all) return true;
-                }
-                return false;
-            };
-            const auto u_pass_over = [&](const std::vector<size_t>& vs) {
-                const bool in = at_s(vs);
-                if (!in && u_cutats && !u_listed) return true;
-                ca_off += !in; // CANDU_CUT_AT_S, log only
-                return false;
-            };
             for (const auto& [e, c] : le) {
                 if (!edge_exists(e[0], e[1])) continue;
-                if (u_pass_over({e[0], e[1]})) continue;
                 if (done(cu_split_e(e, c))) return made;
             }
             for (const auto& [f, c] : lf) {
                 if (tids_at_face(f).empty()) continue;
-                if (u_pass_over({f[0], f[1], f[2]})) continue;
                 if (done(cu_split_f(f, c))) return made;
             }
             if (pass >= 1000)
@@ -2841,35 +2652,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                           TakeStats& st,
                           const TakeMode mode,
                           std::vector<size_t>& claimed_vs) -> bool {
-        ca_op = 0, ca_op_far = 0; // CANDU_CUT_AT_S, log only
-        TkEnd tk_end; // CANDU_CUT_DUMP, log only
-        if (od_flush && (mode == TAKE_NO_SPLIT || mode == TAKE_RESTORED || mode == TAKE_GAP)) {
-            const size_t n = ++tk_n;
-            const grow_exact::Side sd = vf(s).side;
-            const char* cl = sd == grow_exact::Side::Inside   ? "inside"
-                             : sd == grow_exact::Side::Beyond ? "beyond"
-                                                              : "within tau";
-            const char* md = mode == TAKE_NO_SPLIT ? "Q1" : mode == TAKE_RESTORED ? "Q2" : "gap";
-            tk_cur = n, tk_s = s, tk_split0 = cus.split, tk_t0 = std::chrono::steady_clock::now();
-            tk_end.f = [&, n, s, cl, md]() {
-                const auto& z = cus.split;
-                logger().info(
-                    "\t[grow] round {} take {} ({}) s {} ({}): cuts root {} rise {} dip {}; {:.3f} "
-                    "s",
-                    od_round,
-                    n,
-                    md,
-                    s,
-                    cl,
-                    z[1] - tk_split0[1],
-                    z[2] + z[4] - tk_split0[2] - tk_split0[4],
-                    z[3] + z[5] - tk_split0[3] - tk_split0[5],
-                    std::chrono::duration<double>(std::chrono::steady_clock::now() - tk_t0)
-                        .count());
-                logger().flush();
-                tk_cur = 0;
-            };
-        }
         const int k = band_v(s);
         const auto within = [&](const size_t v) { return !beyond(v); };
         // Framework, the permission for this take, as 2D's: a simplex is forbidden if a tagged
@@ -3141,7 +2923,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     cus.pass_max = std::max(cus.pass_max, pass);
                     if (pass > 1000)
                         log_and_throw_error(
-                            "EXPERIMENTAL_t_ops_grow: WMTK_GROW_CUTS=rules: the take at {} made a "
+                            "EXPERIMENTAL_t_ops_grow: the take at {} made a "
                             "cut in each of 1000 passes (a cycle)",
                             s);
                     const auto after = [&](const size_t m) {
@@ -3160,19 +2942,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     };
                     bool ended = false;
                     size_t made = 0;
-                    const size_t ca_vc0 = vert_capacity();
                     made = cu_star(s, after, ended);
-                    // CANDU_CUT_AT_S, log only: the cuts of this offset growth operation, and how
-                    // far from s the vertices they made lie (a cut makes one vertex, with the next
-                    // index).
-                    ca_cuts += made;
-                    ca_op += made;
-                    for (size_t v = ca_vc0; v < vert_capacity(); ++v)
-                        if (tuple_from_vertex(v).is_valid(*this))
-                            ca_op_far = std::max(ca_op_far, (P(v) - P(s)).norm() / delta);
-                    if (ca_op > ca_max)
-                        ca_max = ca_op, ca_max_s = long(s), ca_max_round = round,
-                        ca_max_far = ca_op_far;
                     if (ended) return true;
                     if (made > 0) continue;
                 }
@@ -3327,26 +3097,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     const double fdelta = deltas[0]; // the one entry's
     const double fvtol = vtols[0]; // the vertex tolerance (tau)
-    // CANDU_REMESH_1253=1 (diagnostic; unset: today's remeshing, bit for bit; Uday 12-26, "but
-    // let's not mirror code please"): the remeshing between Growth phases is PR 1253's (commit
-    // 4ce4603ec9, TOpsGrow3d.cpp, remesh_r3()): R3a split, R3b collapse, the quality step on the
-    // tets above stop_energy, R3c edge and face swaps with surface flips, R3d smoothing (a
-    // within-tol front vertex slides on the level set), the orientation check; every operation
-    // under 1253's (C) after-check. The rules are written once for 2D and 3D (TOpsGrowR1253.hpp,
-    // grow_r1253::); this file calls them, and keeps what is 3D's alone (the face swaps and surface
-    // flips, the order of O's faces and edges, the tets' quality step swaps). Its tol is tau (1253:
-    // tols[k] = sphere_trace_tol(delta)); here tols[k] is max_tol, so the switch reads fvtol. Not
-    // brought (they read 1253's exit check, which this file does not run): its contact slide (role
-    // 3) and its after-R3 splits with the sizing halved. Not brought either: the scratch logs of
-    // its quality step and R3d, and check_in (1253's speed-up of the (C) reading in R3d, the same
-    // answers by its own comment). The Growth phase, the exit test and where the remeshing runs are
-    // today's.
-    const bool r1253 = grow_r1253::switch_on();
-    const double ftol = fvtol; // CANDU_REMESH_1253: 1253's tol, tau
-    size_t q_C = 0; // CANDU_REMESH_1253: the quality step's splits refused by (C), summed
-    size_t smooth_contact_n = 0; // CANDU_REMESH_1253, log: R3d's front vertices off the level set
-    size_t smooth_contact_band_n = 0; // CANDU_REMESH_1253, log: of their tries, refused by G'
-    size_t collapse_contact_n = 0; // CANDU_REMESH_1253, log: R3b's faces off the level set passed
     // The domain wall: the faces with one tet (untracked in the engine, as 2D's wall edges; the
     // envelope check, below). R3's substructure for O and for I ("the substructure of I, defined
     // as that of O with I in place of O", main.tex, Implementation): the faces of the complex in at
@@ -3507,144 +3257,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         sub_clear();
         return ok;
     };
-    // CANDU_REMESH_1253: PR 1253's helpers its rules read (its TOpsGrow3d.cpp, copied): f on the
-    // level set; the least and the greatest f on a triangle (min_triangle_distance() on the
-    // input's envelope, the band integral's max_distance()); the exact plane and line tests; O's
-    // substructure orders (o_order_e(), o_order_v(), o_sub_1253, 1253's o_sub); the front by the
-    // labels (front_lbl()); a simplex off O at w after a collapse (off_o_after()); the tet with
-    // sorted vertices t, if still there (alive_tet()).
-    const auto on_level_set = [&](const size_t v) {
-        return grow_r1253::on_level_set(dist(v), fdelta, ftol);
-    };
-    const auto tri_lo = [&](const Vector3d& p, const Vector3d& q, const Vector3d& r) {
-        return min_triangle_distance(*envelope_for(-1), m_input_complex_pad, p, q, r);
-    };
-    const auto tri_hi = [&](const Vector3d& p, const Vector3d& q, const Vector3d& r) {
-        return bx->max_distance({{p, q, r}});
-    };
-    const auto in_band = [&](const Vector3d& p, const Vector3d& q, const Vector3d& r) {
-        return grow_r1253::in_band(
-            [&] { return tri_lo(p, q, r); },
-            [&] { return tri_hi(p, q, r); },
-            fdelta,
-            ftol);
-    };
-    const auto coplanar = [&](const F3& f, const size_t x) {
-        return is_inverted(T4{{f[0], f[1], f[2], x}}) && is_inverted(T4{{f[1], f[0], f[2], x}});
-    };
-    const auto collinear = [&](const size_t c, const size_t a, const size_t b) {
-        const Vector3r pc = m_vertex_attribute[c].pos();
-        const Vector3r u = m_vertex_attribute[a].pos() - pc, w = m_vertex_attribute[b].pos() - pc;
-        return (u[1] * w[2] - u[2] * w[1]).get_sign() == 0 &&
-               (u[2] * w[0] - u[0] * w[2]).get_sign() == 0 &&
-               (u[0] * w[1] - u[1] * w[0]).get_sign() == 0;
-    };
-    const auto o_tets_at = [&](const F3& f) {
-        size_t n = 0;
-        for (const size_t t : tids_at_face(f)) n += inO_t(t);
-        return n;
-    };
-    const auto o_face = [&](const F3& f) { return inO_f(f) && o_tets_at(f) <= 1; };
-    const auto o_edge1 = [&](const size_t a, const size_t b) {
-        if (!inO_e(a, b)) return false;
-        for (const F3& f : faces_at_edge(a, b)) {
-            if (inO_f(f)) return false;
-        }
-        return true;
-    };
-    const auto o_order_e = [&](const size_t a, const size_t b) -> size_t {
-        if (o_edge1(a, b)) return 2;
-        size_t n = 0;
-        for (const F3& f : faces_at_edge(a, b)) n += o_face(f);
-        return n == 0 ? 0 : n == 2 ? 1 : 2;
-    };
-    const auto o_order_v = [&](const size_t v) -> size_t {
-        if (!inO_v(v)) return 0;
-        bool on_edge = false;
-        size_t n1 = 0;
-        for (const size_t u : link(v)) {
-            if (!inO_e(v, u)) continue;
-            on_edge = true;
-            n1 += o_edge1(v, u);
-        }
-        if (!on_edge) return 3;
-        size_t o = compute_vertex_order(v);
-        if (n1 == 2) o = std::max<size_t>(o, 2);
-        if (n1 == 1 || n1 >= 3) o = 3;
-        return o;
-    };
-    const SubFn o_sub_1253 = [&](const int dim, const std::array<size_t, 3>& x) -> size_t {
-        if (dim == 2) return o_face({{x[0], x[1], x[2]}}) ? 1 : 0;
-        return dim == 1 ? o_order_e(x[0], x[1]) : o_order_v(x[0]);
-    };
-    const auto front_lbl = [&](const size_t v) {
-        if (!inO_v(v)) return false;
-        for (const size_t t : tids_at(v)) {
-            if (!inO_t(t)) return true;
-        }
-        for (const F3& f : faces_at(v)) {
-            if (!inO_f(f)) return true;
-        }
-        for (const size_t u : link(v)) {
-            if (!inO_e(v, u)) return true;
-        }
-        return false;
-    };
-    const auto off_o_after = [&](const size_t a, const size_t b, const size_t w) {
-        const auto rn = [&](const size_t x) { return x == a ? b : x; };
-        const auto both = [&](const auto& vs) {
-            return std::find(vs.begin(), vs.end(), a) != vs.end() &&
-                   std::find(vs.begin(), vs.end(), b) != vs.end();
-        };
-        std::set<size_t> ts;
-        for (const size_t t : tids_at(w)) ts.insert(t);
-        if (w == b) {
-            for (const size_t t : tids_at(a)) ts.insert(t);
-        }
-        for (const size_t t : ts) {
-            if (!both(oriented_tet_vids(t)) && !inO_t(t)) return true;
-        }
-        std::vector<F3> fs = faces_at(w);
-        if (w == b) {
-            const std::vector<F3> fa = faces_at(a);
-            fs.insert(fs.end(), fa.begin(), fa.end());
-        }
-        std::map<F3, bool> f_in;
-        for (const F3& f : fs) {
-            if (both(f)) continue;
-            bool& in = f_in[fkey({{rn(f[0]), rn(f[1]), rn(f[2])}})];
-            in = in || inO_f(f);
-        }
-        for (const auto& [g, in] : f_in) {
-            if (!in) return true;
-        }
-        std::map<size_t, bool> e_in; // by the other end, after the collapse
-        for (const size_t u : link(w)) {
-            if (w == b && u == a) continue;
-            bool& in = e_in[rn(u)];
-            in = in || inO_e(w, u);
-        }
-        if (w == b) {
-            for (const size_t u : link(a)) {
-                if (u == b) continue;
-                bool& in = e_in[u];
-                in = in || inO_e(a, u);
-            }
-        }
-        for (const auto& [u, in] : e_in) {
-            if (!in) return true;
-        }
-        return false;
-    };
-    const auto alive_tet = [&](const T4& t) -> std::optional<size_t> {
-        for (const size_t x : tids_at_edge(t[0], t[1])) {
-            if (sorted_tet(x) == t) return x;
-        }
-        return std::nullopt;
-    };
-    // CANDU_REMESH_1253: PR 1253's failing front vertices of its exit check, with their targets,
-    // which this file's exit test does not make: empty here.
-    std::map<size_t, Vector3d> contact_to;
     // Whether vertex w (b, or a vertex of Lk(a, b)) has a simplex off O in its star after the
     // collapse a -> b, read from the labels before it: the simplices at w (and, for w = b, at a)
     // that do not hold both a and b, with a renamed b; two that meet in one simplex (a face or an
@@ -3694,14 +3306,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         // The vertices R3d's rounding sweep rounded, and the un-rounded left after it; anchored
         // tracked points R3d gave a move.
         size_t d_rounded = 0, ur_left = 0, d_ball = 0;
-        // CANDU_REMESH_1253: PR 1253's counters (its RemeshStats): Rule V; the quality step's
-        // engine refusals; (C) refusals of R3b, R3c, R3a and R3d; (C) state disagreeing with a
-        // fresh reading after R3; R3d frozen tracked points and front vertices on a curve or a
-        // surface; slide positions refused by G', the sliding vertices it left, and those of
-        // them with a front face outside the band where the pass started.
-        size_t c_rule_v = 0, c_engine = 0, s_engine = 0, c_C = 0, s_C = 0, a_C = 0, c_stale = 0,
-               d_point = 0, d_front_feature = 0, d_C = 0, d_band = 0, d_band_v = 0, d_band_pre = 0,
-               d_band_v_pre = 0;
     };
     // The engine's after-check of every R3 operation (m_t_ops_grow_check, from invariants(),
     // which rolls a refusal back): the band maps of the tets the operation made, and the rule "No
@@ -3732,11 +3336,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // The engine hands the (C) check every tet of St(b), and those of St(b) the collapse did not
     // make keep their closed stars, so their entries stay (memo_forget(r3_new), the (C) check).
     std::vector<T4> r3_images;
-    // CANDU_REMESH_1253: PR 1253's (C) state of each vertex as R3 has left it (brk_c), the
-    // refusal count of the running operation's kind, and a swap the hook refused.
-    std::vector<char> brk_c;
-    size_t* r3_c_refused = nullptr;
-    bool swap_hook_refused = false;
     const auto memo_forget = [&](const std::vector<T4>& ts) {
         for (const T4& t : ts) {
             memo_t.erase(t);
@@ -3745,7 +3344,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const size_t v : t) memo_v.erase(v);
         }
     };
-    // The comment at u_unr. un_t: per tet of a gap, un_gap()'s value (cleared when
+    // Where the level set cannot be reached. un_t: per tet of a gap, un_gap()'s value (cleared when
     // the mesh or O changes); un_c: the component of O of a vertex, found once, as no operation
     // joins or splits them.
     std::unordered_map<size_t, char> un_t;
@@ -3812,14 +3411,11 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const F3& f : faces_of(x))
                 if (!inO_f(f) && nf.insert(f).second) add(tids_at_face(f));
         }
-        if (g == 0 &&
-            (comps.size() > 1 || (u_unr2 && nv.size() + nf.size() != ne.size() + T.size())))
-            g = 1;
+        if (g == 0 && comps.size() > 1) g = 1;
         for (const size_t t : T) un_t[t] = g;
         return g;
     };
     const auto unreachable = [&](const size_t v) {
-        if (!u_unr) return false;
         bool any = false;
         for (const size_t t : get_one_ring_tids_for_vertex(v))
             any = any || (un_open(t) && un_gap(t) != 0);
@@ -3882,13 +3478,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         for (const size_t t : tids_at_face(f)) n += m_tet_attribute[t].label != 0;
         return n == 1;
     };
-    // CANDU_NF_REMESH=1 (unset = no change; Uday 12-26): a collapse, a swap or a move of the
-    // remeshing after which the front has a fold (nf_folds(), as Growth's test) that was not there
-    // before is refused. nfr_now: the fold edges now. A collapse a -> b carries a fold at (a, x) to
-    // (b, x); a split carries the fold of the edge it halves, so splits are not tested. Why:
-    // clipped screw out, the front has no fold when the remeshing of round 1 starts and 9 to 13
-    // when it ends.
-    const bool nfr_on = u_env("CANDU_NF_REMESH", 0) == 1;
+    // The remeshing makes no fold: a collapse, a swap or a move after which the front has a fold
+    // (nf_folds(), as Growth's test) that was not there before is refused. nfr_now: the fold edges
+    // now. A collapse a -> b carries a fold at (a, x) to (b, x); a split carries the fold of the
+    // edge it halves, so splits are not tested. Why: clipped screw out, the front has no fold when
+    // the remeshing of round 1 starts and 9 to 13 when it ends.
     std::set<E2> nfr_now;
     size_t nfr_split = 0;
     size_t nfr_refused = 0, nfr_start = 0;
@@ -3904,19 +3498,11 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     const auto r3_begin = [&]() {
         assign_bands();
-        if (nfr_on) {
-            std::vector<T4> all;
-            for (const Tuple& t : get_tets()) all.push_back(sorted_tet(t.tid(*this)));
-            nfr_now = nf_folds(nfr_edges(all));
-            nfr_refused = 0, nfr_split = 0, nfr_start = nfr_now.size();
-        }
-        if (r1253) { // CANDU_REMESH_1253: PR 1253's r3_begin()
-            brk_c.assign(vert_capacity(), 0);
-            for (const Tuple& t : get_vertices()) {
-                const size_t v = t.vid(*this);
-                brk_c[v] = breaks_c(v) ? 1 : 0;
-            }
-        }
+        std::vector<T4> all;
+        for (const Tuple& t : get_tets()) all.push_back(sorted_tet(t.tid(*this)));
+        nfr_now = nf_folds(nfr_edges(all));
+        nfr_refused = 0, nfr_split = 0, nfr_start = nfr_now.size();
+
         m_t_ops_grow_check = [&](const std::vector<Tuple>& tets) {
             r3_made.clear();
             for (const Tuple& t : tets) r3_made.push_back(sorted_tet(t.tid(*this)));
@@ -3969,40 +3555,28 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
                 return false;
             }
-            if (r1253) { // CANDU_REMESH_1253: PR 1253's after-check, (C) newly broken
-                std::set<size_t> vs;
-                for (const T4& t4 : r3_made) vs.insert(t4.begin(), t4.end());
-                if (!grow_r1253::c_after_check(vs, breaks_c, brk_c)) {
-                    ++*r3_c_refused;
-                    if (forget) {
-                        memo_forget(r3_removed);
-                        memo_forget(r3_new);
-                    }
-                    return false;
+            // the comment at nfr_on
+            const std::vector<E2> es = nfr_edges(r3_made);
+            const std::set<E2> now = nf_folds(es);
+            const bool col = hook_pending;
+            for (const E2& e : now) {
+                bool had = fd_phase == 0 || nfr_now.count(e) > 0;
+                if (!had && col && (e[0] == hook_b || e[1] == hook_b)) {
+                    const size_t x = e[0] == hook_b ? e[1] : e[0];
+                    had = nfr_now.count(ekey(hook_a, x)) > 0;
                 }
-            }
-            if (nfr_on) { // the comment at nfr_on
-                const std::vector<E2> es = nfr_edges(r3_made);
-                const std::set<E2> now = nf_folds(es);
-                const bool col = hook_pending;
-                for (const E2& e : now) {
-                    bool had = fd_phase == 0 || nfr_now.count(e) > 0;
-                    if (!had && col && (e[0] == hook_b || e[1] == hook_b)) {
-                        const size_t x = e[0] == hook_b ? e[1] : e[0];
-                        had = nfr_now.count(ekey(hook_a, x)) > 0;
-                    }
-                    if (fd_phase == 0 && nfr_now.count(e) == 0) ++nfr_split; // log only
-                    if (had) continue;
-                    ++nfr_refused;
-                    if (forget) {
-                        memo_forget(r3_removed);
-                        memo_forget(r3_new);
-                    }
-                    return false;
+                if (fd_phase == 0 && nfr_now.count(e) == 0) ++nfr_split; // log only
+                if (had) continue;
+                ++nfr_refused;
+                if (forget) {
+                    memo_forget(r3_removed);
+                    memo_forget(r3_new);
                 }
-                for (const E2& e : es) nfr_now.erase(e);
-                nfr_now.insert(now.begin(), now.end());
+                return false;
             }
+            for (const E2& e : es) nfr_now.erase(e);
+            nfr_now.insert(now.begin(), now.end());
+
             // The collapse is accepted (no check runs after this one), so the kept answers it
             // changes go.
             if (hook_pending) {
@@ -4028,16 +3602,15 @@ void TopoOffsetTetMesh::t_ops_grow()
             r3_forb_refused[2],
             r3_forb_refused[3]);
         r3_forb_refused = {};
-        if (nfr_on)
-            logger().info(
-                "\t[grow] round {} (R3) CANDU_NF_REMESH: fold edges at the start {}, operations "
-                "refused for a new fold {}, fold edges at the end {}, counted first after a split "
-                "{}",
-                round,
-                nfr_start,
-                nfr_refused,
-                nfr_now.size(),
-                nfr_split);
+        logger().info(
+            "\t[grow] round {} (R3) NF_REMESH: fold edges at the start {}, operations "
+            "refused for a new fold {}, fold edges at the end {}, counted first after a split "
+            "{}",
+            round,
+            nfr_start,
+            nfr_refused,
+            nfr_now.size(),
+            nfr_split);
         assign_bands();
     };
     // R3a, length splits, the old loop's (t_ops_loop(), length splits): the engine's pass
@@ -4199,7 +3772,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             return false;
         };
     // The rule on the front (lead_12-23/front_hold/envelope_rule.tex), in the remeshing alone, as
-    // 2D's (TOpsGrow2d.cpp, front_eps, says what it keeps, what measured it and why eps = l / 4).
+    // 2D's (TOpsGrow2d.cpp says what it keeps); eps = l.
     // F: the front faces (the faces in exactly one tet of O, those on dOmega among them) where
     // the round's remeshing starts (front_F, remesh_r3()). A collapse a -> b that removes a front
     // vertex runs only along an edge of a front face at a and under O's rules on a collapse
@@ -4209,22 +3782,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // otherwise it is refused. The test is the engine's exact envelope (fastEnvelope: doubles
     // in, exact predicates), a prism of half-width eps / sqrt(3) about each triangle: it admits
     // every triangle within eps / sqrt(3) and none farther than eps.
-    const double front_eps = l_term / 4.;
-    // DIAGNOSTIC CANDU_ENV_L (12-25): 1 = the envelope of F (front_F, rule (a)) has width l in
-    // place of l / 4; the envelope of the front faces at the vertex before (rule (b)) keeps
-    // eps = l / 4. Unset = today's behaviour. Asked to see whether the remeshing, with more room
-    // around the front, changes the front on r10_prism, r2_sphere_convex_c and wall.
-    // 2 (12-25) = both envelopes have width l: that of F (rule (a)) and that of the front faces
-    // at the vertex before (rule (b)); with 1 alone rule (b) still held the front within l / 4.
-    const int env_l_switch = [] {
-        const char* e = std::getenv("CANDU_ENV_L");
-        if (e == nullptr) return 0;
-        if (std::string(e) == "1") return 1;
-        if (std::string(e) == "2") return 2;
-        return 0;
-    }();
-    const double front_F_eps = env_l_switch >= 1 ? l_term : front_eps;
-    const double front_b_eps = env_l_switch == 2 ? l_term : front_eps;
     std::unique_ptr<Envelope> front_F; // the envelope of F; none if F is empty
     using FrontTri = std::array<Vector3d, 3>;
     const auto front_tri = [&](const F3& f, const size_t x, const Vector3d& px) {
@@ -4271,7 +3828,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             ++n_a;
             return false;
         }
-        if (!in_envelope(front_envelope(before, front_b_eps).get(), made)) {
+        if (!in_envelope(front_envelope(before, l_term).get(), made)) {
             ++n_b;
             return false;
         }
@@ -4298,134 +3855,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         ++rs.c_env_ok;
         return true;
     };
-    // The rules above run inside the engine's collapse, through its application hooks
-    // (m_t_ops_grow_collapse_vertex: the first of the component's rules in collapse_edge_before(),
-    // after the base's; it starts with the test for a new tet flat, get_quality() >= MAX_ENERGY,
-    // which the engine's AMIPS rule admits where a is un-rounded or its star holds one;
-    // m_t_ops_grow_collapse_last: O's and I's link conditions, last there), counting
-    // into hook_rs (declared with the (C) check). The vertex hook also records the try (r3_removed,
-    // a, b) for the (C) check, whose accept path drops the kept answers the collapse changes. The
-    // hooks keep state (brk_c, the memo, the kept answers) and the engine screens with dry runs
-    // only in its parallel passes: the loop runs at num_threads 0 only (thrown where it starts).
-    // Each rule only reads the mesh, so where it runs decides only which guard counts a refusal.
-    // MEASURED (u7 against u6, the same rules ahead of the engine's call, the 8 cases): out.msh md5
-    // identical in all 8, rounds and worst AMIPS the same, wall within 5%.
-    //
-    // The front moves in the remeshing only under the rule on the front (front_collapse_ok(),
-    // above): a collapse that removes a front vertex (on_front(), the exit test's) is admitted
-    // only by it; a swap neither removes nor makes a front face (the swap hook); splits as
-    // before, so a split of an edge of a front face adds a front vertex. A collapse a -> b with a
-    // off the front, onto any b, changes no front face and moves no vertex. The Growth phase is
-    // not restricted. As 2D's.
-    // CANDU_REMESH_1253: PR 1253's rules for a collapse a -> b (o_rules_front(), o_rules_sub(),
-    // o_rules_link()), copied; the band, the join rule and Rule V are grow_r1253::'s, as 2D's.
-    const auto o_rules_front_1253 = [&](const size_t a, const size_t b, RemeshStats& rs) {
-        // 2a. O's faces at a, held: each either keeps its plane with a renamed b, or is a face of
-        // O's boundary whose new face lies in the band (with a vertex off the level set, only f
-        // <= delta + tol on all of it). See 2D's o_rules_sub_1253 for the measurements.
-        if (inO_v(a)) {
-            for (const F3& f : faces_at(a)) {
-                if (std::find(f.begin(), f.end(), b) != f.end() || !o_face(f)) continue;
-                if (coplanar(f, b)) continue;
-                if (o_tets_at(f) != 1) {
-                    ++rs.c_o_bend;
-                    return false;
-                }
-                std::array<Vector3d, 3> g;
-                for (size_t j = 0; j < 3; ++j) g[j] = P(f[j] == a ? b : f[j]);
-                const bool contact_f = grow_r1253::front_contact(
-                    {f[0], f[1], f[2]},
-                    on_level_set,
-                    contact_to.count(a) > 0);
-                if (!grow_r1253::collapse_band_ok(
-                        contact_f,
-                        [&] { return tri_lo(g[0], g[1], g[2]); },
-                        [&] { return tri_hi(g[0], g[1], g[2]); },
-                        fdelta,
-                        ftol)) {
-                    ++rs.c_band;
-                    return false;
-                }
-                if (contact_f) ++collapse_contact_n;
-            }
-        }
-        // 3. The level set: the join rule and Rule V (grow_r1253::).
-        std::set<size_t> opp; // the vertices of Lk(a, b)
-        for (const size_t t : tids_at_edge(a, b)) {
-            for (const size_t u : oriented_tet_vids(t)) {
-                if (u != a && u != b) opp.insert(u);
-            }
-        }
-        const bool b_front_after = (inO_v(a) || inO_v(b)) && off_o_after(a, b, b);
-        if (grow_r1253::join_refused(b_front_after, front_lbl(b), on_level_set(b))) {
-            ++rs.c_join;
-            return false;
-        }
-        if (!on_level_set(b)) {
-            const auto front_after_c = [&](const size_t c) {
-                return inO_v(c) && off_o_after(a, b, c);
-            };
-            if (grow_r1253::rule_v_refused(
-                    a,
-                    b,
-                    opp,
-                    dist,
-                    on_level_set,
-                    front_lbl,
-                    front_after_c,
-                    fdelta)) {
-                ++rs.c_rule_v;
-                return false;
-            }
-        }
-        return true;
-    };
-    const auto o_rules_sub_1253 =
-        [&](const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
-            // 2. O, as 2D's: a vertex of O on no edge of O has nothing to collapse along; a vertex
-            // of O's substructure collapses only along it, not at a point of it (order 3); a
-            // curve of it only where its two edges at a are exactly collinear.
-            if (inO_v(a)) {
-                bool on_edge = false;
-                for (const size_t y : link(a)) on_edge = on_edge || inO_e(a, y);
-                if (!on_edge) {
-                    ++rs.c_o_alone;
-                    return false;
-                }
-                sub_install(o_sub_1253, kept.o);
-                const size_t oa = m_t_ops_grow_sub(0, {{a, size_t(-1), size_t(-1)}});
-                sub_clear();
-                if (oa == 3) {
-                    ++rs.c_o_branch;
-                    return false;
-                }
-                if (oa >= 1) {
-                    if (o_order_e(a, b) < oa) {
-                        ++rs.c_off_o;
-                        return false;
-                    }
-                    if (oa == 2) {
-                        size_t c = a; // the other end of a's other edge of order 2
-                        for (const size_t y : link(a)) {
-                            if (y != b && o_order_e(a, y) == 2) c = y;
-                        }
-                        if (c == a || !collinear(c, a, b)) {
-                            ++rs.c_o_bend;
-                            return false;
-                        }
-                    }
-                }
-            }
-            return true;
-        };
-    const auto o_rules_link_1253 =
-        [&](const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
-            if (inO_v(a) && !link_ok_with(a, b, o_sub_1253, kept.o)) {
-                ++rs.c_o_link;
-                return false;
-            }
-            return true;
-        };
     m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
         if (hook_rs == nullptr) return true;
         hook_pending = false;
@@ -4441,13 +3870,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                 return false;
             }
         }
-        if (r1253) // CANDU_REMESH_1253: PR 1253's rules
-            hook_refused = !(
-                o_rules_front_1253(a, b, *hook_rs) && o_rules_sub_1253(a, b, *hook_rs, *hook_kept));
-        else
-            hook_refused =
-                !(o_rules_front(a, b, *hook_rs) && rules_sub(true, a, b, *hook_rs) &&
-                  (!on_front(a) || front_collapse_ok(a, b, *hook_rs)));
+        hook_refused =
+            !(o_rules_front(a, b, *hook_rs) && rules_sub(true, a, b, *hook_rs) &&
+              (!on_front(a) || front_collapse_ok(a, b, *hook_rs)));
         // The try, for the (C) check (r3_removed: the engine's hook forgets their entries,
         // memo_forget()) and its accept path (the kept answers).
         if (!hook_refused) {
@@ -4470,9 +3895,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     m_t_ops_grow_collapse_last = [&](const size_t a, const size_t b) {
         if (hook_rs == nullptr) return true;
-        hook_refused = r1253 ? !o_rules_link_1253(a, b, *hook_rs, *hook_kept) // CANDU_REMESH_1253
-                             : !(rules_link(false, a, b, *hook_rs, *hook_kept) &&
-                                 rules_link(true, a, b, *hook_rs, *hook_kept));
+        hook_refused =
+            !(rules_link(false, a, b, *hook_rs, *hook_kept) &&
+              rules_link(true, a, b, *hook_rs, *hook_kept));
         return !hook_refused;
     };
     // R3b, length collapses: the engine's collapse pass (collapse_all_edges(true)), as TetWild's
@@ -4548,7 +3973,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         Kept2 kept; // through the pass
         hook_rs = &rs;
         hook_kept = &kept;
-        r3_c_refused = &rs.c_C; // CANDU_REMESH_1253's (C) after-check count
         const bool t_ops_was = m_t_ops;
         const OpRules rules_was = m_op_rules;
         const bool limit_was = m_params.limit_collapse_length;
@@ -4618,28 +4042,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (all) common.push_back(v);
         }
         std::sort(common.begin(), common.end());
-        if (r1253) { // CANDU_REMESH_1253: PR 1253's hook (no rule on I's substructure, no tag rule)
-            swap_hook_refused = true;
-            if (common.size() == 2) {
-                if (!surface && !edge_free(common[0], common[1])) {
-                    ++swap_hook_rs->s_tracked;
-                    return false;
-                }
-                if (o_order_e(common[0], common[1]) != 0) {
-                    ++swap_hook_rs->s_o;
-                    return false;
-                }
-            } else if (common.size() == 3 && o_face(F3{{common[0], common[1], common[2]}})) {
-                ++swap_hook_rs->s_o;
-                return false;
-            }
-            swap_hook_refused = false;
-            r3_removed.clear();
-            for (const size_t t : tids) r3_removed.push_back(sorted_tet(t));
-            r3_made.clear();
-            flip_pending = surface;
-            return true;
-        }
         if (common.size() == 2) {
             if (!surface && !edge_free(common[0], common[1])) {
                 ++swap_hook_rs->s_tracked;
@@ -4731,7 +4133,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             m_tet_attribute[t.tid(*this)].m_quality = get_quality(t);
         }
         swap_hook_rs = &rs;
-        r3_c_refused = &rs.s_C; // CANDU_REMESH_1253's (C) after-check count
         const OpRules saved_rules = m_op_rules;
         m_op_rules = OpRules::TetWild;
         const size_t f0 = n_flips;
@@ -4746,196 +4147,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             rs.swaps,
             rs.face_swaps,
             n_flips - f0);
-    };
-    // CANDU_REMESH_1253: PR 1253's quality step (r3q_ops()), copied, with its try_collapse() and
-    // try_swap(): each tet with AMIPS above stop_energy, worst first, removed by R3b's collapse of
-    // one of its edges (shortest first, both directions), else by R3c's swap of one of its edges
-    // (3-2, 4-4, 5-6, longest first) or faces (2-3), else by the split of its longest edge
-    // (grow_r1253::quality_cell(); the swaps are 3D's alone).
-    const auto try_collapse_1253 =
-        [&](const size_t a, const size_t b, RemeshStats& rs, Kept2& kept) {
-            r3_removed.clear(); // the engine's hook forgets their entries (memo_forget())
-            for (const size_t t : tids_at(a)) r3_removed.push_back(tkey(oriented_tet_vids(t)));
-            Tuple e = tuple_from_edge({{a, b}});
-            if (e.vid(*this) != a) e = e.switch_vertex(*this); // the engine retires the tuple's
-            r3_made.clear();
-            r3_c_refused = &rs.c_C;
-            const size_t c_C0 = rs.c_C;
-            const bool t_ops_was = m_t_ops;
-            const OpRules rules_was = m_op_rules;
-            const bool limit_was = m_params.limit_collapse_length;
-            m_t_ops = false;
-            m_op_rules = OpRules::TetWild;
-            m_params.limit_collapse_length = true;
-            std::vector<Tuple> made;
-            hook_rs = &rs;
-            hook_kept = &kept;
-            hook_refused = false;
-            const bool done = collapse_edge(e, made);
-            hook_rs = nullptr;
-            hook_kept = nullptr;
-            hook_pending = false;
-            m_t_ops = t_ops_was;
-            m_op_rules = rules_was;
-            m_params.limit_collapse_length = limit_was;
-            if (!done) {
-                memo_forget(r3_removed);
-                memo_forget(r3_made);
-            }
-            r3_removed.clear();
-            if (!done && rs.c_C == c_C0 && !hook_refused) ++rs.c_engine;
-            return done;
-        };
-    const auto try_swap_1253 =
-        [&](const std::vector<size_t>& ring, const Tuple& t, const int kind, RemeshStats& rs) {
-            r3_removed.clear();
-            for (const size_t r : ring) {
-                r3_removed.push_back(sorted_tet(r));
-                m_tet_attribute[r].m_quality = get_quality(tuple_from_tet(r));
-            }
-            r3_made.clear();
-            r3_c_refused = &rs.s_C;
-            const size_t s_C0 = rs.s_C;
-            const OpRules saved_rules = m_op_rules;
-            m_op_rules = OpRules::TetWild;
-            std::vector<Tuple> made;
-            swap_hook_rs = &rs;
-            swap_hook_refused = false;
-            const bool done = kind == 3   ? swap_edge(t, made)
-                              : kind == 4 ? swap_edge_44(t, made)
-                              : kind == 5 ? swap_edge_56(t, made)
-                                          : swap_face(t, made);
-            swap_hook_rs = nullptr;
-            flip_pending = false;
-            m_op_rules = saved_rules;
-            if (!done) {
-                memo_forget(r3_removed);
-                memo_forget(r3_made);
-            }
-            r3_removed.clear();
-            if (!done && rs.s_C == s_C0 && !swap_hook_refused) ++rs.s_engine;
-            return done;
-        };
-    const auto r3q_ops_1253 = [&]() {
-        std::vector<std::pair<double, T4>> bad;
-        for (const size_t tid : all_tids()) {
-            const double q = std::cbrt(get_quality(oriented_tet_vids(tid)));
-            if (q > m_params.stop_energy) bad.push_back({q, sorted_tet(tid)});
-        }
-        grow_r1253::sort_worst_first(bad);
-        RemeshStats qrs;
-        size_t n_col = 0, n_swap = 0, n_split = 0, n_none = 0, n_split_C = 0, n_split_other = 0;
-        const size_t flips0 = n_flips;
-        const auto valid_v = [&](const size_t v) { return tuple_from_vertex(v).is_valid(*this); };
-        const auto edge_ok = [&](const size_t a, const size_t b) {
-            return valid_v(a) && valid_v(b) && !get_incident_tids_for_edge(a, b).empty();
-        };
-        for (const auto& [q, t4] : bad) {
-            if (!alive_tet(t4).has_value()) continue;
-            std::vector<std::pair<double, std::array<size_t, 2>>> es;
-            for (const E2& e : edges_of_tet(t4))
-                es.push_back({(P(e[0]) - P(e[1])).squaredNorm(), e});
-            std::sort(es.begin(), es.end());
-            const auto collapse = [&](const size_t a, const size_t b) {
-                fd_phase = 1;
-                Kept2 kept;
-                const bool done = try_collapse_1253(a, b, qrs, kept);
-                fd_phase = 0;
-                return done;
-            };
-            const auto swaps = [&]() {
-                bool done = false;
-                fd_phase = 2;
-                for (auto it = es.rbegin(); it != es.rend() && !done; ++it) {
-                    const size_t a = it->second[0], b = it->second[1];
-                    if (!valid_v(a) || !valid_v(b)) continue;
-                    const std::vector<size_t> ring = tids_at_edge(a, b);
-                    if (ring.size() < 3 || ring.size() > 5) continue;
-                    done = try_swap_1253(ring, tuple_from_edge({{a, b}}), int(ring.size()), qrs);
-                }
-                if (!done && alive_tet(t4).has_value()) {
-                    for (const F3& f : faces_of(t4)) {
-                        if (!try_tuple_from_face(f).has_value()) continue;
-                        const std::vector<size_t> ring = tids_at_face(f);
-                        if (ring.size() != 2) continue;
-                        done = try_swap_1253(ring, std::get<0>(tuple_from_face(f)), 2, qrs);
-                        if (done) break;
-                    }
-                }
-                fd_phase = 0;
-                return done;
-            };
-            const auto split = [&](const size_t a, const size_t b) {
-                if (!valid_v(a) || !valid_v(b) || get_incident_tids_for_edge(a, b).empty())
-                    return false;
-                m_edge_split_mode = EdgeSplitMode::Midpoint;
-                r3_c_refused = &q_C;
-                r3_removed.clear();
-                const Tuple t = tuple_from_edge({{a, b}});
-                reserve_free_slots(cell_slot_bound(t), 1);
-                const size_t m0 = vert_capacity(), c0 = q_C;
-                std::vector<Tuple> made;
-                const bool ok = split_edge(t, made);
-                if (ok) {
-                    ++n_split;
-                    for (size_t v = m0; v < vert_capacity(); ++v) {
-                        if (tuple_from_vertex(v).is_valid(*this)) keep_order(v);
-                    }
-                } else if (q_C > c0) {
-                    ++n_split_C;
-                } else {
-                    ++n_split_other;
-                }
-                return ok;
-            };
-            switch (grow_r1253::quality_cell(
-                es,
-                [&] { return alive_tet(t4).has_value(); },
-                edge_ok,
-                collapse,
-                swaps,
-                split)) {
-            case grow_r1253::QOutcome::Collapse: ++n_col; break;
-            case grow_r1253::QOutcome::Swap: ++n_swap; break;
-            case grow_r1253::QOutcome::Split: break;
-            default: ++n_none; break; // 3D counts a tet gone and a refused split as "neither"
-            }
-        }
-        size_t after = 0;
-        for (const size_t tid : all_tids())
-            after += std::cbrt(get_quality(oriented_tet_vids(tid))) > m_params.stop_energy;
-        logger().info(
-            "\t[grow] round {} (R3 of PR 1253) quality step: tets with AMIPS > {} before {}, "
-            "removed by a collapse {}, by a swap {}, split {} (refused: (C) {}, other {}), neither "
-            "{}; after {}; refusals, collapses: O-alone {} off-O {} O-branch {} O-bend {} band {} "
-            "O-link {} join {} rule-V {} flat {} engine {} (C) {}; swaps: tracked {} O {} (C) {} "
-            "engine {}, surface flips {}",
-            round,
-            m_params.stop_energy,
-            bad.size(),
-            n_col,
-            n_swap,
-            n_split,
-            n_split_C,
-            n_split_other,
-            n_none,
-            after,
-            qrs.c_o_alone,
-            qrs.c_off_o,
-            qrs.c_o_branch,
-            qrs.c_o_bend,
-            qrs.c_band,
-            qrs.c_o_link,
-            qrs.c_join,
-            qrs.c_rule_v,
-            qrs.c_flat,
-            qrs.c_engine,
-            qrs.c_C,
-            qrs.s_tracked,
-            qrs.s_o,
-            qrs.s_C,
-            qrs.s_engine,
-            n_flips - flips0);
     };
     // R3d, one smoothing pass, the old loop's (t_ops_loop(), smoothing): the engine's pass
     // (smooth_all_vertices(1)) under TetWild's rules, AMIPS, the stored quality refreshed first,
@@ -5114,10 +4325,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             rs.d_off_after,
             rs.t_smooth);
         logger().info(
-            "\t[grow] round {} (R3d): the rounding sweep rounded {} vertices, un-rounded left {}; "
-            "side-face refusals (run total) 0; faces refined (WMTK_GROW_R3_EXACT, run total) 0; "
-            "refusals the bounds alone would accept (WMTK_GROW_R3X_TRACE, run total) 0; "
-            "branch-and-bound reads (WMTK_GROW_R3_BB, run total) 0",
+            "\t[grow] round {} (R3d): the rounding sweep rounded {} vertices, un-rounded left {}",
             round,
             rs.d_rounded,
             rs.ur_left);
@@ -5135,258 +4343,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 total,
                 worst);
         }
-    };
-    // CANDU_REMESH_1253: PR 1253's R3d (r3d_smooth()), copied, with anchored_v() and
-    // forbidden_trees() it reads; the roles, the side rule, out_F and the front rule are
-    // grow_r1253::'s, as 2D's. Roles at the pass start: the domain wall frozen; a tracked point
-    // with no anchor, or on the front, frozen; a front vertex on a tracked curve or surface frozen;
-    // a front vertex more than tol off the level set moves as a vertex of O (the side rule) under
-    // the front rule (m_t_ops_grow_front_ok); a front vertex within tol slides on the level set
-    // (smooth_front_on_level_set(), projected, the front rule and (C) on each try); any other
-    // vertex, the side rule at a vertex of O. Role 3 (its contact slide), its offers again, and its
-    // scratch logs are not brought: contact_to is empty here (its exit check makes it).
-    const auto anchored_v = [&](const size_t v) {
-        return m_track_feature_points &&
-               m_feature_point_attribute[v].m_feature_point_id != NO_FEATURE_POINT;
-    };
-    const auto forbidden_trees = [&](const auto& faces, const auto& edges, size_t& forb) {
-        // The forbidden set of each band (allowed_*_k() false) as a spatial tree over the current
-        // mesh: the faces of forbidden tets not between two of them, and the forbidden faces,
-        // edges and vertices.
-        Eigen::MatrixXd V = Eigen::MatrixXd::Zero(Eigen::Index(vert_capacity()), 3);
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            V.row(Eigen::Index(v)) = P(v).transpose();
-        }
-        std::vector<std::shared_ptr<SimplicialComplexBVH>> fbvh(nb);
-        for (size_t k = 0; k < nb; ++k) {
-            const int kk = int(k);
-            std::vector<F3> fs;
-            std::vector<E2> es;
-            std::vector<size_t> ps;
-            for (const F3& f : faces) {
-                const std::vector<size_t> ts = tids_at_face(f);
-                size_t n_forbidden = 0;
-                for (const size_t t : ts) n_forbidden += !allowed_tet_k(kk, t);
-                if (!allowed_face_k(kk, f) ||
-                    (n_forbidden > 0 && (n_forbidden < ts.size() || ts.size() == 1)))
-                    fs.push_back(f);
-            }
-            for (const E2& e : edges) {
-                if (!allowed_edge_k(kk, e[0], e[1])) es.push_back(e);
-            }
-            for (const Tuple& t : get_vertices()) {
-                if (!allowed_vertex_k(kk, t.vid(*this))) ps.push_back(t.vid(*this));
-            }
-            forb += fs.size() + es.size() + ps.size();
-            if (fs.empty() && es.empty() && ps.empty()) continue;
-            Eigen::MatrixXi F(Eigen::Index(fs.size()), 3), E(Eigen::Index(es.size()), 2),
-                Pm(Eigen::Index(ps.size()), 1);
-            for (size_t i = 0; i < fs.size(); ++i)
-                F.row(Eigen::Index(i)) << int(fs[i][0]), int(fs[i][1]), int(fs[i][2]);
-            for (size_t i = 0; i < es.size(); ++i)
-                E.row(Eigen::Index(i)) << int(es[i][0]), int(es[i][1]);
-            for (size_t i = 0; i < ps.size(); ++i) Pm(Eigen::Index(i), 0) = int(ps[i]);
-            fbvh[k] = std::make_shared<SimplicialComplexBVH>();
-            fbvh[k]->init(V, Eigen::MatrixXi(0, 4), F, E, Pm);
-        }
-        return fbvh;
-    };
-    const auto r3d_smooth_1253 = [&](RemeshStats& rs) {
-        const double t0 = elapsed();
-        const size_t band1_0 = smooth_contact_band_n;
-        const auto front_off = [&]() {
-            size_t n = 0;
-            for (const Tuple& t : get_vertices()) {
-                const size_t v = t.vid(*this);
-                n += on_front(v) && !on_level_set(v);
-            }
-            return n;
-        };
-        rs.d_off_before = front_off();
-        const size_t nv = vert_capacity();
-        std::vector<char> role(nv, 0), side(nv, 0), front1(nv, 0);
-        std::vector<double> f0(nv, 0.);
-        std::vector<Vector3d> was(nv);
-        // The front faces at v, each by its two other vertices.
-        const auto front_faces = [&](const size_t v) {
-            std::vector<E2> out;
-            for (const F3& f : faces_at(v)) {
-                if (!o_face(f)) continue;
-                E2 uw{{0, 0}};
-                int j = 0;
-                for (const size_t x : f) {
-                    if (x != v) uw[size_t(j++)] = x;
-                }
-                out.push_back(uw);
-            }
-            return out;
-        };
-        const auto front_in_band = [&](const size_t v, const Vector3d& q) {
-            for (const E2& uw : front_faces(v)) {
-                if (!in_band(q, P(uw[0]), P(uw[1]))) return false;
-            }
-            return true;
-        };
-        std::vector<char> pre_out(nv, 0);
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            was[v] = P(v);
-            f0[v] = dist(v);
-            const bool wall = !m_vertex_attribute[v].on_bbox_faces.empty();
-            const int fd = feature_dim_v(v);
-            using R = grow_r1253::Role;
-            const R rl = grow_r1253::smooth_role(
-                3,
-                wall,
-                fd,
-                fd == 0 && anchored_v(v),
-                on_front(v),
-                contact_to.count(v) > 0,
-                on_level_set(v));
-            if (rl == R::Wall) {
-                ++rs.d_wall;
-            } else if (rl == R::Point) {
-                ++rs.d_point;
-            } else if (rl == R::Contact) {
-                role[v] = 3;
-                side[v] = 1;
-            } else if (rl == R::FrontFeature) {
-                ++rs.d_front_feature;
-            } else if (rl == R::FrontOff) {
-                role[v] = 1;
-                side[v] = 1;
-                front1[v] = 1;
-                ++smooth_contact_n;
-            } else if (rl == R::Slide) {
-                role[v] = 2;
-                if (!front_in_band(v, P(v))) {
-                    pre_out[v] = 1;
-                    ++rs.d_band_pre;
-                }
-            } else {
-                role[v] = 1;
-                side[v] = inO_v(v) ? 1 : 0;
-                rs.d_ball += fd == 0; // an anchored tracked point
-            }
-        }
-        m_t_ops_grow_smooth_role = [&](const size_t v) { return v < nv ? int(role[v]) : 0; };
-        m_t_ops_grow_side_ok = [&](const size_t v, const Vector3d& p) {
-            if (v >= nv || side[v] == 0) return true;
-            const bool ok = grow_r1253::side_ok(bx->distance(p), f0[v], fdelta, ftol);
-            rs.d_side += ok ? 0 : 1;
-            if (!ok || !front1[v]) return ok;
-            const bool front_ok = m_t_ops_grow_front_ok(v, was[v], p);
-            smooth_contact_band_n += front_ok ? 0 : 1;
-            return front_ok;
-        };
-        std::vector<char> band_refused(nv, 0);
-        size_t forb_n = 0, fz_n = 0, fz_ok = 0;
-        const auto ftree = forbidden_trees(all_faces(), all_edges(), forb_n);
-        const auto out_F = [&](const size_t v, const Vector3d& p) {
-            const auto& t = ftree[size_t(std::max(0, band_v(v)))];
-            if (!t) return std::numeric_limits<double>::infinity();
-            return grow_r1253::out_f(t->squared_dist(p), l_term);
-        };
-        m_t_ops_grow_front_ok = [&](const size_t v, const Vector3d& x, const Vector3d& q) {
-            const double of0 = out_F(v, x), of1 = out_F(v, q);
-            for (const E2& uw : front_faces(v)) {
-                const Vector3d &pu = P(uw[0]), &pw = P(uw[1]);
-                const double lo0 = tri_lo(x, pu, pw), hi0 = tri_hi(x, pu, pw);
-                const double lo1 = tri_lo(q, pu, pw), hi1 = tri_hi(q, pu, pw);
-                if (grow_r1253::
-                        front_move_ok(lo0, hi0, lo1, hi1, of0, of1, fdelta, ftol, fz_n, fz_ok))
-                    continue;
-                ++rs.d_band;
-                if (v < nv) band_refused[v] = 1;
-                return false;
-            }
-            return true;
-        };
-        r3_c_refused = &rs.d_C;
-        r3_removed.clear();
-        for (const Tuple& t : get_tets()) {
-            m_tet_attribute[t.tid(*this)].m_quality = get_quality(t);
-        }
-        const OpRules saved_rules = m_op_rules;
-        const bool t_ops_was = m_t_ops, frames_on = m_params.debug_output;
-        m_op_rules = OpRules::TetWild;
-        m_t_ops = true;
-        m_params.debug_output = false;
-        m_t_ops_grow_smooth_tries = true;
-        m_t_ops_grow_slide_tries = true;
-        m_t_ops_grow_r1253 = true;
-        smooth_all_vertices(1);
-        m_t_ops_grow_smooth_tries = false;
-        m_t_ops_grow_slide_tries = false;
-        m_t_ops_grow_r1253 = false;
-        rs.d_rounded = round_all_vertices();
-        rs.ur_left = count_unrounded();
-        m_params.debug_output = frames_on;
-        m_t_ops = t_ops_was;
-        m_op_rules = saved_rules;
-        m_t_ops_grow_smooth_role = nullptr;
-        m_t_ops_grow_side_ok = nullptr;
-        m_t_ops_grow_front_ok = nullptr;
-        rs.d_accepted = m_smooth_rejects.accepted.load();
-        rs.d_pre_inverted = m_smooth_rejects.already_inverted.load();
-        rs.d_envelope = m_smooth_rejects.envelope.load();
-        rs.d_inverted = m_smooth_rejects.inverted.load();
-        rs.d_quality = m_smooth_rejects.quality.load();
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            if (v < nv && band_refused[v] && P(v) == was[v]) {
-                ++rs.d_band_v;
-                rs.d_band_v_pre += pre_out[v];
-            }
-            if (v >= nv || P(v) == was[v]) continue;
-            ++rs.d_moved;
-            rs.d_moved_front += role[v] == 2;
-            const int fd = feature_dim_v(v);
-            rs.d_moved_feature += fd == 1 || fd == 2;
-            rs.d_moved_point += fd == 0;
-        }
-        rs.d_off_after = front_off();
-        rs.t_smooth = elapsed() - t0;
-        logger().info(
-            "\t[grow] round {} (R3 of PR 1253, R3d): one smoothing pass, vertices moved {}, of "
-            "them sliding on the level set {}, on a tracked curve or surface {}, tracked points "
-            "{}; "
-            "frozen: the domain wall {}, tracked points {}, front vertices on a curve or a surface "
-            "{}; refused: the side rule {}, (C) {}, slide positions by the front rule {} (of them "
-            "moves of front vertices off the level set {}; F zone decided {}, accepted {}), "
-            "sliding "
-            "vertices left in place by it {} (of them with a front face outside the band where the "
-            "pass started {}; such sliding vertices {}); the engine: accepted {}, pre-inverted {}, "
-            "envelope {}, inverted {}, quality {}; front vertices off the level set by more than "
-            "tol {} -> {}; rounding sweep {}, un-rounded left {}; R3d {:.3f} s",
-            round,
-            rs.d_moved,
-            rs.d_moved_front,
-            rs.d_moved_feature,
-            rs.d_moved_point,
-            rs.d_wall,
-            rs.d_point,
-            rs.d_front_feature,
-            rs.d_side,
-            rs.d_C,
-            rs.d_band,
-            smooth_contact_band_n - band1_0,
-            fz_n,
-            fz_ok,
-            rs.d_band_v,
-            rs.d_band_v_pre,
-            rs.d_band_pre,
-            rs.d_accepted,
-            rs.d_pre_inverted,
-            rs.d_envelope,
-            rs.d_inverted,
-            rs.d_quality,
-            rs.d_off_before,
-            rs.d_off_after,
-            rs.d_rounded,
-            rs.ur_left,
-            rs.t_smooth);
     };
     // Front vertices where the pre-condition fails (the take's own test, TAKE_CHECK).
     const auto front_breaking_C = [&]() {
@@ -5429,142 +4385,20 @@ void TopoOffsetTetMesh::t_ops_grow()
         for (const size_t tid : all_tids()) q = std::max(q, get_quality(oriented_tet_vids(tid)));
         return std::cbrt(q);
     };
-    // CANDU_REMESH_1253: PR 1253's remesh_r3(), its order (grow_r1253::run_order()): R3a, R3b,
-    // the quality step, R3c, R3d, the end of R3 (c_stale), the orientation check, the (C) count.
-    // Its after-R3 splits are not brought (see the switch). The op dump (od_ev) as today's.
-    const auto remesh_r3_1253 = [&](RemeshStats& rs) {
-        od_ev("-", 0, -1, "end-of-growth");
-        r3_begin();
-        const auto refresh_quality = [&]() {
-            for (const Tuple& t : get_tets()) {
-                m_tet_attribute[t.tid(*this)].m_quality = get_quality(t);
-            }
-        };
-        std::array<long, size_t(CollapseReject::COUNT)> rej0{};
-        grow_r1253::Order order;
-        order.split = [&]() {
-            double t0 = elapsed();
-            r3_c_refused = &rs.a_C;
-            rs.splits = r3a_split();
-            rs.t_a = elapsed() - t0;
-            logger().info(
-                "\t[grow] round {} (R3 of PR 1253) R3a split: splits {}, refused by (C) {}",
-                round,
-                rs.splits,
-                rs.a_C);
-        };
-        order.collapse = [&]() {
-            refresh_quality();
-            for (size_t i = 0; i < rej0.size(); ++i) rej0[i] = m_collapse_reject[i].load();
-            const double t0 = elapsed();
-            fd_phase = 1;
-            r3b_collapse(rs);
-            fd_phase = 0;
-            rs.t_b = elapsed() - t0;
-            logger().info(
-                "\t[grow] round {} (R3 of PR 1253) R3b collapse: collapses {}, refused: flat {}, "
-                "O-alone {}, off-O {}, O-branch {}, O-bend {}, band {}, O-link {}, join {}, rule-V "
-                "{}, (C) {}",
-                round,
-                rs.collapses,
-                rs.c_flat,
-                rs.c_o_alone,
-                rs.c_off_o,
-                rs.c_o_branch,
-                rs.c_o_bend,
-                rs.c_band,
-                rs.c_o_link,
-                rs.c_join,
-                rs.c_rule_v,
-                rs.c_C);
-        };
-        order.quality = [&]() {
-            refresh_quality();
-            r3q_ops_1253();
-            std::string by;
-            for (size_t i = 0; i < rej0.size(); ++i) {
-                const long d = m_collapse_reject[i].load() - rej0[i];
-                if (d != 0)
-                    by += fmt::format(
-                        "{}{} {}",
-                        by.empty() ? "" : ", ",
-                        collapse_reject_name(CollapseReject(i)),
-                        d);
-            }
-            logger().info(
-                "\t[grow] round {} (R3 of PR 1253): the engine's collapse refusals in R3b and the "
-                "quality step, by reason: {}",
-                round,
-                by.empty() ? "none" : by);
-        };
-        order.swap = [&]() {
-            const double t0 = elapsed();
-            fd_phase = 2;
-            r3c_swap(rs);
-            fd_phase = 0;
-            rs.t_c = elapsed() - t0;
-            logger().info(
-                "\t[grow] round {} (R3 of PR 1253) R3c swap: edge swaps {}, face swaps {}, "
-                "refused: "
-                "tracked {}, O {}, (C) {}",
-                round,
-                rs.swaps,
-                rs.face_swaps,
-                rs.s_tracked,
-                rs.s_o,
-                rs.s_C);
-        };
-        order.smooth = [&]() {
-            fd_phase = 3;
-            r3d_smooth_1253(rs);
-            fd_phase = 0;
-        };
-        order.end = [&]() {
-            r3_end();
-            od_ev("-", 0, -1, "remeshing");
-            for (const Tuple& t : get_vertices()) { // PR 1253's r3_end(): brk_c against a reading
-                const size_t v = t.vid(*this);
-                rs.c_stale += (breaks_c(v) ? 1 : 0) != (v < brk_c.size() ? brk_c[v] : 0);
-            }
-            envelope_reach(rs);
-            oriented_from = 0;
-            const bool oriented = positively_oriented(round, 0);
-            if (!oriented) stopped = true;
-            rs.c_after = front_breaking_C();
-            logger().info(
-                "\t[grow] round {} (R3 of PR 1253) end: orientation check {}, (C) state stale {}, "
-                "front vertices breaking (C) {}; after-R3 splits: not run (they read PR 1253's "
-                "exit check)",
-                round,
-                oriented ? "passed" : "failed",
-                rs.c_stale,
-                rs.c_after);
-        };
-        grow_r1253::run_order(order);
-    };
     const auto remesh_r3 = [&](RemeshStats& rs) {
-        if (r1253) {
-            remesh_r3_1253(rs);
-            return;
-        }
         od_ev("-", 0, -1, "end-of-growth");
         r3_begin();
         {
             std::vector<FrontTri> g;
             for (const F3& f : all_faces())
                 if (front_face(f)) g.push_back(front_tri(f, f[0], P(f[0])));
-            front_F = front_envelope(g, front_F_eps);
+            front_F = front_envelope(g, l_term);
         }
         logger().info(
             "\t[grow] round {} (R3): the envelope of the front faces where the remeshing starts, "
-            "width {:.6g} = {:.6g} l (CANDU_ENV_L {}); of the front faces at the vertex before, "
-            "width {:.6g} = {:.6g} l",
+            "and of those at the vertex before, width l = {:.6g}",
             round,
-            front_F_eps,
-            front_F_eps / l_term,
-            env_l_switch,
-            front_b_eps,
-            front_b_eps / l_term);
+            l_term);
         const auto worst_log = [&]() {
             return rlog ? worst_amips() : std::numeric_limits<double>::quiet_NaN();
         };
@@ -5575,7 +4409,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.t_a = elapsed() - t0;
         if (frames) write_debug_frame(fmt::format("r{}S1_split", round));
         rs.q_a = worst_log();
-        if (!redo_vs.empty() && u_redo_split) { // CANDU_REDO=1: the splits alone
+        if (!redo_vs.empty()) { // the splits alone
             r1_io_count(false);
             r3_end();
             od_ev("-", 0, -1, "remeshing");
@@ -5646,12 +4480,12 @@ void TopoOffsetTetMesh::t_ops_grow()
         od_ev("-", 0, -1, "remeshing");
         front_F.reset();
         logger().info(
-            "\t[grow] round {} (R3): the rule on the front, eps = l / 4 = {:.6g}: collapses of "
+            "\t[grow] round {} (R3): the rule on the front, eps = l = {:.6g}: collapses of "
             "front vertices admitted {}, refused off a front edge {}, by (a) {}, by (b) {}; "
             "smoothing moves of front vertices refused by the rule on f {}, by (a) {}, by (b) {}; "
             "front vertices smoothed {}",
             round,
-            front_eps,
+            l_term,
             rs.c_env_ok,
             rs.c_front,
             rs.c_env_a,
@@ -5870,22 +4704,18 @@ void TopoOffsetTetMesh::t_ops_grow()
             nfail,
             fail_list);
     };
-    // CANDU_SIZE_INPUT=1 (prototype; unset = no change; Uday 12-26): the sizing
-    // field starts from the input mesh: at every vertex, the scalar at which its longest edge is
-    // just not split. So the remeshing splits an edge for its length only where the front asked for
-    // a finer mesh. Why: clipped
+    // The sizing field starts from the input mesh: at every vertex, the scalar at which its longest
+    // edge is just not split. So the remeshing splits an edge for its length only where the front
+    // asked for a finer mesh. Why: clipped
     // screw out, 2550 tets: the first remeshing split every edge longer than 4/3 l in the whole box, 6662
     // splits, 24966 tets, and every later pass went over all of them.
-    const bool u_s0 = u_env("CANDU_SIZE_INPUT", 0) != 0;
-    if (u_s0)
-        for (const Tuple& t : get_edges()) {
-            const size_t a = t.vid(*this), b = t.switch_vertex(*this).vid(*this);
-            const double x =
-                1.000001 * std::sqrt((P(a) - P(b)).squaredNorm() / m_params.splitting_l2);
-            for (const size_t v : {a, b})
-                m_vertex_attribute[v].m_sizing_scalar =
-                    std::max(m_vertex_attribute[v].m_sizing_scalar, x);
-        }
+    for (const Tuple& t : get_edges()) {
+        const size_t a = t.vid(*this), b = t.switch_vertex(*this).vid(*this);
+        const double x = 1.000001 * std::sqrt((P(a) - P(b)).squaredNorm() / m_params.splitting_l2);
+        for (const size_t v : {a, b})
+            m_vertex_attribute[v].m_sizing_scalar =
+                std::max(m_vertex_attribute[v].m_sizing_scalar, x);
+    }
     {
         double smin = std::numeric_limits<double>::infinity(), smax = 0;
         for (const Tuple& t : get_vertices()) {
@@ -6062,31 +4892,29 @@ void TopoOffsetTetMesh::t_ops_grow()
                 pre_vcap = vert_capacity();
                 if (kc_on) kc_vs.insert(pre_ring.begin(), pre_ring.end());
             };
-            const auto after_take =
-                [&](const size_t s, const size_t splits0, const bool fill = true) {
-                    ++batches;
-                    stopped = !positively_oriented(round, batches);
-                    if (!fill) return; // CANDU_ONEPASS
-                    // After an operation (or a gap cut and an operation) at s that changed the mesh
-                    // or O: "insert in queue Q1 the front vertices in the closed stars of s, of the
-                    // vertices of Lk(s) before the operation, and of the vertices that the
-                    // operation made"; after a vertex of Q2, Lk(s) is read before the gap cut
-                    // (main.tex, Implementation). pre_ring holds s and Lk(s) as note_pre() read
-                    // them; the vertices made have indices from pre_vcap on. Q2 is left as it is.
-                    // Nothing is inserted after an operation that changed nothing.
-                    if (claimed_vs.empty() && st.splits() == splits0) return;
-                    std::vector<size_t> w = pre_ring;
-                    w.push_back(s);
-                    for (size_t v = pre_vcap; v < vert_capacity(); ++v)
-                        if (tuple_from_vertex(v).is_valid(*this)) w.push_back(v);
-                    const auto put = [&](const size_t x) {
-                        if (on_front(x)) queue1.insert(key(x));
-                    };
-                    for (const size_t x : w) {
-                        put(x);
-                        for (const size_t y : get_one_ring_vids_for_vertex(x)) put(y);
-                    }
+            const auto after_take = [&](const size_t s, const size_t splits0) {
+                ++batches;
+                stopped = !positively_oriented(round, batches);
+                // After an operation (or a gap cut and an operation) at s that changed the mesh
+                // or O: "insert in queue Q1 the front vertices in the closed stars of s, of the
+                // vertices of Lk(s) before the operation, and of the vertices that the
+                // operation made"; after a vertex of Q2, Lk(s) is read before the gap cut
+                // (main.tex, Implementation). pre_ring holds s and Lk(s) as note_pre() read
+                // them; the vertices made have indices from pre_vcap on. Q2 is left as it is.
+                // Nothing is inserted after an operation that changed nothing.
+                if (claimed_vs.empty() && st.splits() == splits0) return;
+                std::vector<size_t> w = pre_ring;
+                w.push_back(s);
+                for (size_t v = pre_vcap; v < vert_capacity(); ++v)
+                    if (tuple_from_vertex(v).is_valid(*this)) w.push_back(v);
+                const auto put = [&](const size_t x) {
+                    if (on_front(x)) queue1.insert(key(x));
                 };
+                for (const size_t x : w) {
+                    put(x);
+                    for (const size_t y : get_one_ring_vids_for_vertex(x)) put(y);
+                }
+            };
             const auto take_no_split = [&](const size_t s) {
                 claimed_vs.clear();
                 const size_t splits0 = st.splits();
@@ -6106,9 +4934,9 @@ void TopoOffsetTetMesh::t_ops_grow()
             // front dropped. thm:round-ends proves that a round ends (d <= 3); more than 100 x the
             // vertex slots taken from Q1 in one round contradicts it and throws.
             size_t q1_pops = 0, r2_passes = 0;
-            // CANDU_QUEUE_RULE=1 (unset = no change; Uday 12-26): Growth
-            // takes a front vertex, from either queue or in a sweep of max_tol cuts, only if it is
-            // not on the level set (within tau) or a front edge or triangle at it is past max_tol.
+            // Growth takes a front vertex, from either queue or in a sweep of max_tol cuts, only if
+            // it is not on the level set (within tau) or a front edge or triangle at it is past
+            // max_tol; during a trial, only one of the trial's.
             // Why: clipped screw out, from round 5 on no front triangle is past max_tol after the
             // remeshing, then the first step of the next round claims the cells across the grooves
             // again (75 triangles past max_tol, up to 44 tau) and the sweeps cut at the same 50
@@ -6116,7 +4944,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             const auto qr_takes = [&](const size_t s) {
                 if (kc_on && s < kc_v0 && !kc_zone.count(s) &&
                     (!kc_wide || vf(s).side == grow_exact::Side::OnLevelSet))
-                    return false; // CANDU_KEEP_CUT
+                    return false;
                 if (vf(s).side != grow_exact::Side::OnLevelSet) {
                     if (kc_wide && s < kc_v0) kc_took.insert(s);
                     return true;
@@ -6140,7 +4968,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     const size_t s = queue1.begin()->second;
                     queue1.erase(queue1.begin());
                     if (!on_front(s)) continue;
-                    if (u_qr && !qr_takes(s)) continue;
+                    if (!qr_takes(s)) continue;
                     // A beyond front vertex is taken as every other: the offset growth operation at
                     // it cuts, then gives up (take()).
                     if (take_no_split(s)) {
@@ -6148,8 +4976,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                         q1_after_q2 += q2_takes > 0;
                         continue;
                     }
-                    if (u_thenq1 && r2_passes > 0)
-                        continue; // CANDU_ONEPASS 2: nothing happens to it
                     queue2.insert(key(s));
                     q2_pushed.insert(s);
                 }
@@ -6157,7 +4983,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             size_t r1_passes = 0, n_restored = 0, n_nothing = 0;
             std::string per_r1 = "-";
             {
-                // CANDU_MT_SWEEP: the Q1 / Q2 passes, run once, and once more after each sweep that cut.
+                // The Q1 / Q2 passes, until both queues are empty.
                 const auto swp_passes = [&](const bool swp_first) {
                     drain_q1();
                     // The round order (Uday 12-16, both dimensions): the drain above is the round's
@@ -6178,7 +5004,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     // in 3 of 9 (point 19.1 -> 88.0) and 47 of 65, all within stop_energy
                     // (largest 88.6 and 94.7). Why the quality after R3: Growth cuts to make its
                     // claims, and R3 moves the front only under the rule on the front
-                    // (front_collapse_ok()), as 2D's: within eps = l / 4 of where R3 started, so what G
+                    // (front_collapse_ok()), as 2D's: within eps = l of where R3 started, so what G
                     // certifies at the front vertices holds after R3, except at the front vertices
                     // R3's splits make; a tested midpoint or centroid (settle_mark "edge", "face")
                     // can end up to eps above where G read it. The quality is the result's.
@@ -6234,7 +5060,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                             const size_t s = q.second;
                             if (!queue2.count(q) || !restorable(s)) continue;
                             queue2.erase(q);
-                            if (u_qr && !qr_takes(s)) continue;
+                            if (!qr_takes(s)) continue;
                             ++q2_takes;
                             ++n_restored;
                             claimed_vs.clear();
@@ -6251,7 +5077,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                             n_nothing += claimed_vs.empty() && st.splits() == splits0;
                             if (!claimed_vs.empty() || st.splits() != splits0)
                                 od_ev("Q2", batches + 1, long(s), "operation");
-                            after_take(s, splits0, !u_onepass);
+                            after_take(s, splits0);
                         }
                         logger().info(
                             "\t[grow] round {} R2 pass {}: queue2 {}, taken {} (changed nothing "
@@ -6264,7 +5090,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                             n_nothing - nothing0,
                             st.splits() - splits00,
                             st.n_claimed - claimed0);
-                        if (u_onepass) break;
                         const size_t c0 = st.n_claimed, k0 = st.cuts;
                         drain_q1();
                         ++r1_passes;
@@ -6276,17 +5101,16 @@ void TopoOffsetTetMesh::t_ops_grow()
                             st.n_claimed - c0,
                             st.cuts - k0,
                             queue2.size());
-                        if (u_thenq1) break;
                     }
                 };
-                const bool first = u_redo ? redo_first : round == 1;
+                const bool first = redo_first;
                 const auto first_pass = [&]() {
-                    if (u_keep && !first) queue1.clear();
+                    if (!first) queue1.clear();
                     swp_passes(true);
                 };
                 redo_vs.clear();
-                if (!(u_redo && first)) first_pass();
-                // CANDU_KEEP_CUT: kc is the mesh and O as they were before the cut on trial, a copy
+                if (!first) first_pass();
+                // kc is the mesh and O as they were before the cut on trial, a copy
                 // kept up to date over the stars that a kept cut changed. Vertex and tet indices of
                 // an undone cut are not used again (they stay removed), as everything kept by index
                 // relies on it.
@@ -6319,7 +5143,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     return a;
                 };
                 const auto kc_skip = [&](const std::vector<size_t>& x) {
-                    if (!u_keep) return false;
                     const auto it = kc_tried.find(x);
                     if (it == kc_tried.end() || it->second != kc_around(x)) return false;
                     ++kc_skipped;
@@ -6379,7 +5202,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                     kc_copy(kc.vx, m_vertex_extra.m_attributes, v);
                 };
                 const auto kc_all = [&]() {
-                    if (nb != 1) log_and_throw_error("CANDU_KEEP_CUT is written for one band only");
+                    if (nb != 1)
+                        log_and_throw_error("EXPERIMENTAL_t_ops_grow is written for one band only");
                     kc_off.clear();
                     for (size_t v = 0; v < vert_capacity(); ++v) {
                         kc_vtx(v, false);
@@ -6387,7 +5211,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     }
                     for (size_t t = 0; t < tet_capacity(); ++t) kc_tet(t, false);
                 };
-                if (u_keep && !stopped) kc_all();
+                if (!stopped) kc_all();
                 // How far the farthest point of an edge or a triangle past max_tol is from the
                 // level set, 0 for one that no rise or dip rule applies to. The rise side in
                 // floating point: 33 points on the edge, then a golden-section search next to the
@@ -6435,26 +5259,26 @@ void TopoOffsetTetMesh::t_ops_grow()
                                 for (const E2& e : edges_of_face(f)) es.insert(e);
                     return std::vector<E2>(es.begin(), es.end());
                 };
-                const auto kc_folds_of = [&](const std::vector<E2>& es) { // the comment at u_unr
-                    std::set<E2> f = nf_folds(es);
-                    for (auto it = f.begin(); u_unr && it != f.end();) {
-                        bool forb = false;
-                        for (const size_t v : *it)
-                            for (const size_t t : get_one_ring_tids_for_vertex(v))
-                                forb = forb || un_forb(t) || (un_open(t) && un_gap(t) == 2);
-                        it = forb ? f.erase(it) : std::next(it);
-                    }
-                    return f;
-                };
+                const auto kc_folds_of =
+                    [&](const std::vector<E2>& es) { // where the level set can be reached
+                        std::set<E2> f = nf_folds(es);
+                        for (auto it = f.begin(); it != f.end();) {
+                            bool forb = false;
+                            for (const size_t v : *it)
+                                for (const size_t t : get_one_ring_tids_for_vertex(v))
+                                    forb = forb || un_forb(t) || (un_open(t) && un_gap(t) == 2);
+                            it = forb ? f.erase(it) : std::next(it);
+                        }
+                        return f;
+                    };
                 const auto kc_all_folds = [&]() {
                     std::vector<size_t> all(vert_capacity());
                     std::iota(all.begin(), all.end(), size_t(0));
                     un_t.clear();
                     kc_folds = kc_folds_of(kc_front_edges(all));
                 };
-                if (u_keep) kc_all_folds();
+                kc_all_folds();
                 const auto kc_begin = [&](const std::vector<size_t>& ts, const double d) {
-                    if (!u_keep) return;
                     kc_d = d;
                     kc_on = true;
                     kc_vs.clear(), kc_dump.clear();
@@ -6466,16 +5290,15 @@ void TopoOffsetTetMesh::t_ops_grow()
                 };
                 // The trial's end: true if the cut is kept; undo: it is undone in any case.
                 const auto kc_end = [&](const bool gap = false, const bool undo = false) {
-                    if (!u_keep) return true;
                     kc_on = false;
                     for (size_t v = kc_v0; v < vert_capacity(); ++v) kc_vs.insert(v);
                     bool ok = !undo;
                     un_t.clear();
-                    std::vector<size_t> nearer; // CANDU_NEARER: the vertices it leaves
+                    std::vector<size_t> nearer; // the vertices it leaves
                     for (const size_t v : kc_vs)
                         if (ok && !kc_V[v].m_is_removed && !kc_off.count(v) && kc_left(v) &&
                             !unreachable(v)) {
-                            ok = u_near && kc_s >= 0 && std::abs(dist(v) - delta) <= kc_s_off - tol;
+                            ok = kc_s >= 0 && std::abs(dist(v) - delta) <= kc_s_off - tol;
                             nearer.push_back(v);
                         }
                     if (ok && kc_s >= 0 && !kc_V[size_t(kc_s)].m_is_removed &&
@@ -6565,7 +5388,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                         for (size_t t = kc_t0; t < tet_capacity(); ++t) kc_tet(t, false);
                         if (od_o.is_open()) {
                             od_o << kc_dump;
-                            if (od_flush) od_o.flush();
                         }
                         return true;
                     }
@@ -6600,7 +5422,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (od_o.is_open()) od_t = kc_od_t, od_v = kc_od_v;
                     return false;
                 };
-                if (u_redo && first && u_scut) { // the comment at u_scut
+                if (first) { // the start cut
                     std::vector<E2> es;
                     for (const size_t t : all_tids())
                         for (const E2& e : edges_of_tet(sorted_tet(t))) es.push_back(e);
@@ -6624,7 +5446,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         n_c);
                     if (n_c > 0) kc_all(), kc_all_folds();
                 }
-                if (u_redo && first) {
+                if (first) {
                     kc_begin(all_tids(), std::numeric_limits<double>::infinity());
                     kc_on = false;
                     kc_buf = true;
@@ -6690,7 +5512,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         n_unr,
                         l);
                 }
-                if (u_keep && redo_vs.empty() && round > 1) { // the first part, from round 2 on
+                if (redo_vs.empty() && round > 1) { // the first part, from round 2 on
                     const size_t n0 = kc_off.size();
                     size_t tries = 0, kept = 0, gaps = 0, wide = 0;
                     for (bool again = true; again && !stopped;) {
@@ -6700,8 +5522,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         std::sort(L.begin(), L.end());
                         un_t.clear();
                         for (const auto& [d, v] : L) {
-                            const bool unr = unreachable(
-                                v); // no try, a gap cut only if due: the comment at u_unr
+                            const bool unr = unreachable(v); // no try, a gap cut only if due
                             if (unr && !breaks_c(v)) continue;
                             for (int att = unr ? 1 : 0; att < 2 && !stopped && kc_off.count(v);
                                  ++att) {
@@ -6755,28 +5576,22 @@ void TopoOffsetTetMesh::t_ops_grow()
                 }
                 size_t kc_past =
                     std::numeric_limits<size_t>::max(); // past max_tol after the sweep before
-                for (int sw_k = 1; u_swp && !stopped && redo_vs.empty();
-                     ++sw_k) { // the comment at u_swp
+                for (int sw_k = 1; !stopped && redo_vs.empty(); ++sw_k) {
                     const size_t kc_k0 = kc_kept, kc_u0 = kc_undone;
                     std::vector<E2> es;
                     std::vector<F3> fs;
                     for (const Tuple& vt : get_vertices()) {
                         const size_t v = vt.vid(*this);
                         if (!on_front(v)) continue;
-                        if (u_qr && !qr_takes(v)) continue;
+                        if (!qr_takes(v)) continue;
                         for (const size_t t : tids_at(v)) {
                             if (!cu_tet(t)) continue; // no rule applies to a face of it
                             const T4 q = sorted_tet(t);
-                            if (u_keep) {
-                                for (const F3& g : faces_of(q))
-                                    if (front_face(g)) {
-                                        fs.push_back(g);
-                                        for (const E2& e : edges_of_face(g)) es.push_back(e);
-                                    }
-                                continue;
-                            }
-                            for (const E2& e : edges_of_tet(q)) es.push_back(e);
-                            for (const F3& g : faces_of(q)) fs.push_back(g);
+                            for (const F3& g : faces_of(q))
+                                if (front_face(g)) {
+                                    fs.push_back(g);
+                                    for (const E2& e : edges_of_face(g)) es.push_back(e);
+                                }
                         }
                     }
                     std::sort(es.begin(), es.end());
@@ -6794,7 +5609,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     const auto due = [&](const std::vector<size_t>& ts) {
                         for (const size_t t : ts)
                             for (const size_t v : oriented_tet_vids(t))
-                                if (on_front(v) && (!u_qr || qr_takes(v))) return true;
+                                if (on_front(v) && qr_takes(v)) return true;
                         return false;
                     };
                     const auto finish = [&](const size_t m) { // Growth at the cut just made
@@ -6812,21 +5627,18 @@ void TopoOffsetTetMesh::t_ops_grow()
                         ops1 += batches - b0;
                     };
                     const auto& len = kc_far;
-                    if (u_keep)
-                        std::sort(le.begin(), le.end(), [&](const auto& x, const auto& y) {
-                            const double a = len(x.first), b = len(y.first);
-                            return a != b ? a > b : x.first < y.first;
-                        });
+                    std::sort(le.begin(), le.end(), [&](const auto& x, const auto& y) {
+                        const double a = len(x.first), b = len(y.first);
+                        return a != b ? a > b : x.first < y.first;
+                    });
                     const auto waits =
                         [&](const E2& e) { // for a farther edge of a front triangle at e
-                            if (!u_keep) return false;
                             const double l = len(e);
                             for (const F3& f : faces_at_edge(e[0], e[1])) {
                                 if (!front_face(f)) continue;
                                 for (const E2& x : edges_of_face(f))
                                     if (x != e && (len(x) > l || (len(x) == l && x < e)) &&
-                                        cu_eclause(x) > 1 &&
-                                        !(u_kwait && kc_was_tried({x[0], x[1]})))
+                                        cu_eclause(x) > 1 && !kc_was_tried({x[0], x[1]}))
                                         return true;
                             }
                             return false;
@@ -6843,8 +5655,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                         if (kc_skip({e[0], e[1]})) continue;
                         const VtxF a = vf(e[0]), b = vf(e[1]);
                         Rational x = cu_edge(e, c == 2)->t;
-                        if (c == 2 && u_keep) { // the rise next to the largest f: kc_far()'s point,
-                                                // if the rule
+                        if (c == 2) { // the rise next to the largest f: kc_far()'s point,
+                                      // if the rule
                             // allows it (read exactly), else the rule's own. Why: the exact largest
                             // f was 35 % of the run (clipped screw in, max_tol 10 tau).
                             kc_far(e);
@@ -6855,13 +5667,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                                     grow_exact::f_ge(I0.sq_dist(q), cp.delta + cp.max_tol))
                                     x = y;
                             }
-                        } else if (c == 2) { // the rise at the largest f of the edge
-                            const auto rg = grow_exact::edge_f_range(I0, a.p, b.p, a.f2, b.f2);
-                            if (rg.ok && Rational(0) < rg.t_max && rg.t_max < Rational(1))
-                                x = rg.t_max;
                         }
                         ++cus.split[size_t(c)];
-                        kc_begin(tids_at_edge(e[0], e[1]), u_keep ? kc_far(e) : 0.);
+                        kc_begin(tids_at_edge(e[0], e[1]), kc_far(e));
                         const size_t m = vert_capacity();
                         split_mid(e[0], e[1], x);
                         made.push_back(m);
@@ -6876,7 +5684,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         if (tids_at_face(g).empty()) continue;
                         if (!due(tids_at_face(g))) continue;
                         if (kc_skip({g[0], g[1], g[2]})) continue;
-                        kc_begin(tids_at_face(g), u_keep ? kc_far_f(g) : 0.);
+                        kc_begin(tids_at_face(g), kc_far_f(g));
                         made.push_back(cu_split_f(g, c));
                         ++(c == 4 ? n_rise : n_dip);
                         finish(made.back());
@@ -6894,44 +5702,42 @@ void TopoOffsetTetMesh::t_ops_grow()
                         n_dip,
                         n_put,
                         ops1);
-                    if (u_keep) {
-                        // the front edges and triangles still past max_tol, the farthest, in tau
-                        size_t p_e = 0, p_f = 0;
-                        double far = 0;
-                        std::set<E2> fe;
-                        std::set<F3> ff;
-                        for (const Tuple& vt : get_vertices())
-                            for (const F3& f : front_faces_at(vt.vid(*this))) ff.insert(f);
-                        for (const F3& f : ff) {
-                            if (cu_tri(f).rule > 1) ++p_f, far = std::max(far, kc_far_f(f) / tol);
-                            for (const E2& e : edges_of_face(f)) fe.insert(e);
-                        }
-                        for (const E2& e : fe)
-                            if (const double d = kc_far(e); d > 0)
-                                ++p_e, far = std::max(far, d / tol);
-                        logger().info(
-                            "\t[grow] round {} KEEP_CUT: sweep {}, kept {}, "
-                            "undone tries {} (front vertices left {}, not nearer {}, shorter than "
-                            "l {}, fold {}), not tried again {}, waiting {}; front edges past "
-                            "max_tol {}, "
-                            "front triangles {}, farthest {:.3g} tol; front vertices off the level "
-                            "set {}",
-                            round,
-                            sw_k,
-                            kc_kept - kc_k0,
-                            kc_undone - kc_u0,
-                            std::exchange(kc_far_n, 0),
-                            std::exchange(kc_deep_n, 0),
-                            std::exchange(kc_short_n, 0),
-                            std::exchange(kc_fold_n, 0),
-                            std::exchange(kc_skipped, 0),
-                            n_wait,
-                            p_e,
-                            p_f,
-                            far,
-                            kc_off.size());
-                        if (u_kstop && p_e + p_f >= std::exchange(kc_past, p_e + p_f)) break;
+                    // the front edges and triangles still past max_tol, the farthest, in tau
+                    size_t p_e = 0, p_f = 0;
+                    double far = 0;
+                    std::set<E2> fe;
+                    std::set<F3> ff;
+                    for (const Tuple& vt : get_vertices())
+                        for (const F3& f : front_faces_at(vt.vid(*this))) ff.insert(f);
+                    for (const F3& f : ff) {
+                        if (cu_tri(f).rule > 1) ++p_f, far = std::max(far, kc_far_f(f) / tol);
+                        for (const E2& e : edges_of_face(f)) fe.insert(e);
                     }
+                    for (const E2& e : fe)
+                        if (const double d = kc_far(e); d > 0) ++p_e, far = std::max(far, d / tol);
+                    logger().info(
+                        "\t[grow] round {} KEEP_CUT: sweep {}, kept {}, "
+                        "undone tries {} (front vertices left {}, not nearer {}, shorter than "
+                        "l {}, fold {}), not tried again {}, waiting {}; front edges past "
+                        "max_tol {}, "
+                        "front triangles {}, farthest {:.3g} tol; front vertices off the level "
+                        "set {}",
+                        round,
+                        sw_k,
+                        kc_kept - kc_k0,
+                        kc_undone - kc_u0,
+                        std::exchange(kc_far_n, 0),
+                        std::exchange(kc_deep_n, 0),
+                        std::exchange(kc_short_n, 0),
+                        std::exchange(kc_fold_n, 0),
+                        std::exchange(kc_skipped, 0),
+                        n_wait,
+                        p_e,
+                        p_f,
+                        far,
+                        kc_off.size());
+                    if (p_e + p_f >= std::exchange(kc_past, p_e + p_f)) break;
+
                     if (made.empty()) break;
                     if (sw_k >= 100) {
                         logger().info(
@@ -7074,9 +5880,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 // of Growth: main.tex leaves none at a vertex whose step ran last.
                 std::set<E2> left_e;
                 std::set<F3> left_f;
-                // CANDU_CUT_AT_S, log only: the edges of those tets with an inside end and a
-                // beyond end (the root rule's edges, not cut).
-                std::set<E2> root_left;
                 for (const Tuple& tv : get_vertices()) {
                     const size_t v = tv.vid(*this);
                     if (!rlog || !on_front(v)) continue;
@@ -7084,10 +5887,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                         const T4 q = sorted_tet(t);
                         for (const E2& e : edges_of_tet(q)) {
                             if (cu_eclause(e) != 0) left_e.insert(e);
-                            const auto a = vf(e[0]).side, b = vf(e[1]).side;
-                            if ((a == grow_exact::Side::Inside && b == grow_exact::Side::Beyond) ||
-                                (a == grow_exact::Side::Beyond && b == grow_exact::Side::Inside))
-                                root_left.insert(e);
                         }
                         for (const F3& f : faces_of(q))
                             if (cu_tri(f).rule != 0) left_f.insert(f);
@@ -7125,43 +5924,20 @@ void TopoOffsetTetMesh::t_ops_grow()
                     read_or(left_f.size()),
                     rlog ? fmt::format("{}", count_folds(nullptr, true).folds) : "not read");
                 cus = CuStats{};
-                logger().info(
-                    "\t[grow] CUT_AT_S round {}: switch {}; cuts of offset growth operations {}, "
-                    "of "
-                    "them of a face in no d-simplex at s {}; edges with an inside end and a beyond "
-                    "end "
-                    "in the d-simplices at front vertices at the end of Growth {}; largest number "
-                    "of "
-                    "cuts in one offset growth operation so far {} (round {}, s {}, farthest "
-                    "vertex its "
-                    "cuts made {:.4f} delta from s)",
-                    round,
-                    int(u_cutats),
-                    ca_cuts,
-                    ca_off,
-                    read_or(root_left.size()),
-                    ca_max,
-                    ca_max_round,
-                    ca_max_s,
-                    ca_max_far);
-                ca_cuts = ca_off = 0;
             }
             exit_check();
             tl_exit = elapsed() - t_round - tl_grow;
             if (frames) write_debug_frame(fmt::format("r{}G_growth", round));
-            // CANDU_EXIT_AFTER_GROWTH 1 or 2: the exit test, read here only (Uday 12-25 17:40),
-            // as 2D's. Clause 1, at every front vertex v (exit_front()'s set): v passes when it is
-            // on the level set (|f - delta| <= tau, vf(v).side, exact); otherwise (inside or
-            // beyond), with 2 (Uday's correction): v fails when a gap cut is due (breaks_c(v): the
-            // pre-condition of the offset growth operation fails at v) and passes when no gap cut
-            // is due; with 1 (the first reading): the reverse.
-            // Clause 2: no cell above stop_energy, read on the same state (n_bad, exit_check()).
-            // Both pass: the run stops here, this state is the output, no remeshing follows.
-            // Otherwise the remeshing and the next round; nothing is tested after the remeshing;
-            // the round cap stays. Log, complete lists: the front vertices that fail clause 1,
-            // and those not on the level set that pass.
+            // The exit test, read here only (Uday 12-25), as 2D's. Clause 1: every front vertex v
+            // (exit_front()'s set) is on the level set (|f - delta| <= tau, vf(v).side, exact), or
+            // no gap cut is due at it (breaks_c(v): the pre-condition of the offset growth
+            // operation fails at v). Clause 2: no cell above stop_energy, read on the same state
+            // (n_bad, exit_check()). Both pass: the run stops here, this state is the output, no
+            // remeshing follows. Otherwise the remeshing and the next round; nothing is tested
+            // after the remeshing; the round cap stays. Log, complete lists: the front vertices
+            // that fail clause 1, and those not on the level set that pass.
             bool eag_stop = false;
-            if (u_eag && !stopped) {
+            if (!stopped) {
                 std::string l_fail, l_pre;
                 size_t n_fail = 0, n_pre = 0;
                 for (const Tuple& t : get_vertices()) {
@@ -7176,7 +5952,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         m_vertex_attribute[v].m_posf[1],
                         m_vertex_attribute[v].m_posf[2],
                         sd == grow_exact::Side::Inside ? "inside" : "beyond");
-                    if (breaks_c(v) != u_eag2) {
+                    if (!breaks_c(v)) {
                         ++n_pre;
                         l_pre += item;
                     } else {
@@ -7189,15 +5965,14 @@ void TopoOffsetTetMesh::t_ops_grow()
                     "\t[grow] round {} exit test after Growth, clause 1, front vertices that fail "
                     "({}) {}:{}",
                     round,
-                    u_eag2 ? "not on the level set, a gap cut is due"
-                           : "not on the level set, the pre-condition holds",
+                    "not on the level set, a gap cut is due",
                     n_fail,
                     l_fail);
                 logger().info(
                     "\t[grow] round {} exit test after Growth, clause 1, front vertices not on the "
                     "level set that pass ({}) {}:{}",
                     round,
-                    u_eag2 ? "no gap cut is due" : "the pre-condition fails",
+                    "no gap cut is due",
                     n_pre,
                     l_pre);
                 logger().info(
@@ -7209,7 +5984,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     n_bad,
                     eag_stop ? "yes" : "no");
             }
-            if (u_ksize && !stopped) { // the comment at u_ksize
+            if (!stopped) { // the sizing at what is left
                 un_t.clear(), un_c.clear();
                 const double s_floor = std::max(
                     m_offset_params.min_sizing_scalar,
@@ -7240,7 +6015,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         }))
                         past.push_back(ts);
                 }
-                if (!redo_vs.empty()) { // CANDU_REDO: only at the vertices the undone pass left
+                if (!redo_vs.empty()) { // only at the vertices the pass from I left
                     past.clear(), n_past = 0;
                     for (const size_t v : redo_vs) past.push_back(tids_at(v));
                 }
@@ -7260,21 +6035,18 @@ void TopoOffsetTetMesh::t_ops_grow()
                     sc = std::max(0.5 * sc, s_floor);
                     s_min = std::min(s_min, sc);
                 }
-                if (u_s0) { // gradation_smooth_sizing() without its stop at 1
-                    std::deque<size_t> q(lower.begin(), lower.end());
-                    while (!q.empty()) {
-                        const double cap = m_offset_params.sizing_gradation *
-                                           m_vertex_attribute[q.front()].m_sizing_scalar;
-                        for (const size_t w : get_one_ring_vids_for_vertex(q.front()))
-                            if (double& sw = m_vertex_attribute[w].m_sizing_scalar; sw > cap)
-                                sw = cap, q.push_back(w);
-                        q.pop_front();
-                    }
-                } else if (!lower.empty())
-                    gradation_smooth_sizing(
-                        m_offset_params.sizing_gradation,
-                        std::vector<size_t>(lower.begin(), lower.end()));
-                if (u_ksize == 2 && past.size() > n_floor) eag_stop = false;
+                // gradation_smooth_sizing() without its stop at 1
+                std::deque<size_t> q(lower.begin(), lower.end());
+                while (!q.empty()) {
+                    const double cap = m_offset_params.sizing_gradation *
+                                       m_vertex_attribute[q.front()].m_sizing_scalar;
+                    for (const size_t w : get_one_ring_vids_for_vertex(q.front()))
+                        if (double& sw = m_vertex_attribute[w].m_sizing_scalar; sw > cap)
+                            sw = cap, q.push_back(w);
+                    q.pop_front();
+                }
+
+                if (past.size() > n_floor) eag_stop = false;
                 if (!redo_vs.empty()) eag_stop = false;
                 logger().info(
                     "\t[grow] round {} KEEP_SIZE: front edges and triangles past max_tol {}, front "
@@ -7299,7 +6071,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 // stops of the 9 3D cases.
                 const size_t r3_first = vert_capacity();
                 const double t0 = elapsed();
-                if (eag_stop) { // CANDU_EXIT_AFTER_GROWTH: no remeshing; the dump's picture
+                if (eag_stop) { // no remeshing; the dump's picture
                     od_ev("-", 0, -1, "end-of-growth");
                 } else {
                     remesh_r3(rs);
@@ -7312,7 +6084,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     q_worst = std::max(q_worst, q);
                     q_bad += q > m_params.stop_energy;
                 }
-                round_stop = u_eag ? eag_stop : g_ok && q_bad == 0;
+                round_stop = eag_stop;
                 logger().info(
                     "\t[grow] round {} exit test: front conditions after Growth {}; tets above "
                     "stop_energy {} after Growth {} (worst {:.4g}), after R3 {} (worst {:.4g}); "

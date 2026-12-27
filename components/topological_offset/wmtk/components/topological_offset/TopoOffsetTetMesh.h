@@ -3672,17 +3672,6 @@ public:
     bool m_t_ops_grow_checked = false;
     size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
     std::function<bool(size_t, const Vector3d&)> m_t_ops_grow_side_ok;
-    /// CANDU_REMESH_1253=1 (diagnostic; unset: null and false, no change): PR 1253's (4ce4603ec9)
-    /// R3d members, as 2D's (TopoOffsetTriMesh.h). m_t_ops_grow_smooth_tries: the role-1 tries
-    /// under 1253's flag (smooth_after()). m_t_ops_grow_slide_tries: the grow check on each try of
-    /// the level-set slide. m_t_ops_grow_front_ok: whether moving sliding vertex vid from x to
-    /// level-set position p takes no front face at vid further outside delta +- tol than it was
-    /// at x (change G' and the F zone, grow_r1253::front_move_ok()), read by
-    /// smooth_front_on_level_set(). m_t_ops_grow_r1253: R3d of 1253 runs.
-    bool m_t_ops_grow_smooth_tries = false;
-    bool m_t_ops_grow_slide_tries = false;
-    bool m_t_ops_grow_r1253 = false;
-    std::function<bool(size_t, const Vector3d&, const Vector3d&)> m_t_ops_grow_front_ok;
     /// EXPERIMENTAL_t_ops_grow, its length collapses (R3b, TOpsGrow3d.cpp):
     /// set around each substructure_link_condition() it asks, null elsewhere. The substructure the
     /// condition reads in place of the tracked faces: m_t_ops_grow_sub(2, f) is 1 if face f
