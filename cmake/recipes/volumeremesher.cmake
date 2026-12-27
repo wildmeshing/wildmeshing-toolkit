@@ -208,7 +208,7 @@ include(CPM)
 CPMAddPackage(
     NAME VolumeRemesher
     GITHUB_REPOSITORY wildmeshing/VolumeRemesher
-    GIT_TAG 7995a208402afbd5cf42698c039852582e6558da
+    GIT_TAG 531edcab40cd5433e08adb35dabd821a2b2a24f6
     OPTIONS
     "VOLUMEREMESHER_BUILD_TESTS OFF"
 )

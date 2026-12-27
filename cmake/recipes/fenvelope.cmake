@@ -104,7 +104,7 @@ CPMAddPackage(
     # And PR #19, which follows VolumeRemesher #46 onto NFG 554012a. Identical NFG pins again.
     GITHUB_REPOSITORY wildmeshing/fast-envelope
     # main. A commit rather than a branch name, so the build stays reproducible.
-    GIT_TAG 9686a466a43bc4bd7331de93bb445f1f091bbd54
+    GIT_TAG f84075d13e2748e4fbab1de6eac0e482986be7c3
     OPTIONS
     "FAST_ENVELOPE_WITH_UNIT_TESTS OFF"
 )
