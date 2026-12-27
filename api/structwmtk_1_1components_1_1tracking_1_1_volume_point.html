@@ -118,7 +118,10 @@ static constexpr uint32_t&#160;</td><td class="memItemRight" valign="bottom"><b>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The point exactly, where no sum of doubles says it: set on a surface vertex (<a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_map.html#aa30829e1815b861256cb190cd9cf72c2">VolumeMap::surfaces_to_output</a> / surfaces_to_input) that needs terms below the doubles' range, 2^-1074 &ndash; one closer to another vertex, or with triangles thinner, than that, as a map back of a forward map's output can leave them, cutting near its own cuts. Then <code>position</code> and <code>tail</code> are its rounding (two such vertices may share them), and this is the vertex: the output stays the exact image, its vertices apart and its triangles the right way round. A surface given vertices with it starts from them exactly; a point map (to_output / to_input) starts from it where the point has further terms, else from <code>position</code>, within 2^-1074 of it. Null for nearly every point. </p>
+<p>The point exactly, where no sum of doubles will do: set on a surface vertex (<a class="el" href="classwmtk_1_1components_1_1tracking_1_1_volume_map.html#aa30829e1815b861256cb190cd9cf72c2">VolumeMap::surfaces_to_output</a> / surfaces_to_input) that</p><ul>
+<li>is on a slanted outer face of the mesh, which its terms would leave: as many as the surface has there, along its border as a rule (none in a mesh that fills a box, whose faces are along the axes); or</li>
+<li>needs terms below the doubles' range, 2^-1074 &ndash; one closer to another vertex, or with triangles thinner, than that, as a map back of a forward map's output can leave them, cutting near its own cuts: rare. Then <code>position</code> and <code>tail</code> are its rounding (two such vertices may share them; <code>tail</code> is not extended as other vertices' are), and this is the vertex: the output stays the exact image, its vertices apart, its triangles the right way round and its border on the mesh's. A surface given vertices with it starts from them exactly; a point map (to_output / to_input) starts from it where the point has further terms, else from <code>position</code>, within 2^-1074 of it. </li>
+</ul>
 
 </div>
 </div>

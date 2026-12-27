@@ -130,10 +130,11 @@ const std::vector&lt; size_t &gt; &amp;&#160;</td><td class="memItemRight" valig
 <tr class="separator:aab80c3b42dd4ef9692827d33e3e47905"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa64b432c0076b636c0d1c830992c157e" id="r_aa64b432c0076b636c0d1c830992c157e"><td class="memItemLeft" align="right" valign="top">std::vector&lt; const <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_1_1_cell.html">Cell</a> * &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#aa64b432c0076b636c0d1c830992c157e">cells_of</a> (size_t edit) const</td></tr>
 <tr class="separator:aa64b432c0076b636c0d1c830992c157e"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a7399f1c484e0e3e9bdfe608572fe8f1c" id="r_a7399f1c484e0e3e9bdfe608572fe8f1c"><td class="memItemLeft" align="right" valign="top"><a id="a7399f1c484e0e3e9bdfe608572fe8f1c" name="a7399f1c484e0e3e9bdfe608572fe8f1c"></a>
-const std::vector&lt; Eigen::Vector3d &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>input_vertices</b> () const</td></tr>
-<tr class="memdesc:a7399f1c484e0e3e9bdfe608572fe8f1c"><td class="mdescLeft">&#160;</td><td class="mdescRight">The complex at the start and at the end, every slot, as the history holds them. <br /></td></tr>
+<tr class="memitem:a7399f1c484e0e3e9bdfe608572fe8f1c" id="r_a7399f1c484e0e3e9bdfe608572fe8f1c"><td class="memItemLeft" align="right" valign="top">const std::vector&lt; Eigen::Vector3d &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#a7399f1c484e0e3e9bdfe608572fe8f1c">input_vertices</a> () const</td></tr>
 <tr class="separator:a7399f1c484e0e3e9bdfe608572fe8f1c"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7af9e197e20fde6372c3bffcc90da821" id="r_a7af9e197e20fde6372c3bffcc90da821"><td class="memItemLeft" align="right" valign="top"><a id="a7af9e197e20fde6372c3bffcc90da821" name="a7af9e197e20fde6372c3bffcc90da821"></a>
+const std::vector&lt; Eigen::Vector3d &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>input_vertices_lo</b> () const</td></tr>
+<tr class="separator:a7af9e197e20fde6372c3bffcc90da821"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a6e7a78a6b2741350bdd370076a1f9666" id="r_a6e7a78a6b2741350bdd370076a1f9666"><td class="memItemLeft" align="right" valign="top"><a id="a6e7a78a6b2741350bdd370076a1f9666" name="a6e7a78a6b2741350bdd370076a1f9666"></a>
 const std::vector&lt; std::array&lt; uint64_t, 3 &gt; &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>input_faces</b> () const</td></tr>
 <tr class="separator:a6e7a78a6b2741350bdd370076a1f9666"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -143,6 +144,9 @@ const std::vector&lt; uint8_t &gt; &amp;&#160;</td><td class="memItemRight" vali
 <tr class="memitem:ad1563f52d6ae468351bbc3dd9726b592" id="r_ad1563f52d6ae468351bbc3dd9726b592"><td class="memItemLeft" align="right" valign="top"><a id="ad1563f52d6ae468351bbc3dd9726b592" name="ad1563f52d6ae468351bbc3dd9726b592"></a>
 const std::vector&lt; Eigen::Vector3d &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>output_vertices</b> () const</td></tr>
 <tr class="separator:ad1563f52d6ae468351bbc3dd9726b592"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad0b7773b2eee177f137812ade4b352b6" id="r_ad0b7773b2eee177f137812ade4b352b6"><td class="memItemLeft" align="right" valign="top"><a id="ad0b7773b2eee177f137812ade4b352b6" name="ad0b7773b2eee177f137812ade4b352b6"></a>
+const std::vector&lt; Eigen::Vector3d &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>output_vertices_lo</b> () const</td></tr>
+<tr class="separator:ad0b7773b2eee177f137812ade4b352b6"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a912fc1db76807f80a75b14c302f2ffc0" id="r_a912fc1db76807f80a75b14c302f2ffc0"><td class="memItemLeft" align="right" valign="top"><a id="a912fc1db76807f80a75b14c302f2ffc0" name="a912fc1db76807f80a75b14c302f2ffc0"></a>
 const std::vector&lt; std::array&lt; uint64_t, 3 &gt; &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>output_faces</b> () const</td></tr>
 <tr class="separator:a912fc1db76807f80a75b14c302f2ffc0"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -219,6 +223,12 @@ std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="
 <tr class="memitem:a1e86fbf2a85cb0915314b655f4f9d76a" id="r_a1e86fbf2a85cb0915314b655f4f9d76a"><td class="memItemLeft" align="right" valign="top"><a id="a1e86fbf2a85cb0915314b655f4f9d76a" name="a1e86fbf2a85cb0915314b655f4f9d76a"></a>
 std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_out_vertices</b></td></tr>
 <tr class="separator:a1e86fbf2a85cb0915314b655f4f9d76a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a13cf8f4f5e1513730de291ce33cda916" id="r_a13cf8f4f5e1513730de291ce33cda916"><td class="memItemLeft" align="right" valign="top"><a id="a13cf8f4f5e1513730de291ce33cda916" name="a13cf8f4f5e1513730de291ce33cda916"></a>
+std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_in_vertices_lo</b></td></tr>
+<tr class="separator:a13cf8f4f5e1513730de291ce33cda916"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7a1958f40d24f87681070d3f4feb033d" id="r_a7a1958f40d24f87681070d3f4feb033d"><td class="memItemLeft" align="right" valign="top"><a id="a7a1958f40d24f87681070d3f4feb033d" name="a7a1958f40d24f87681070d3f4feb033d"></a>
+std::vector&lt; Eigen::Vector3d &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_out_vertices_lo</b></td></tr>
+<tr class="separator:a7a1958f40d24f87681070d3f4feb033d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad8056b35c74f220813233a9030bb0afb" id="r_ad8056b35c74f220813233a9030bb0afb"><td class="memItemLeft" align="right" valign="top"><a id="ad8056b35c74f220813233a9030bb0afb" name="ad8056b35c74f220813233a9030bb0afb"></a>
 std::vector&lt; std::array&lt; uint64_t, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_in_faces</b></td></tr>
 <tr class="separator:ad8056b35c74f220813233a9030bb0afb"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -339,6 +349,32 @@ std::set&lt; std::array&lt; uint64_t, 2 &gt; &gt;&#160;</td><td class="memItemRi
 </table>
 </div><div class="memdoc">
 <p>Local maps between patches one of which is folded over in 3D: a bijection still, but stretched, since no flat layout matches a fold. </p>
+
+</div>
+</div>
+<a id="a7399f1c484e0e3e9bdfe608572fe8f1c" name="a7399f1c484e0e3e9bdfe608572fe8f1c"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7399f1c484e0e3e9bdfe608572fe8f1c">&#9670;&#160;</a></span>input_vertices()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">const std::vector&lt; Eigen::Vector3d &gt; &amp; wmtk::components::tracking::SurfaceMap::input_vertices </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>The complex at the start and at the end, every slot, as the history holds them; a vertex is its position plus its low part, where the history has any (History::vertices_lo). </p>
 
 </div>
 </div>
