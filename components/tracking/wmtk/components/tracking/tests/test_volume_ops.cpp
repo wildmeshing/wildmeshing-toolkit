@@ -312,3 +312,38 @@ TEST_CASE("volume-ops-swap-decomposition", "[volume_map]")
     CHECK(ck.moved > 0);
     CHECK(ck.round_trip < 1e-9);
 }
+
+TEST_CASE("volume-map-keeps-every-given-term", "[volume_map]")
+{
+    // A point given with more further terms than a certified map adds by itself (8) is mapped with
+    // all of them, there and back.
+    const auto [sh, vh] = slanted_histories();
+    const auto exact = [](const VolumePoint& p) {
+        std::array<Rational, 3> x;
+        for (int d = 0; d < 3; ++d) {
+            x[d] = Rational(p.position[d]);
+            for (const auto& t : p.tail) x[d] = x[d] + Rational(t[d]);
+        }
+        return x;
+    };
+    VolumePoint p;
+    p.position = Eigen::Vector3d(0.4, 0.1, -0.3);
+    for (int k = 1; k <= 12; ++k) p.tail.emplace_back(std::ldexp(1., -60 * k), 0, 0);
+    for (const bool certify : {true, false}) {
+        CAPTURE(certify);
+        VolumeMapOptions options;
+        options.certify = certify;
+        const VolumeMap vm(sh, vh, options);
+        const auto there = vm.to_output({p});
+        REQUIRE(there.size() == 1);
+        CHECK(there[0].position != p.position);
+        CHECK(there[0].tail.size() == 12);
+        const auto back = vm.to_input(there);
+        REQUIRE(back.size() == 1);
+        const auto x = exact(p), y = exact(back[0]);
+        for (int d = 0; d < 3; ++d) {
+            CHECK(std::abs((x[d] - y[d]).to_double()) < std::ldexp(1., -600));
+        }
+        CHECK(vm.stats().uncertified == 0);
+    }
+}

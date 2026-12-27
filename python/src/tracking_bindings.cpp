@@ -1363,9 +1363,11 @@ void bind_tracking(py::module_& module)
             "float or 'p/q' strings), each the vertex in place of V + sum(V_tail). Returns "
             "(V, F, sheets, regions) -- appending V_tail (n_out, max_terms, 3) when "
             "with_tail=True, then the vertices written exactly {vertex index: (Fraction, "
-            "Fraction, Fraction)} when with_exact=True (those no sum of doubles keeps apart from "
-            "another vertex or the right way round: rare; pass them as V_exact when mapping "
-            "back), and a stats dict when stats=True. Releases the GIL while mapping.")
+            "Fraction, Fraction)} when with_exact=True (those no sum of doubles keeps on a slanted "
+            "outer face of the mesh, as a sheet's border is, or, rarely, apart from another vertex "
+            "or the right way round: V + sum(V_tail) is their rounding, off the face; pass them "
+            "as V_exact when mapping back), and a stats dict when stats=True. Releases the GIL "
+            "while mapping.")
         .def(
             "surfaces_to_input",
             [](const VolumeTracking& t,
