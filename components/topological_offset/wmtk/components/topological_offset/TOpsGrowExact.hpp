@@ -218,6 +218,20 @@ std::optional<Cut> dip_on_edge(
 /// and a convex q_phi that is smaller outside is then constant.
 std::optional<Rational>
 edge_reaches(const InputComplex& I, const Vector3r& a, const Vector3r& b, const Rational& bound);
+/// CANDU_MT_RULE (diagnostic): over the candidates of edge_candidates() of the edge (a, b), the
+/// faces of I_0 within reach of the whole edge: t of the largest f^2 (an irrational candidate
+/// through rational_near()), that f^2, and the exact min f^2 over the edge (min_sq_over()).
+struct EdgeFRange
+{
+    Rational t_max, f2_max, f2_min;
+    bool ok = false;
+};
+EdgeFRange edge_f_range(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b);
 
 /// min f^2 over a simplex rho with 2 or 3 rational vertices (an edge or a triangle), rational,
 /// and a rational point of rho where it is taken (lem:exact-edge, "The smallest value": the

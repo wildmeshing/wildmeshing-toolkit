@@ -1325,8 +1325,14 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
             // the start and the projected point). As 3D's (Optimize3d.cpp smooth_after(), which
             // says what measured it there: moves the engine accepted and (C) refused at the tets
             // above stop_energy).
+            // CANDU_REMESH_1253=1: PR 1253's dispatch (its smooth_after()): role 2, a front
+            // vertex on the level set, slides on it; the tries only under its flag. Role 3 (its
+            // contact slide) is not brought: its targets come from 1253's exit check.
+            if (m_t_ops_grow_r1253 && m_t_ops_grow_smooth_role(vid) == 2)
+                return smooth_front_on_level_set(t);
             const auto& VA = m_vertex_attribute;
-            if (!m_t_ops_grow_check || VA[vid].m_is_on_surface)
+            if ((m_t_ops_grow_r1253 && !m_t_ops_grow_smooth_tries) || !m_t_ops_grow_check ||
+                VA[vid].m_is_on_surface)
                 return TriOptimizerMesh::smooth_after(t);
             const Vector2d x0 = VA[vid].m_posf;
             const std::vector<size_t> ring = get_one_ring_fids_for_vertex(vid);

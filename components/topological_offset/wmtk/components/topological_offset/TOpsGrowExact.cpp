@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <set>
@@ -1054,8 +1055,18 @@ std::optional<Cut> rise_on_edge(
 {
     if (side(f2a, p) == Side::Beyond || side(f2b, p) == Side::Beyond) return std::nullopt;
     if (rise_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
-    const auto t = edge_reaches(I, a, b, p.delta + p.max_tol);
+    auto t = edge_reaches(I, a, b, p.delta + p.max_tol);
     if (!t) return std::nullopt;
+    // CANDU_MT_RULE bit 4 (diagnostic, cut rule): the rise cut at the candidate where f is largest,
+    // not at the first candidate that reaches delta + max_tol. Condition unchanged.
+    static const int mt_rule = [] {
+        const char* e = std::getenv("CANDU_MT_RULE");
+        return e ? std::atoi(e) : 0;
+    }();
+    if (mt_rule & 4) {
+        const EdgeFRange r = edge_f_range(I, a, b, f2a, f2b);
+        if (r.ok && sgn(r.t_max) > 0 && r.t_max < Rational(1)) t = r.t_max;
+    }
     // A point with f >= c is in the open edge, as the ends are not beyond and max_tol > tau.
     if (!(sgn(*t) > 0 && *t < Rational(1)))
         throw std::logic_error("grow_exact: rise point at an end of the edge");
@@ -1922,6 +1933,53 @@ int size_sign(const std::array<Vector3r, 4>& t, const Rational& l)
         r.push_back(-l);
     }
     return sign_sum_sqrt(Rational(6) * volume(t), r, q);
+}
+
+EdgeFRange edge_f_range(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2a,
+    const Rational& f2b)
+{
+    EdgeFRange r;
+    const Vector3r u = sub(b, a);
+    // Every point of the edge has f <= max(f(a), f(b)) + |b - a|: the faces within that reach hold
+    // the nearest face of every point.
+    const double reach =
+        up(up(std::max(sqrt_ub(f2a), sqrt_ub(f2b))) + sqrt_ub(dot(u, u))) * (1 + 1e-9) + 1e-12;
+    const auto faces = I.faces_within({a, b}, reach);
+    const auto P = edge_pieces(I, faces, a, b);
+    if (P.empty()) return r;
+    const auto f2at = [&](const Rational& t, Rational& v) {
+        bool any = false;
+        for (const auto& p : P)
+            if (!(t < p.lo || t > p.hi)) {
+                const Rational w = p.at(t);
+                if (!any || w < v) v = w;
+                any = true;
+            }
+        return any;
+    };
+    std::vector<Rational> rat;
+    std::vector<Surd> irr;
+    edge_candidates(P, rat, irr);
+    for (const auto& t : rat) {
+        Rational v;
+        if (f2at(t, v) && (!r.ok || v > r.f2_max)) r = {t, v, Rational(0), true};
+    }
+    for (const auto& s : irr) {
+        if (r.ok && !f2_ge_surd(P, s, r.f2_max)) continue;
+        const auto t = rational_near(P, s, r.ok ? r.f2_max : Rational(0));
+        Rational v;
+        if (t && f2at(*t, v) && (!r.ok || v > r.f2_max)) r = {*t, v, Rational(0), true};
+    }
+    const auto m = min_sq_over(I, faces, {a, b});
+    if (m)
+        r.f2_min = m->first;
+    else
+        r.ok = false;
+    return r;
 }
 
 } // namespace wmtk::components::topological_offset::grow_exact

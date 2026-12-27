@@ -95,6 +95,7 @@
       "offset_amips_weight",
       "DEBUG_held_topology",
       "DEBUG_take_frames",
+      "DEBUG_growth_round_log",
       "EXPERIMENTAL_label_cleanup",
       "remesh_pass_after_growth_envelope",
       "remesh_pass_before_growth",
@@ -779,6 +780,12 @@
     "type": "bool",
     "default": false,
     "doc": "With DEBUG_output and EXPERIMENTAL_t_ops_vertex_take, 2D only (Uday 12-10: frames \"with subframes in the growth step\"): a debug frame after every take that changes the mesh, labelled tops_r<round>_3_take_pass<pass>_s<vertex>_<whole or partial>, between the growth step's per-pass frames. One frame per take: off by default, a real model makes thousands. Changes no result."
+  },
+  {
+    "pointer": "/DEBUG_growth_round_log",
+    "type": "bool",
+    "default": true,
+    "doc": "Log only, with EXPERIMENTAL_t_ops_grow, 2D and 3D: the Growth loop's per-round diagnostics, which read the whole mesh in every round: the faces at front vertices to which a cut rule still applies, the tracked complexes' topology and the fold count (CUTS1 line), the counts of O (round line), I_{<k}'s topology at each round's start, the in-scope inside-outside edges, RULE1, Task N-3, the worst AMIPS between R3's parts and the front's state (R3 line), the folds at the round's end. false skips that work and writes \"not read\" in place of its numbers; the run summary, the exit check and exit test lines, the end-of-run lines (fold edges included) and the convergence line stay. Changes no result."
   },
   {
     "pointer": "/smoothing_mode",

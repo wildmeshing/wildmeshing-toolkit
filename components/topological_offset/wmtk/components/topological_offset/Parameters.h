@@ -267,6 +267,8 @@ struct Parameters : public wmtk::OptimizerParameters
     bool debug_held_topology = false;
     /// DEBUG_take_frames (see the spec): a debug frame after every vertex take (2D).
     bool debug_take_frames = false;
+    /// DEBUG_growth_round_log (see the spec): the Growth loop's per-round log-only diagnostics.
+    bool debug_growth_round_log = true;
     /// EXPERIMENTAL_exit_no_folds (see the spec): the loop does not exit while a fold
     /// (TopoOffsetTetMesh::fold_test()) remains.
     bool exit_no_folds = true;
@@ -694,6 +696,7 @@ struct Parameters : public wmtk::OptimizerParameters
         offset_amips_weight = json_params["offset_amips_weight"];
         debug_held_topology = json_params["DEBUG_held_topology"];
         debug_take_frames = json_params["DEBUG_take_frames"];
+        debug_growth_round_log = json_params["DEBUG_growth_round_log"];
         exit_no_folds = json_params["EXPERIMENTAL_exit_no_folds"];
         remesh_pass_after_growth_envelope = json_params["remesh_pass_after_growth_envelope"];
         if (remesh_pass_after_growth_envelope != "front_conv" &&

@@ -3599,6 +3599,14 @@ bool TopoOffsetTetMesh::smooth_front_on_level_set(const Tuple& t)
             !smoothing_position_is_allowed(vid, q)) {
             continue;
         }
+        // CANDU_REMESH_1253=1 (PR 1253's lines; null and false otherwise): the grow loop's band
+        // rule on the front faces at the vertex (m_t_ops_grow_front_ok), and the grow loop's
+        // after-check (m_t_ops_grow_check) on every try (m_t_ops_grow_slide_tries). As 2D's.
+        if (m_t_ops_grow_front_ok && !m_t_ops_grow_front_ok(vid, x, q)) continue;
+        if (m_t_ops_grow_slide_tries && m_t_ops_grow_check) {
+            if (!m_t_ops_grow_check(ring)) continue;
+            m_t_ops_grow_checked = true;
+        }
         for (const Tuple& loc : ring) m_tet_attribute[loc.tid(*this)].m_quality = get_quality(loc);
         return true;
     }

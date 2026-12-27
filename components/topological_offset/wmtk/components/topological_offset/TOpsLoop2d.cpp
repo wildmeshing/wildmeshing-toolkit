@@ -2957,6 +2957,18 @@ bool TopoOffsetTriMesh::smooth_front_on_level_set(const Tuple& t)
             !smoothing_position_is_allowed(vid, q)) {
             continue;
         }
+        // CANDU_REMESH_1253=1 (PR 1253's lines; null and false otherwise): the grow loop's band
+        // rule on the front edges at the vertex (m_t_ops_grow_front_ok), and the grow loop's
+        // after-check (m_t_ops_grow_check) on every try (m_t_ops_grow_slide_tries); the
+        // invariants do not ask again of the try that passed.
+        if (m_t_ops_grow_front_ok && !m_t_ops_grow_front_ok(vid, x, q)) continue;
+        if (m_t_ops_grow_slide_tries && m_t_ops_grow_check) {
+            std::vector<Tuple> locs;
+            locs.reserve(ring.size());
+            for (const size_t fid : ring) locs.push_back(tuple_from_tri(fid));
+            if (!m_t_ops_grow_check(locs)) continue;
+            m_t_ops_grow_checked = true;
+        }
         for (const size_t fid : ring) m_face_attribute[fid].m_quality = get_quality(fid);
         return true;
     }
