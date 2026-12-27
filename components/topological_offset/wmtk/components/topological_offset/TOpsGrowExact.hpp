@@ -186,13 +186,17 @@ bool dip_ruled_out(
     const Rational& f2a,
     const Rational& f2b,
     const CutParams& p);
+/// nearest (CANDU_ROOT_NEAREST): the root nearest to the inside end: no point of the piece from that
+/// end to the cut has f >= delta + tau, decided exactly by edge_reaches(). Without it any root is
+/// taken.
 std::optional<Cut> root_on_edge(
     const InputComplex& I,
     const Vector3r& a,
     const Vector3r& b,
     const Rational& f2a,
     const Rational& f2b,
-    const CutParams& p);
+    const CutParams& p,
+    const bool nearest = false);
 std::optional<Cut> rise_on_edge(
     const InputComplex& I,
     const Vector3r& a,

@@ -2,8 +2,6 @@
 #include "TOpsGrowR1253.hpp"
 #include "TopoOffsetTriMesh.h"
 
-#include <wmtk/utils/AMIPS2D.h>
-
 #include <wmtk/utils/Logger.hpp>
 
 #include <algorithm>
@@ -21,7 +19,21 @@
 #include <set>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+namespace {
+// CANDU_KEEP_CUT (prototype): as 3D's (TOpsGrow3d.cpp).
+auto kc_members_2d();
+template <auto V, auto T>
+struct KcMembers2d
+{
+    friend auto kc_members_2d() { return std::make_pair(V, T); }
+};
+template struct KcMembers2d<
+    &wmtk::TriMesh::m_vertex_connectivity,
+    &wmtk::TriMesh::m_tri_connectivity>;
+} // namespace
 
 namespace wmtk::components::topological_offset {
 
@@ -107,8 +119,8 @@ int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
 
 namespace {
 
-// DIAGNOSTIC DIAG_NO_FOLD_CLAIM (12-25), log only: the distance of p to the segment (a, b), for
-// the distance of a fold vertex to the forbidden simplices.
+// Log only: the distance of p to the segment (a, b), for the distance of a fold vertex to the
+// forbidden simplices.
 double nf_dist_seg(const Eigen::Vector2d& p, const Eigen::Vector2d& a, const Eigen::Vector2d& b)
 {
     const Eigen::Vector2d d = b - a;
@@ -620,37 +632,17 @@ void TopoOffsetTriMesh::t_ops_grow()
     size_t od_op = 0;
     long od_s = -1;
     std::string od_queue = "Q1", od_why = "?";
-    // CANDU_NO_QUEUE_NEW: how each vertex made in this Growth phase was made, recorded where it is
-    // made (tv_note()): 1 by a cut of an offset growth operation (cr_apply()), 2 by an edge split
-    // of a gap cut (take()); 0 for every other vertex. Cleared at the start of each Growth phase;
-    // vertex indices are never reused before the end of the run, so an index names one vertex. Log
-    // only but for the switch: the vertices made of each kind in this Growth phase.
-    std::vector<char> tv_kind,
-        tv_maxtol; // tv_maxtol: made by a max_tol cut (CANDU_NO_QUEUE_MAXTOL)
-    // CANDU_NO_QUEUE_MAXTOL 3: the number of the queue1 pass (mq3_q1pass, never reused in the run;
-    // 0 outside a queue1 pass) in which each vertex was made by a max_tol cut, 0 for every other
-    // vertex; mq3_made: such vertices made by the take now running, put in queue2 by after_take().
-    std::vector<size_t> mq3_pass_of, mq3_made;
-    size_t mq3_q1pass = 0, mq3_q1pass_n = 0;
-    size_t tv_made_cut = 0, tv_made_gap = 0;
-    const auto tv_note = [&](const size_t m, const char kind) {
-        if (tv_kind.size() <= m) tv_kind.resize(m + 1, 0);
-        tv_kind[m] = kind;
-        ++(kind == 1 ? tv_made_cut : tv_made_gap);
-    };
-    const auto tv_is = [&](const size_t v, const char kind) {
-        return v < tv_kind.size() && tv_kind[v] == kind;
-    };
     std::vector<std::array<long, 4>>
         od_f; // by triangle: vertices, label; label -1: not in the mesh
     std::vector<std::array<double, 2>> od_v;
+    bool kc_on = false, kc_buf = false; // CANDU_KEEP_CUT, CANDU_REDO: a trial's dump goes to
+    std::string kc_dump; // kc_dump first
     const auto od_ev = [&](const std::string& what) {
         if (!od_o.is_open()) return;
-        od_o << "F " << od_round << " " << od_queue << " " << od_pass << " " << od_op << " " << od_s
-             << " " << what << "\n";
         std::vector<char> seen(od_f.size(), 0);
         std::set<size_t> vs;
-        std::string b;
+        std::string b =
+            fmt::format("F {} {} {} {} {} {}\n", od_round, od_queue, od_pass, od_op, od_s, what);
         for (const Tuple& ft : get_faces()) {
             const size_t f = ft.fid(*this);
             const auto t = oriented_tri_vids(f);
@@ -676,6 +668,10 @@ void TopoOffsetTriMesh::t_ops_grow()
                 P(v).x(),
                 P(v).y(),
                 (std::sqrt(f2(v).to_double()) - delta) / tol);
+        }
+        if (kc_on || kc_buf) {
+            kc_dump += b;
+            return;
         }
         od_o << b;
         if (od_flush) od_o.flush(); // CANDU_CUT_DUMP, dump only
@@ -1271,59 +1267,22 @@ void TopoOffsetTriMesh::t_ops_grow()
     TakeStats run_st;
     size_t left_last = 0; // the last round's TakeStats::left
     size_t gap_opp_cuts = 0; // log only: the edges off s that the gap cuts split
-    // DIAGNOSTIC CANDIDATE U (Uday 12-24; lead_12-23/round_division/division.tex), four switches
-    // read from the environment, 2D and 3D alike:
-    //  CANDU_N (default 1): a round's Growth phase is the pass below done n times, then the
-    //   remeshing; it stops early when a pass made no gap cut and no operation changed anything.
-    //  CANDU_LOCAL (default 1): the offset growth operation at s reads and cuts only the
-    //   d-simplices at s (cr_at() does not run again at the vertices its cuts made). 0 = today's.
-    //  CANDU_ONECUT (default 1): at most one gap cut at a front vertex per pass, and a gap cut is
-    //   due at s only for a breaking simplex not smaller than l with no forbidden face through s
-    //   (division.tex, question (f)); the exit test's "no gap cut due" reads the same. 0 = today's
-    //   test (every breaking simplex not smaller than l) and today's repetition at the vertex.
-    //  CANDU_WAIT (default 1): a pass is part 1, the gap cuts over the front (smallest f first, no
-    //   claim; the front vertices these cuts make get theirs too), then part 2, the front as it is
-    //   then, each vertex taken once, nothing added: skipped if off the front, waits if the
-    //   pre-condition fails, else one offset growth operation. 0 = the theory note's variant: the
-    //   front at the pass's start, each taken once: the gap cut if due, then the operation if the
-    //   pre-condition holds; nothing waits.
-    //  CANDU_CUTWHEN (with CANDU_WAIT 1; default "first"): "first" = part 1 makes a gap cut at
-    //   every front vertex where one is due; "waited" = part 1 makes a gap cut only at a front
-    //   vertex that waited in the previous round's Growth phase (taken in part 2, the pre-condition
-    //   failed) and where one is due now; the round 1 Growth phase makes none.
-    //  CANDU_N 0 (the default here, 1fefe54e81 port): the candidate is off and every other switch
-    //   with it: today's Growth phase, operation, gap cut and exit test (stage 25, byte for byte).
-    //  CANDU_NEWGAP (default 1; dd_d question of 12-25): 0 = in part 1 the front vertices that a
-    //  gap cut makes get none in
-    //   the same Growth phase.
-    //  CANDU_SMEASURE 1 (log only, with CANDU_N 0): read the per-round counts of the CANDU line
-    //   (pre-condition, dry run) in today's code too.
-    //  CANDU_ONEPASS 1 (default 0; with CANDU_N 0): today's two queues, but the Growth phase ends
-    //   after the first pass through queue2, and what that pass changes puts nothing into queue1.
+    // The switches of the prototype, read from the environment, 2D and 3D alike, each off when its
+    // variable is not set.
+    //  CANDU_ONEPASS 1 (default 0): today's two queues, but the Growth phase ends after the first
+    //   pass through queue2, and what that pass changes puts nothing into queue1.
     //  CANDU_ONEPASS 2: the pass through queue2 fills queue1 as today; queue1 is then drained once
     //   more, a vertex whose pre-condition fails there goes into no queue, and the Growth phase
     //   ends.
-    //  CANDU_NO_QUEUE_NEW 1 (default 0; with CANDU_N 0; may be set with CANDU_ONEPASS): a vertex
-    //   made in this Growth phase by a cut of an offset growth operation (the root, rise and dip
-    //   cuts, cr_at()) is put in no queue in this Growth phase; a vertex made by an edge split of a
-    //   gap cut is put in queue1 as today, and every other insertion into queue1 is today's. The
-    //   cut's vertex gets its turn in the next round's Growth phase, which puts every front vertex
-    //   in queue1. Diagnostic (Uday 12-25 only).
-    //  CANDU_CUT_AT_S 1 (default 0; with CANDU_N 0; may be set with CANDU_ONEPASS or
-    //   CANDU_NO_QUEUE_NEW): the cut of an offset growth operation at s applies the cut rules only
-    //   to the faces of the d-simplices that contain s, in passes, until no rule applies to such a
-    //   face; the d-simplices at s that its own cuts make are read, the vertices its cuts made add
-    //   none (the CANDU_LOCAL reading of the cut). Everything else is today's. Diagnostic (Uday
-    //   12-25, "may one operation's cuts travel, or do they stop at the cells at s?").
-    //  CANDU_CUT_AT_S 2 (2D only so far): the cut of an offset growth operation at s cuts only
-    //   edges that have s as an end, by every cut rule (root, rise, dip), the edges its own cuts
-    //   make included; the passes list only such edges and repeat until no rule applies to one.
-    //   Gap cuts and everything else are today's. Diagnostic (Uday 12-25 19:10).
+    //  CANDU_CUT_AT_S 1 (default 0; may be set with CANDU_ONEPASS): the cut of an offset growth
+    //   operation at s applies the cut rules only to the faces of the d-simplices that contain s,
+    //   in passes, until no rule applies to such a face; the d-simplices at s that its own cuts
+    //   make are read, the vertices its cuts made add none. Everything else is today's. Diagnostic
+    //   (Uday 12-25, "may one operation's cuts travel, or do they stop at the cells at s?").
     const auto u_env = [](const char* name, const int dflt) {
         const char* e = std::getenv(name);
         return e && *e ? std::atoi(e) : dflt;
     };
-    const int u_n = std::max(0, u_env("CANDU_N", 0));
     // CANDU_REMESH_1253=1 (diagnostic, 2D; unset: today's remeshing, bit for bit; Uday 12-26): the
     // remeshing between Growth phases is PR 1253's (commit 4ce4603ec9, TOpsGrow2d.cpp,
     // remesh_r3()), its functions copied under the switch (r3q_ops(), o_rules_sub_1253(),
@@ -1340,187 +1299,41 @@ void TopoOffsetTriMesh::t_ops_grow()
     size_t smooth_contact_n = 0; // CANDU_REMESH_1253, log: R3d's front vertices off the level set
     size_t smooth_contact_band_n = 0; // CANDU_REMESH_1253, log: of their tries, refused by G'
     size_t collapse_contact_n = 0; // CANDU_REMESH_1253, log: R3b's front edges off the level set
-    // CANDU_CLAIM_ENERGY 1 (diagnostic, Uday 12-25 "use main's volume integral/energy (exact band
-    // integral) in a read only way, to check if this cell lowers the energy or not, if it does, we
-    // claim"): a claim candidate T at s (!inO_f, in D(s)) is kept iff b(T) < 0, b(T) = main's band
-    // term (1/delta) * integral over T of (d - delta) (ExactBandIntegral2D::value() on T's three
-    // corners, read as doubles of their exact positions), in place of "all three corners within".
-    // Unset: today's corner test. CLAIM_ENERGY counters are per Growth phase, log only.
-    // CANDU_CLAIM_ENERGY 2 (diagnostic, Uday 12-25 "Give up by energy too: at a beyond s, a
-    // triangle is given up only if giving it up lowers the energy. Main's label cleanup flips both
-    // ways like this."): the claim as value 1, and at a beyond s a give-up candidate T (inO_f,
-    // label != 1, in D(s)) is kept iff b(T) > 0, the same b(T). Values unset and 1: as before.
-    const int u_cle_v = u_env("CANDU_CLAIM_ENERGY", 0);
-    const bool u_cle = u_cle_v == 1 || u_cle_v == 2;
-    const bool u_cle2 = u_cle_v == 2;
-    size_t cle_n = 0, cle_neg = 0, cle_corner = 0, cle_both = 0, cle_neg_beyond = 0,
-           cle_corner_nonneg = 0, cle_tiny = 0, cle_g_n = 0, cle_g_pos = 0, cle_g_keep = 0;
-    // The CLAIM_ENERGY line, per Growth phase; also written before a guard stops the run.
-    const auto cle_log = [&](const size_t round) {
-        if (!u_cle) return;
-        if (u_cle2)
-            logger().info(
-                "\t[grow] round {} CLAIM_ENERGY: candidates tested {}, b < 0 {}, corner test "
-                "true {}, both true {}, b < 0 with a beyond corner {}, corner test true with "
-                "b >= 0 {}, |b| < 1e-12 {}; give-up candidates tested {}, b > 0 {}, b <= 0 (kept "
-                "in O at a beyond s) {}",
-                round,
-                cle_n,
-                cle_neg,
-                cle_corner,
-                cle_both,
-                cle_neg_beyond,
-                cle_corner_nonneg,
-                cle_tiny,
-                cle_g_n,
-                cle_g_pos,
-                cle_g_keep);
-        else
-            logger().info(
-                "\t[grow] round {} CLAIM_ENERGY: candidates tested {}, b < 0 {}, corner test "
-                "true {}, both true {}, b < 0 with a beyond corner {}, corner test true with "
-                "b >= 0 {}, |b| < 1e-12 {}",
-                round,
-                cle_n,
-                cle_neg,
-                cle_corner,
-                cle_both,
-                cle_neg_beyond,
-                cle_corner_nonneg,
-                cle_tiny);
-        cle_n = cle_neg = cle_corner = cle_both = cle_neg_beyond = cle_corner_nonneg = cle_tiny =
-            cle_g_n = cle_g_pos = cle_g_keep = 0;
-    };
-    const bool u_on = u_n > 0;
-    // CANDU_NO_QUEUE_MAXTOL 3 (Uday 12-25 20:35): a vertex x made by a max_tol cut of a take in a
-    // queue1 pass is put in queue2 after that take (as a vertex at which a gap cut is due), and no
-    // take inserts x into queue1 until that queue1 pass ends. A vertex made by a max_tol cut of a
-    // take from queue2, and every vertex made by a root cut, is queued as without the switch.
-    // CANDU_NO_QUEUE_MAXTOL 1 or 2 (default 0; 2D only; Uday 12-25 19:45): a vertex made by a
-    // max_tol cut (rule rise or dip) of an offset growth operation is left out of the insertions
-    // into queue1 after a take (after_take()): 1 = only after the take that made it; 2 = after
-    // every take of this Growth phase (as CANDU_NO_QUEUE_NEW, for these vertices only).
-    // Motivation: screw 2D, CANDU_CUT_AT_S=2, a chain of takes alternating a dip cut and a
-    // root cut at the vertex it made did not end (lead_12-23/screw2d/cut_star_operation.txt).
-    const int u_nqm = u_env("CANDU_NO_QUEUE_MAXTOL", 0);
-    // CANDU_MT_RULE (diagnostic, sum of bits; unset or 0 = today's behaviour): 1 a vertex made by
-    // a max_tol cut (rise or dip) is put in queue1 at once, in every panel; 2 queue1 ordered by
-    // generation in the Growth phase, then f^2, then index; 4 the rise cut at the largest f of the
-    // edge (TOpsGrowExact.cpp); 8 in a take of a queue1 pass, rise and dip do not apply to an edge
-    // whose other end is in queue2. Motivation: screw 2D, max_tol 5 tau, the Growth phase did not
-    // end or the run hit the round cap (lead_12-23/maxtol_screw).
-    const int u_mt = u_env("CANDU_MT_RULE", 0);
-    // CANDU_MT_SWEEP 1 or 2 (diagnostic, 2D; unset or 0 = today's behaviour; Uday 12-25): an offset
-    // growth operation makes root cuts only, on the edges at s (as CANDU_CUT_AT_S 2, the rise and
-    // dip rules
-    // never tested there, whatever CANDU_MT_RULE says). After the Q1 / Q2 passes of a Growth phase,
-    // one sweep lists every edge of the triangles at the front vertices to which the rise or the
-    // dip rule applies and cuts each once (rise at the largest f of the edge, dip at the lowest
-    // point); no claim, no give-up; then, if it cut, the vertices it made that are front vertices
-    // (2: also
-    // the front ends of the edges it cut) go into queue1 and one more set of Q1 / Q2 passes runs
-    // (root cuts only), then the exit test. Motivation: screw 2D, max_tol 5 tau, CANDU_MT_RULE 128:
-    // up to 25 cuts in one offset growth operation (maxtol_screw/cuts_per_op_probe_2d).
-    // CANDU_MT_SWEEP 3: as 1, but the pair [sweep, extra Q1 / Q2 passes] repeats inside the Growth
-    // phase until a sweep cuts nothing, then the exit test. Guard only: after 100 sweeps in one
-    // Growth phase it stops repeating (log line MT_SWEEP_GUARD). Why: with values 1 and 2, screw
-    // 2D, the exit test (which does not read max_tol) passes with 14 to 25 front edges still due
-    // for the
-    // rise rule, up to 54 to 82 tau beyond (maxtol_screw/maxtol_sweep_2d).
-    // CANDU_MT_FRONT (diagnostic, 2D; unset or 0 = today's behaviour; Uday 12-25): max_tol is a
-    // condition on the front, so the rise and dip rules are tested on front edges only
-    // (mtf_front_e(): the edge is in O and a triangle at it is not, or it lies in one triangle; the
-    // test of MT_MEASURE), never on edges of outside triangles. 1 "front sweep": CANDU_MT_SWEEP 3,
-    // but the sweep lists front edges only. 2 "in the operation": no sweep; an offset growth
-    // operation at s makes root cuts only (edges with s as an end), then after its claim or give-up
-    // cuts once each front edge with s as an end to which the rise or the dip rule applies; nothing
-    // else (take()). The queues already take every front vertex (on_front() reads no tolerance), so
-    // a within-tol front vertex with such an edge takes an operation without a new queue rule. Cut
-    // point: rise at the largest f of the edge, dip at the lowest point; CANDU_MT_MID=1: at the
-    // midpoint of the edge (the test is unchanged). Motivation: CANDU_MT_SWEEP 3 recuts about 170
-    // edges of outside triangles in every Growth
-    // phase that the remeshing had restored (maxtol_screw/sweep3_time_probe_2d).
-    const int u_mtf = u_env("CANDU_MT_FRONT", 0);
-    const bool u_mtmid = u_mtf != 0 && u_env("CANDU_MT_MID", 0) == 1;
-    // CANDU_MT_MEASURE_OFF=1: the MT_MEASURE line (log only) is skipped, for timing runs.
-    const bool u_mtmoff = u_env("CANDU_MT_MEASURE_OFF", 0) == 1;
-    // CANDU_MT_CORNER=1 (diagnostic, 2D, with CANDU_MT_FRONT 1 or 2; unset = no change): only the
-    // place of a rise cut changes (mtf_t()). Why: on the screw every rise cut lies on the line of
-    // equal distance to two input features and the cuts walk along it toward the point at distance
-    // delta from both (where the level set turns and its inside is not convex), 2 cuts per move,
-    // 9 moves at 5 tau (maxtol_screw/repeat_cause_2d). See mtc_place().
-    const bool u_mtc = u_mtf != 0 && u_env("CANDU_MT_CORNER", 0) == 1;
-    // CANDU_MT_SWEEP=4: as 3, but one max_tol cut at a time, Growth finished after each. As 3D's
-    // (TOpsGrow3d.cpp), where the reason is.
-    const int u_swp = u_mtf == 1 ? 3 : u_env("CANDU_MT_SWEEP", 0);
-    const int u_qr = u_env("CANDU_QUEUE_RULE", 0); // the comment at qr_takes
-    std::vector<int> mt_gen; // generation of a vertex in the current Growth phase
-    bool mt_in_q1 = false; // a queue1 pass runs
-    std::function<bool(size_t)> mt_q2_has; // whether a vertex is in queue2 now
-    // CANDU_MT_RULE bits 16, 32, 64: 16 the dip order (cr_at()); 32 a vertex made by a rise or dip
-    // cut of a take in a Q2 pass is taken in that same pass; 64 the same for every vertex made by a
-    // cut of such a take. Log only: the pops of v2597 and v2599 in round 1 (MT_POP lines).
-    size_t mt_held = 0; // dips held back by bit 16
-    // CANDU_MT_RULE bits 128, 256 (cut rules): 128 with CANDU_CUT_AT_S=2 the rise and dip rules are
-    // tested also on the edge opposite s of every triangle at s (the root rule stays on the edges
-    // at s); such a cut is made first in its pass. 256 (dip order, the general form of 16): no dip
-    // on an edge e while, in a triangle at e outside O, the dip rule applies to an edge with more
-    // beyond ends than e; the dip stays due. Motivation: screw 2D, max_tol 5 tau, CANDU_CUT_AT_S=2:
-    // a dip cut on (s, a) while the edge that dips is (a, c) opposite s, cut again and again
-    // (maxtol_screw/chain2_probe_2d).
-    size_t mt_held256 = 0, mt_opp_cuts = 0; // log only
-    // CANDU_MT_OPEND=1 (diagnostic, 2D, with CANDU_MT_RULE bit 128; unset = no change): an offset
-    // growth operation ends after the first pass of its cuts (cr_at()) that made a rise or dip cut,
-    // before its claim or give-up; the take cut, so after_take() puts s and its link back into
-    // queue1 and the next pass runs as a new operation at s. Only where the operation ends changes;
-    // the cuts, the claim and the give-up are as before. Motivation: screw 2D, max_tol 5 tau, bit
-    // 128: two operations walk to a corner of the level set with 25 and 20 cuts in one operation
-    // (13 root + 12 rise, 11 root + 9 rise), alternating root and rise passes
-    // (maxtol_screw/maxtol_next_2d, part 2).
-    const bool u_mte = (u_mt & 128) && u_env("CANDU_MT_OPEND", 0) == 1;
-    bool mte_stop = false; // set by cr_at(), read by take0()
-    size_t mte_ends = 0; // log only
-    // CANDU_MT_NEXT=1 (diagnostic, 2D, with CANDU_MT_OPEND=1; unset = no change): queue order only.
-    // After an offset growth operation of a queue1 pass that CANDU_MT_OPEND ended, the ends other
-    // than s of the edges it cut by a rise cut are taken next, before the queue order (smallest f
-    // first among them), if they are in queue1; s waits in queue1 by its key as before. Motivation:
-    // screw 2D, max_tol 5 tau, OPEND: the far vertex of a rise-cut edge (v683, v752) waits while s
-    // (smaller f) is taken again and again, then makes 16 and 15 root cuts in one pass, one per
-    // edge
-    // to a rise vertex the march left (maxtol_screw/maxtol_next_2d, run 1, part 3).
-    const bool u_mtn = u_mte && u_env("CANDU_MT_NEXT", 0) == 1;
-    std::vector<size_t> mtn_ends; // ends of the edges cut by a rise cut in the take now running
-    // CANDU_MT_CORNER=1 / CANDU_MT_MID=1 with CANDU_MT_RULE bit 128 (diagnostic, 2D; CANDU_MT_FRONT
-    // unset; unset = no change): only the place of a rise or dip cut of cr_at() changes.
-    // CORNER: a rise cut on the edge E opposite s of a triangle T = (U, V, s): X = the corner
-    // estimate of mtc_place() (Newton from the highest point P of E with the normals of the two
-    // nearest input features); if s is inside (exact side) and X lies strictly inside T, E is cut
-    // where the line from s through X crosses it, so the ordinary root cut at s on the new edge
-    // lands at X and the march to the corner has one move; otherwise the cut is as before.
-    // MID: a rise or dip cut is made at the midpoint of its edge (the test is unchanged); with
-    // CORNER, the midpoint where the corner place does not apply. Motivation: screw 2D, max_tol 5
-    // tau, bit 128: the rise cuts of an operation walk along the line of equal distance to two
-    // input features toward the corner, 2 cuts per move, 9 and 12 moves (operations 395 and 361;
-    // maxtol_screw/repeat_cause_2d, cuts_per_op_probe_2d).
-    const bool u_mtk = (u_mt & 128) && u_mtf == 0 && u_env("CANDU_MT_CORNER", 0) == 1;
-    const bool u_mtkmid = (u_mt & 128) && u_mtf == 0 && u_env("CANDU_MT_MID", 0) == 1;
-    // CANDU_MT_SIN=1 (diagnostic, 2D, with CANDU_MT_RULE bit 128; unset = no change): the rise and
-    // dip rules on an edge E opposite s are tested only when s is inside (exact side) or E is a
-    // front edge (msin_front_e(), the test of mtf_front_e()). Motivation: screw 2D, CANDU_MT_RULE
-    // 128 +
-    // OPEND + MID, max_tol 1.6 / 2 / 5 tau: in the Growth phases after the first, 481 of 482 / 476
-    // of 476 / 92 of 92 such cuts have s within tol and make a vertex outside O, which the remeshing
-    // removes and the next Growth phase makes again (about 50 per phase); the gap cut beside one
-    // leaves the cell above the stop energy (angles 0.355 / 178.58 deg) that fails clause 2 again
-    // in 8 Growth phases (maxtol_screw/maxtol_left_2d).
-    const bool u_msin = (u_mt & 128) && u_env("CANDU_MT_SIN", 0) == 1;
-    size_t msin_skip = 0; // log only
-    std::function<std::optional<Rational>(const std::array<size_t, 2>&, size_t)> mtk_corner;
-    std::string mtk_tag; // log only: the cut-log field of the last rise or dip cut (CORNER / MID)
-    size_t mtn_taken = 0; // log only: takes moved ahead of the queue order
-    const int u_cutat_mode = u_on ? 0 : u_env("CANDU_CUT_AT_S", 0);
-    const bool u_cutstar = u_cutat_mode == 2;
-    const bool u_cutats = u_cutat_mode == 1 || u_cutstar;
+    // CANDU_MT_SWEEP and CANDU_QUEUE_RULE (prototype; unset = no change), as 3D's (TOpsGrow3d.cpp,
+    // where the reasons are): an offset growth operation makes root cuts only; the max_tol cuts
+    // follow the Q1 / Q2 passes of a Growth phase, one at a time, Growth finished after each.
+    const bool u_swp = u_env("CANDU_MT_SWEEP", 0) != 0;
+    // CANDU_RISE_CUT (unset = no change): as 3D's: the rise cuts are made in the offset growth
+    // operation, before its claim, at the point where f is largest.
+    const bool u_rise = u_env("CANDU_RISE_CUT", 0) != 0;
+    const bool u_rootn = u_env("CANDU_ROOT_NEAREST", 0) != 0; // as 3D's: the root cut's root
+    const bool u_qr = u_env("CANDU_QUEUE_RULE", 0) != 0; // the comment at qr_takes
+    // CANDU_KEEP_CUT, _KEEP_WAIT, _KEEP_STOP, _KEEP_SIZE, _REDO, _START_CUT, _UNREACH (prototype;
+    // unset = no change): 3D's, one dimension down (TOpsGrow3d.cpp, where the rules and their
+    // reasons are). Where 2D differs: only edges are cut, and a fold is at a vertex.
+    const bool u_keep = u_swp && u_env("CANDU_KEEP_CUT", 0) != 0;
+    const bool u_kwait = u_env("CANDU_KEEP_WAIT", 0) != 0;
+    const bool u_kstop = u_env("CANDU_KEEP_STOP", 0) != 0;
+    // CANDU_NEARER=1 (unset = no change; 12-27): as 3D's (TOpsGrow3d.cpp): the operations that
+    // start at a front vertex off the level set are kept too if they leave other front vertices off
+    // the level set, each at least tol nearer to it than that vertex was.
+    const bool u_near = u_env("CANDU_NEARER", 0) != 0;
+    const bool u_redo = u_env("CANDU_REDO", 0) != 0;
+    const bool u_redo_split = u_env("CANDU_REDO", 0) == 1;
+    const bool u_scut = u_env("CANDU_START_CUT", 0) != 0;
+    const bool u_unr = u_env("CANDU_UNREACH", 0) != 0;
+    const bool u_unr2 = u_env("CANDU_UNREACH", 0) == 2; // the comment at un_gap
+    const int u_ksize = u_keep ? u_env("CANDU_KEEP_SIZE", 0) : 0;
+    bool redo_first = true; // the next Growth phase starts from I
+    size_t redo_n = 0;
+    std::vector<size_t>
+        redo_vs; // the vertices left by the pass just undone, and of the triangles at its folds
+    std::set<size_t> kc_vs; // the vertices whose stars the trial may have changed
+    std::set<size_t> kc_zone; // the vertices of the triangles at what is cut
+    bool kc_wide = false; // the trial also takes the other front vertices off the level set
+    std::set<size_t> kc_took; // those it took
+    size_t kc_v0 = 0; // the first vertex index of the trial
+    const bool u_cutats = u_env("CANDU_CUT_AT_S", 0) == 1;
     // CANDU_CUT_LISTED=1 (with CANDU_CUT_AT_S=1; unset = no change; Uday 12-26): the
     // faces of the d-simplices at s are listed when a pass starts, and every listed face still in
     // the mesh is cut, also one that an earlier cut of the same pass took out of the d-simplices at
@@ -1531,24 +1344,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     // new vertex was the next s with the same tet: 28 operations at one point, the Growth phase
     // never ended.
     const bool u_listed = u_cutats && u_env("CANDU_CUT_LISTED", 0) == 1;
-    // CANDU_NO_CLAIM_ON=1 (diagnostic; unset = no change; Uday 12-26): the claim leaves out a cell
-    // whose vertices are all on the level set (within tau: none inside, none beyond). Question it
-    // answers: are the folds at the end of Growth made by claims of such cells.
-    const bool u_noon = u_env("CANDU_NO_CLAIM_ON", 0) == 1;
-    size_t noon_n = 0; // cells the claim left out for it, over the run
-    // log only: claimed cells by the side of s (inside, on) and the number of their vertices on the
-    // level set
-    std::array<std::array<size_t, 5>, 2> noon_h{};
-    const bool u_local = (u_on && u_env("CANDU_LOCAL", 1) != 0) || u_cutats,
-               u_onecut = u_on && u_env("CANDU_ONECUT", 1) != 0,
-               u_wait = u_on && u_env("CANDU_WAIT", 1) != 0,
-               u_onepass = !u_on && u_env("CANDU_ONEPASS", 0) == 1,
-               u_thenq1 = !u_on && u_env("CANDU_ONEPASS", 0) == 2,
-               u_noqnew = !u_on && u_env("CANDU_NO_QUEUE_NEW", 0) == 1,
-               u_smeasure = u_env("CANDU_SMEASURE", 0) != 0,
-               u_newgap = u_env("CANDU_NEWGAP", 1) != 0;
-    // CANDU_EXIT_AFTER_GROWTH 1 or 2 (default 0, unset = today's exit test; 2D only, the 3D mirror
-    // waits for Uday's word): the exit test is read at one place, the end of each Growth phase,
+    const bool u_onepass = u_env("CANDU_ONEPASS", 0) == 1,
+               u_thenq1 = u_env("CANDU_ONEPASS", 0) == 2;
+    // CANDU_EXIT_AFTER_GROWTH 1 or 2 (default 0, unset = today's exit test; as 3D's): the exit test
+    // is read at one place, the end of each Growth phase,
     // before the remeshing (Uday 12-25 17:40). 1 = the first reading of clause 1 (a front vertex
     // off the level set fails when the pre-condition holds); 2 = Uday's correction 12-25 17:40 (it
     // fails when a gap cut is due, i.e. the pre-condition fails). The test and its log are at the
@@ -1556,16 +1355,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     const int u_eag_mode = u_env("CANDU_EXIT_AFTER_GROWTH", 0);
     const bool u_eag = u_eag_mode == 1 || u_eag_mode == 2;
     const bool u_eag2 = u_eag_mode == 2;
-    const bool u_cutwaited = [] {
-        const char* e = std::getenv("CANDU_CUTWHEN");
-        return e && std::string(e) == "waited";
-    }();
-    if (u_cutwaited && !u_wait)
-        log_and_throw_error(
-            "CANDU_CUTWHEN=waited is defined with CANDU_N >= 1 and CANDU_WAIT 1 only");
-    // Log only: cuts of an operation at an edge that is not an edge of a triangle at s when it is
-    // cut (0 by construction with CANDU_LOCAL), and listed edges passed over for that reason.
-    size_t u_cut_off_star = 0, u_skip_off_star = 0;
     // CANDU_CUT_AT_S, log only (the CUT_AT_S line): per Growth phase, the cuts of offset growth
     // operations (ca_cuts) and those of them whose face (an edge) was in no d-simplex at s
     // when it was cut (ca_off; 0 with the switch); per run, the largest number of cuts in one
@@ -1882,14 +1671,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         CrT t;
     };
     std::map<std::array<size_t, 2>, CrKept> cr_memo;
-    // DIAG_CHECK_SAVINGS=1 (environment, a check of this code only): every answer read from
-    // cr_memo is compared with the exact test run again on the same vertices; the first difference
-    // throws. As 3D's cu_check.
-    const bool cr_check = [] {
-        const char* e = std::getenv("DIAG_CHECK_SAVINGS");
-        return e != nullptr && std::strcmp(e, "1") == 0;
-    }();
-    size_t cr_checked = 0;
     const auto cr_run = [&](const VtxF& a, const VtxF& b) {
         CrT t;
         const Vector3r pa = grow_exact::lift(a.p), pb = grow_exact::lift(b.p);
@@ -1907,19 +1688,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         const VtxF &a = vf(e[0]), &b = vf(e[1]);
         CrKept& k = cr_memo[e];
         const std::array<size_t, 2> at{{a.id, b.id}};
-        if (k.at != at)
-            k = {at, cr_run(a, b)};
-        else if (cr_check) {
-            ++cr_checked;
-            const CrT y = cr_run(a, b);
-            if (y.rule != k.t.rule ||
-                (y.rule > 1 && (y.cut.t != k.t.cut.t || y.cut.point != k.t.cut.point)))
-                log_and_throw_error(
-                    "DIAG_CHECK_SAVINGS: the kept answer of edge ({}, {}) differs from the exact "
-                    "test",
-                    e[0],
-                    e[1]);
-        }
+        if (k.at != at) k = {at, cr_run(a, b)};
         return k.t;
     };
     // Whether a rule applies to an edge of triangle f, kept with the ids of its vertices (vf()),
@@ -1951,58 +1720,29 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::array<size_t, 3> cut{};
     };
     CrRound cr_r;
-    // CANDU_CLAIM_NO_CUT 1 (default unset: bit for bit; 2D only), Uday 12-26: "we only claim a cell
-    // if no cut(root, rise, dip) is available on any edge. if available, we do the cut." "check on
-    // all edges, but only cut on star edges in star mode." A triangle at s is a claim candidate
-    // only if, besides the conditions below, no rule applies to any of its three edges (cr_tri(),
-    // the edge opposite s included); the cut passes are as before, so with CANDU_CUT_AT_S 2 an edge
-    // opposite s is tested, not cut by s. Motivation: screw 2D, max_tol 5 tau, CANDU_CUT_AT_S 2: a
-    // claim of a triangle with three within-tol vertices, then a rise or dip cut on its edge.
-    // CANDU_CLAIM_NO_CUT 0: log only (the CNC lines in <output>_cnc.txt and the CNC log line per
-    // Growth phase), no rule.
-    // CANDU_CLAIM_NO_CUT 2 (12-26, Uday: the rule "was meant for claim AND give up"): the claim as
-    // with 1, and its mirror on the give-up: a triangle of O at a beyond s that the give-up would
-    // take is taken only if no rule applies to any of its three edges (the same cr_tri()); the
-    // triangles left go through the manifold rule and the meeting set as before (all or none);
-    // none left = nothing given up. Log: GKEEP / GIVEUP lines in <output>_cnc.txt.
-    // CANDU_CLAIM_NO_CUT 3 (12-26, Uday: "make claims lenient by
-    // letting them happen for (IN IN IN, IN IN ON, IN ON ON), similarly, giveups happen for (ON ON
-    // BEY, ON BEY BEY, BEY BEY BEY)"). Claim: a triangle the claim takes today that has an inside
-    // vertex is a candidate as today (no test of the rules); one with three within-tol vertices
-    // only if no rule applies to any of its edges (cr_tri(), as with 1). Give up (s beyond): a
-    // triangle the give-up takes today with no inside vertex is taken as today (no test of the
-    // rules); one with an inside vertex has an edge inside-beyond (to s), to which the root rule
-    // applies (cr_run()), and is kept, as with 2. Manifold rule, meeting set, cut passes, queues,
-    // exit test: unchanged. Log in <output>_cnc.txt: KEEP3 (kept from the claim, three within
-    // tol), CLAIM3 (candidate with an inside vertex and a rise or dip on an edge, label pattern),
-    // GKEEP3 (kept from the give-up by the root rule).
-    const int cnc_v = [] {
-        const char* e = std::getenv("CANDU_CLAIM_NO_CUT");
-        return e == nullptr        ? -1
-               : std::atoi(e) == 1 ? 1
-               : std::atoi(e) == 2 ? 2
-               : std::atoi(e) == 3 ? 3
-                                   : 0;
-    }();
-    // CANDU_NO_MT_CUTS 1 (default unset: bit for bit; 2D only), Uday 12-26: "we don't make
-    // rise/dip cuts, but we still check them for claim". No rise or dip cut is made anywhere (the
-    // cut passes of cr_at(), CANDU_MT_FRONT 2, CANDU_MT_SWEEP): the passes list root edges only,
-    // so a pass loop ends when no root rule applies. What only tests rise and dip (cr_test(),
-    // cr_tri(): the claim condition of CANDU_CLAIM_NO_CUT, TAKE_DRY, the logs) does not change.
-    // Used with CANDU_CLAIM_NO_CUT 1 and max_tol 5 tau (screw 2D).
-    const bool nmc_on = [] {
-        const char* e = std::getenv("CANDU_NO_MT_CUTS");
-        return e != nullptr && std::atoi(e) == 1;
-    }();
-    std::ofstream cnc_o;
-    if (cnc_v >= 0) cnc_o.open(m_offset_params.output_path + "_cnc.txt");
-    // log only: edges opposite s whose rule kept a triangle from the claim, until cut;
-    // claimed triangles with three within-tol vertices, by edge, per Growth phase
-    std::map<std::array<size_t, 2>, std::string> cnc_pend;
-    std::map<size_t, std::array<size_t, 3>> cnc_ref; // refused triangle -> its vertices
-    std::map<std::array<size_t, 2>, std::vector<std::array<size_t, 3>>> cnc_on3;
-    std::set<std::array<size_t, 3>> cnc_on3_all, cnc_on3_hit;
-    size_t cnc_n_ref = 0, cnc_n_ref_opp = 0, cnc_n_later = 0, cnc_n_later_q1 = 0;
+    // The point of the edge where f is largest (floating point, searched from tb on), and f - delta
+    // there.
+    const auto kc_top = [&](const std::array<size_t, 2>& e,
+                            double tb) { // largest f - delta on e found from tb on, and where
+        const Vector2d a = P(e[0]), u = P(e[1]) - a;
+        const auto f = [&](const double t) { return dist_k(0, a + t * u) - delta; };
+        double d = f(tb);
+        for (int i = 1; i < 32; ++i)
+            if (const double x = f(i / 32.); x > d) d = x, tb = i / 32.;
+        double tm = tb;
+        const double g = 0.6180339887498949;
+        double lo = std::max(0., tb - 1. / 32), hi = std::min(1., tb + 1. / 32);
+        double t1 = hi - g * (hi - lo), t2 = lo + g * (hi - lo), f1 = f(t1), f2 = f(t2);
+        for (int i = 0; i < 20; ++i) {
+            if (f1 > d) d = f1, tm = t1;
+            if (f2 > d) d = f2, tm = t2;
+            if (f1 < f2)
+                lo = t1, t1 = t2, f1 = f2, t2 = lo + g * (hi - lo), f2 = f(t2);
+            else
+                hi = t2, t2 = t1, f2 = f1, t1 = hi - g * (hi - lo), f1 = f(t1);
+        }
+        return std::pair<double, double>(d, tm);
+    };
     // Cuts edge e, to which a rule applies.
     // t_at (CANDU_MT_SWEEP): the cut point from e[0], in place of the rule's.
     const auto cr_apply = [&](const std::array<size_t, 2>& e, const Rational* t_at = nullptr) {
@@ -2013,48 +1753,33 @@ void TopoOffsetTriMesh::t_ops_grow()
                 e[0],
                 e[1]);
         ++cr_r.cut[size_t(t.rule - 1)];
-        if (cnc_v >= 0) { // CANDU_CLAIM_NO_CUT, log only
-            const auto it = cnc_pend.find(e);
-            if (it != cnc_pend.end()) {
-                ++cnc_n_later;
-                cnc_n_later_q1 += od_queue == "Q1";
-                cnc_o << "CUT " << od_round << " " << od_queue << " " << od_pass << " " << od_op
-                      << " s " << od_s << " edge " << e[0] << " " << e[1] << " rule " << t.rule
-                      << " | refused at " << it->second << "\n";
-                cnc_pend.erase(it);
-            }
-            const auto jt = cnc_on3.find(e);
-            if (t.rule > 1 && jt != cnc_on3.end())
-                for (const auto& tri : jt->second) cnc_on3_hit.insert(tri);
-        }
         if (feature_dim[size_t(feature_e(e[0], e[1]))] == 1) {
             ++cr_r.tracked;
             cr_r.wall += get_incident_fids_for_edge(e[0], e[1]).size() == 1;
         }
         const VtxF &a = vf(e[0]), &b = vf(e[1]);
+        Rational top = t.rule > 1 ? t.cut.t : Rational(0);
+        if (!t_at && t.rule == 2 && u_rise) { // at the largest f, if the rule allows that point
+            const Rational y(kc_top(e, top.to_double()).second);
+            if (Rational(0) < y && y < Rational(1) &&
+                grow_exact::f_ge(
+                    I0.sq_dist(Vector2r(a.p + (b.p - a.p) * y)),
+                    cp.delta + cp.max_tol))
+                top = y;
+        }
         const Rational from_a = t_at         ? *t_at
-                                : t.rule > 1 ? t.cut.t
+                                : t.rule > 1 ? top
                                              : grow_exact::root_on_edge(
                                                    I0,
                                                    grow_exact::lift(a.p),
                                                    grow_exact::lift(b.p),
                                                    a.f2,
                                                    b.f2,
-                                                   cp)
+                                                   cp,
+                                                   u_rootn)
                                                    ->t;
         od_why = t.rule == 1 ? "root" : t.rule == 2 ? "rise" : "dip";
-        const size_t m = vert_capacity(); // split_mid() makes vertex m or throws
         split_mid(e[0], e[1], from_a);
-        tv_note(m, 1); // CANDU_NO_QUEUE_NEW: made by a cut of an offset growth operation
-        if (t.rule != 1) {
-            if (tv_maxtol.size() <= m) tv_maxtol.resize(m + 1, 0);
-            tv_maxtol[m] = 1;
-            if (u_nqm == 3 && mq3_q1pass != 0) { // CANDU_NO_QUEUE_MAXTOL 3
-                if (mq3_pass_of.size() <= m) mq3_pass_of.resize(m + 1, 0);
-                mq3_pass_of[m] = mq3_q1pass;
-                mq3_made.push_back(m);
-            }
-        }
     };
     // The cut of the offset growth operation at s; the cuts made. main.tex, sec:offset, Cut: "It
     // cuts the faces of dimension 1 to d - 1 of the d-simplices at s and of the d-simplices at the
@@ -2064,49 +1789,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     // passes repeat until no rule applies to such a face." For d = 2 the faces are the edges, whose
     // own faces are vertices, to which no rule applies. An edge listed at a pass's start and still
     // in the mesh is unchanged, so the rule still applies when it is cut.
-    // CANDU_CUT_LOG=1 (environment, log only): one line per cut of the cut pass (cr_at()) in
-    // <output>_cutlog.txt, flushed per line: the take and s, the cut's number in the operation, the
-    // rule, the two ends, the new vertex (id, position, class, (f - delta)/tau) and the bits of its
-    // rational coordinates. Reads positions directly (not vf()), so the memos are as without it.
-    // Diagnostic (12-25: with CANDU_CUT_AT_S 2 one take of the screw does not end).
-    const bool cl_on = [] {
-        const char* e = std::getenv("CANDU_CUT_LOG");
-        return e != nullptr && std::strcmp(e, "1") == 0;
-    }();
-    std::ofstream cl_o;
-    if (cl_on) {
-        cl_o.open(m_offset_params.output_path + "_cutlog.txt");
-        cl_o << "# t_s dt_s round queue pass op | s id x y class made_by_cut | pass_in_op cut_no "
-                "rule | a id x y class fd | b id x y class fd | m id x y class fd | bits_x bits_y "
-                "(num+den) exact_stored\n"
-             << std::flush;
-    }
-    const auto cl_t0 = std::chrono::steady_clock::now();
-    double cl_last = 0;
-    const auto cl_bits = [](const Rational& r) {
-        return mpz_sizeinbase(mpq_numref(r.value), 2) + mpz_sizeinbase(mpq_denref(r.value), 2);
-    };
-    const auto cl_v = [&](const size_t v) {
-        const Vector2r p = m_vertex_attribute[v].pos();
-        const Rational q = I0.sq_dist(p);
-        const auto sd = grow_exact::side(q, cp);
-        return fmt::format(
-            "{} {:.17g} {:.17g} {} {:.6g}",
-            v,
-            p[0].to_double(),
-            p[1].to_double(),
-            sd == grow_exact::Side::Inside   ? "inside"
-            : sd == grow_exact::Side::Beyond ? "beyond"
-                                             : "within_tol",
-            (std::sqrt(q.to_double()) - delta) / tol);
-    };
-    const auto msin_front_e = [&](const size_t a, const size_t b) { // CANDU_MT_SIN
-        if (band_e(a, b) < 0) return false;
-        const std::vector<size_t> fs = get_incident_fids_for_edge(a, b);
-        bool front = fs.size() == 1;
-        for (const size_t f : fs) front = front || band_f(f) < 0;
-        return front;
-    };
     const auto cr_at = [&](const size_t s) {
         ++cr_r.calls;
         std::vector<size_t> at{s}; // s and the vertices that the step's cuts made
@@ -2117,96 +1799,13 @@ void TopoOffsetTriMesh::t_ops_grow()
                 for (const size_t f : get_one_ring_fids_for_vertex(v)) {
                     if (!cr_tri(f)) continue; // no rule applies to an edge of it
                     const auto t = oriented_tri_vids(f);
-                    for (size_t j = 0; j < 3; ++j)
-                        // CANDU_CUT_AT_S 2: only the edges with s as an end
-                        if (!u_cutstar || t[j] == s || t[(j + 1) % 3] == s ||
-                            ((u_mt & 128) && !u_swp && (t[0] == s || t[1] == s || t[2] == s)))
-                            faces.insert(ekey(t[j], t[(j + 1) % 3]));
+                    for (size_t j = 0; j < 3; ++j) faces.insert(ekey(t[j], t[(j + 1) % 3]));
                 }
             std::vector<std::array<size_t, 2>> listed;
-            size_t mt_nopp = 0; // CANDU_MT_RULE bit 128: edges opposite s listed first
             for (const auto& e : faces) {
                 const int r_ = cr_test(e).rule;
-                if ((u_swp || u_mtf == 2) && r_ > 1)
-                    continue; // CANDU_MT_SWEEP / FRONT 2: root cuts only
-                if (nmc_on && r_ > 1) continue; // CANDU_NO_MT_CUTS: root cuts only
-                const bool mt_opp = u_cutstar && e[0] != s && e[1] != s;
-                if (mt_opp && r_ < 2) continue; // bit 128: the root rule only at s
-                if (mt_opp && u_msin && vf(s).side != grow_exact::Side::Inside &&
-                    !msin_front_e(e[0], e[1])) { // CANDU_MT_SIN
-                    ++msin_skip;
-                    continue;
-                }
-                // CANDU_MT_RULE bit 8: in a queue1 pass, no rise or dip on an edge whose other end
-                // waits in queue2.
-                if (r_ > 1 && (u_mt & 8) && mt_in_q1 && mt_q2_has &&
-                    ((e[0] != s && mt_q2_has(e[0])) || (e[1] != s && mt_q2_has(e[1]))))
-                    continue;
-                // CANDU_MT_RULE bit 16 (dip order): no dip on an edge with no beyond end while, in
-                // a triangle at it outside O, the dip rule applies to an edge with a beyond end;
-                // the
-                // dip stays due. Motivation: place 37 of the screw (maxtol_screw/place37_probe_2d).
-                if (r_ == 3 && (u_mt & 16) && vf(e[0]).side != grow_exact::Side::Beyond &&
-                    vf(e[1]).side != grow_exact::Side::Beyond) {
-                    bool held = false;
-                    for (const size_t f : get_incident_fids_for_edge(e[0], e[1])) {
-                        if (inO_f(f)) continue;
-                        const auto t = oriented_tri_vids(f);
-                        for (size_t j = 0; j < 3 && !held; ++j) {
-                            const auto g = ekey(t[j], t[(j + 1) % 3]);
-                            if (g == e) continue;
-                            if (vf(g[0]).side != grow_exact::Side::Beyond &&
-                                vf(g[1]).side != grow_exact::Side::Beyond)
-                                continue;
-                            const VtxF &ga = vf(g[0]), &gb = vf(g[1]);
-                            held = bool(grow_exact::dip_on_edge(
-                                I0,
-                                grow_exact::lift(ga.p),
-                                grow_exact::lift(gb.p),
-                                ga.f2,
-                                gb.f2,
-                                cp));
-                        }
-                    }
-                    if (held) {
-                        ++mt_held;
-                        continue;
-                    }
-                }
-                if (r_ == 3 && (u_mt & 256)) { // CANDU_MT_RULE bit 256 (dip order)
-                    const auto nbe = [&](const std::array<size_t, 2>& g) {
-                        return int(vf(g[0]).side == grow_exact::Side::Beyond) +
-                               int(vf(g[1]).side == grow_exact::Side::Beyond);
-                    };
-                    const int ne_ = nbe(e);
-                    bool held = false;
-                    for (const size_t f : get_incident_fids_for_edge(e[0], e[1])) {
-                        if (inO_f(f)) continue;
-                        const auto t = oriented_tri_vids(f);
-                        for (size_t j = 0; j < 3 && !held; ++j) {
-                            const auto g = ekey(t[j], t[(j + 1) % 3]);
-                            if (g == e || nbe(g) <= ne_) continue;
-                            const VtxF &ga = vf(g[0]), &gb = vf(g[1]);
-                            held = bool(grow_exact::dip_on_edge(
-                                I0,
-                                grow_exact::lift(ga.p),
-                                grow_exact::lift(gb.p),
-                                ga.f2,
-                                gb.f2,
-                                cp));
-                        }
-                    }
-                    if (held) {
-                        ++mt_held256;
-                        continue;
-                    }
-                }
-                if (r_ != 0) {
-                    if (mt_opp)
-                        listed.insert(listed.begin() + std::ptrdiff_t(mt_nopp++), e);
-                    else
-                        listed.push_back(e);
-                }
+                if (r_ == 1 || (r_ > 1 && !u_swp) || (r_ == 2 && u_rise)) // CANDU_MT_SWEEP
+                    listed.push_back(e);
             }
             if (listed.empty()) break;
             size_t made = 0;
@@ -2214,9 +1813,10 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (!tuple_from_vertex(e[0]).is_valid(*this) ||
                     !tuple_from_vertex(e[1]).is_valid(*this) || !try_tuple_from_edge(e).has_value())
                     continue;
-                // DIAGNOSTIC CANDIDATE U: whether e is still an edge of a triangle at s (a split
-                // of another edge of its triangle can take it out of St(s)); with CANDU_LOCAL such
-                // an edge is passed over, the next pass reads St(s) again.
+                // Whether e is still an edge of a triangle at s (a split of another edge of its
+                // triangle can take it out of St(s)); with CANDU_CUT_AT_S, without
+                // CANDU_CUT_LISTED, such an edge is passed over, and the next pass reads St(s)
+                // again.
                 const bool at_s = e[0] == s || e[1] == s || [&] {
                     for (const size_t f : get_incident_fids_for_edge(e[0], e[1])) {
                         const auto vs = oriented_tri_vids(f);
@@ -2224,69 +1824,13 @@ void TopoOffsetTriMesh::t_ops_grow()
                     }
                     return false;
                 }();
-                if ((!at_s && u_local && !u_listed) ||
-                    (u_cutstar && e[0] != s && e[1] != s && !((u_mt & 128) && at_s))) {
-                    ++u_skip_off_star;
-                    continue;
-                }
-                mt_opp_cuts += e[0] != s && e[1] != s; // CANDU_MT_RULE bit 128, log only
-                u_cut_off_star += !at_s;
+                if (!at_s && u_cutats && !u_listed) continue;
                 ca_off += !at_s; // CANDU_CUT_AT_S, log only
-                if (!u_local) at.push_back(vert_capacity()); // the vertex that the split makes
-                const size_t cl_m = vert_capacity();
-                const int cl_rule = cl_on ? cr_test(e).rule : 0;
-                if (u_mte && cr_test(e).rule > 1) mte_stop = true; // CANDU_MT_OPEND
-                if (u_mtn && cr_test(e).rule == 2) { // CANDU_MT_NEXT
-                    mtn_ends.push_back(e[0]);
-                    mtn_ends.push_back(e[1]);
-                }
-                const std::string cl_ends = cl_on ? cl_v(e[0]) + " | " + cl_v(e[1]) : "";
-                // CANDU_MT_CORNER / CANDU_MT_MID with bit 128 (the comment at u_mtk): the place only.
-                std::optional<Rational> mtk_t;
-                mtk_tag.clear();
-                if ((u_mtk || u_mtkmid) && cr_test(e).rule > 1) {
-                    if (u_mtk && cr_test(e).rule == 2 && e[0] != s && e[1] != s)
-                        mtk_t = mtk_corner(e, s);
-                    else if (u_mtk)
-                        mtk_tag = cr_test(e).rule == 2 ? " mtc P at_s" : " mtc P dip";
-                    if (!mtk_t && u_mtkmid) mtk_t = Rational(1) / Rational(2), mtk_tag += " mid";
-                }
-                cr_apply(e, mtk_t ? &*mtk_t : nullptr);
+                if (!u_cutats) at.push_back(vert_capacity()); // the vertex that the split makes
+                cr_apply(e);
                 ++made;
-                if (cl_on) { // CANDU_CUT_LOG, log only
-                    const double now =
-                        std::chrono::duration<double>(std::chrono::steady_clock::now() - cl_t0)
-                            .count();
-                    const Vector2r pm = m_vertex_attribute[cl_m].pos();
-                    cl_o
-                        << fmt::format(
-                               "{:.3f} {:.4f} R{} {} {} {} | {} {} | {} {} {} | {} | {} | {} {} {}",
-                               now,
-                               now - cl_last,
-                               od_round,
-                               od_queue,
-                               od_pass,
-                               od_op,
-                               cl_v(s),
-                               tv_is(s, 1) ? "made_by_cut" : "not_made_by_cut",
-                               pass,
-                               n + made,
-                               cl_rule == 1   ? "root"
-                               : cl_rule == 2 ? "rise"
-                                              : "dip",
-                               cl_ends,
-                               cl_v(cl_m),
-                               cl_bits(pm[0]),
-                               cl_bits(pm[1]),
-                               m_vertex_attribute[cl_m].m_exact.stored() ? 1 : 0)
-                        << mtk_tag // CANDU_MT_CORNER / MID with bit 128 only
-                        << "\n"
-                        << std::flush;
-                    cl_last = now;
-                }
             }
             n += made;
-            if (u_mte && mte_stop) break; // CANDU_MT_OPEND: the operation ends here
             if (made == 0) // a listed edge is cut unless a cut before it in the pass split it
                 log_and_throw_error(
                     "EXPERIMENTAL_t_ops_grow: the cut at {}: a pass listed edges and cut none",
@@ -2299,220 +1843,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return n;
     };
-    // CANDU_MT_FRONT: whether edge (a, b) is a front edge: in O, and in one triangle or in a
-    // triangle not in O (the test of MT_MEASURE).
-    const auto mtf_front_e = [&](const size_t a, const size_t b) {
-        if (band_e(a, b) < 0) return false;
-        const std::vector<size_t> fs = get_incident_fids_for_edge(a, b);
-        bool front = fs.size() == 1;
-        for (const size_t f : fs) front = front || band_f(f) < 0;
-        return front;
-    };
-    // CANDU_MT_FRONT: the cut point from e[0] of the rise or dip t on e: the largest f of the edge
-    // (rise) or the rule's lowest point (dip); CANDU_MT_MID: the midpoint.
-    // CANDU_MT_CORNER: the boundary segments of I0 (an edge in at most one input triangle) and the
-    // input points in no edge, in doubles, built once; mtc_tag: the log field of the last rise cut.
-    std::vector<std::array<int64_t, 2>> mtc_seg;
-    bool mtc_built = false;
-    std::string mtc_tag;
-    // w_in >= 0 (CANDU_MT_CORNER with bit 128): W = w_in, the vertex s opposite e, in place of
-    // the third vertex of the triangle of O at e.
-    const auto mtc_place = [&](const std::array<size_t, 2>& e,
-                               const Rational& tp,
-                               const int64_t w_in = -1) -> std::optional<Rational> {
-        // CANDU_MT_CORNER: the place of a rise cut on the front edge e = (U, V) whose highest point
-        // P = U + tp (V - U) lies where the nearest input feature changes from A to B. X: Newton
-        // from P on d_A(x) = delta, d_B(x) = delta, rows the gradients of d_A and d_B (unit
-        // directions away from the nearest point of A and of B), until a move under 1e-12 or 20
-        // iterations (for two straight pieces one iteration is exact). With W the third vertex of
-        // the triangle of O at e: if W is inside (exact side) and X lies strictly inside (U, V, W),
-        // the cut goes where the line from W through X crosses e (its double parameter taken as an
-        // exact rational), so the ordinary root cut on the new edge from W lands at X; otherwise
-        // nothing (cut at P). Double precision only chooses WHERE on the edge the cut goes, never
-        // whether a rule applies: the rise test is the exact cr_test(); A, B, X and the triangle
-        // test pick a place among the points of the edge, and any point of the open edge is a valid
-        // cut.
-        const auto& IV = I0.vertices();
-        if (!mtc_built) {
-            mtc_built = true;
-            std::map<std::array<int64_t, 2>, int> cnt;
-            std::set<int64_t> in_e;
-            for (const auto& F : I0.faces()) {
-                if (F.n == 3)
-                    for (int i = 0; i < 3; ++i) {
-                        const int64_t a = F.v[i], b = F.v[(i + 1) % 3];
-                        ++cnt[{{std::min(a, b), std::max(a, b)}}];
-                    }
-                if (F.n == 2) in_e.insert(F.v[0]), in_e.insert(F.v[1]);
-            }
-            for (const auto& F : I0.faces()) {
-                if (F.n == 2) {
-                    const std::array<int64_t, 2> k{
-                        {std::min(F.v[0], F.v[1]), std::max(F.v[0], F.v[1])}};
-                    if (cnt[k] <= 1) mtc_seg.push_back(k);
-                }
-                if (F.n == 1 && !in_e.count(F.v[0])) mtc_seg.push_back({{F.v[0], F.v[0]}});
-            }
-        }
-        const auto P2 = [&](const int64_t i) {
-            return Vector2d(IV[i][0].to_double(), IV[i][1].to_double());
-        };
-        // nearest feature: (segment index, -1 interior / 0 / 1 end), by the clamped projection
-        const auto nearest = [&](const Vector2d& x) {
-            double best = std::numeric_limits<double>::infinity();
-            std::pair<int64_t, int> id{-1, -1};
-            for (size_t i = 0; i < mtc_seg.size(); ++i) {
-                const Vector2d a = P2(mtc_seg[i][0]), b = P2(mtc_seg[i][1]);
-                const Vector2d u = b - a;
-                const double L2 = u.squaredNorm();
-                double sp = L2 > 0 ? (x - a).dot(u) / L2 : 0.;
-                int which = -1;
-                if (sp <= 0) sp = 0, which = 0;
-                if (sp >= 1) sp = 1, which = 1;
-                const double d = (x - (a + sp * u)).norm();
-                if (d < best) best = d, id = {int64_t(i), which};
-            }
-            // a vertex feature is named by its input vertex, whatever segment found it
-            if (id.first >= 0 && id.second >= 0)
-                return std::pair<int64_t, int>{mtc_seg[id.first][id.second], -2};
-            return id;
-        };
-        const VtxF &vu = vf(e[0]), &vv = vf(e[1]);
-        const Vector2d U(vu.p[0].to_double(), vu.p[1].to_double()),
-            V(vv.p[0].to_double(), vv.p[1].to_double());
-        const double td = tp.to_double();
-        const Vector2d P = U + td * (V - U);
-        const double h = 1e-6;
-        const auto A = nearest(U + std::max(0., td - h) * (V - U));
-        const auto B = nearest(U + std::min(1., td + h) * (V - U));
-        const auto pd = [](const Vector2d& p) {
-            return fmt::format("{:.17g} {:.17g}", p[0], p[1]);
-        };
-        if (A.first < 0 || B.first < 0 || A == B) {
-            mtc_tag = " mtc P same_feature " + pd(P);
-            return {};
-        }
-        // d and its gradient at x; an interior feature is its line, with the normal toward P's side
-        const auto dg =
-            [&](const std::pair<int64_t, int>& F, const Vector2d& x, double& d, Vector2d& g) {
-                if (F.second == -2) {
-                    const Vector2d r = x - P2(F.first);
-                    d = r.norm();
-                    g = r / d;
-                } else {
-                    const Vector2d a = P2(mtc_seg[F.first][0]), b = P2(mtc_seg[F.first][1]);
-                    Vector2d n(-(b - a)[1], (b - a)[0]);
-                    n.normalize();
-                    if (n.dot(P - a) < 0) n = -n;
-                    d = n.dot(x - a);
-                    g = n;
-                }
-            };
-        Vector2d X = P;
-        for (int it = 0; it < 20; ++it) {
-            double dA, dB;
-            Vector2d gA, gB;
-            dg(A, X, dA, gA);
-            dg(B, X, dB, gB);
-            const double det = gA[0] * gB[1] - gA[1] * gB[0];
-            if (!(det != 0) || !std::isfinite(det)) {
-                mtc_tag = " mtc P newton " + pd(P);
-                return {};
-            }
-            const double rA = dA - delta, rB = dB - delta;
-            const Vector2d dx(-(gB[1] * rA - gA[1] * rB) / det, -(-gB[0] * rA + gA[0] * rB) / det);
-            X += dx;
-            if (!(dx.norm() >= 1e-12)) break;
-        }
-        if (!std::isfinite(X[0]) || !std::isfinite(X[1])) {
-            mtc_tag = " mtc P newton " + pd(P);
-            return {};
-        }
-        int64_t w = w_in;
-        if (w_in < 0)
-            for (const size_t f : get_incident_fids_for_edge(e[0], e[1]))
-                if (inO_f(f))
-                    for (const size_t c : oriented_tri_vids(f))
-                        if (c != e[0] && c != e[1]) w = int64_t(c);
-        const std::string xs = pd(X) + " " + pd(P);
-        if (w < 0 || vf(size_t(w)).side != grow_exact::Side::Inside) {
-            mtc_tag = " mtc P w_not_inside " + xs;
-            return {};
-        }
-        const VtxF& vw = vf(size_t(w));
-        const Vector2d W(vw.p[0].to_double(), vw.p[1].to_double());
-        const auto cr = [](const Vector2d& a, const Vector2d& b) {
-            return a[0] * b[1] - a[1] * b[0];
-        };
-        const double o1 = cr(V - U, X - U), o2 = cr(W - V, X - V), o3 = cr(U - W, X - W);
-        if (!((o1 > 0 && o2 > 0 && o3 > 0) ||
-              (o1 < 0 && o2 < 0 && o3 < 0))) { // log: W and the signs of (U,V,X), (V,W,X), (W,U,X)
-            mtc_tag = fmt::format(
-                " mtc P x_outside {} w {} {} o {} {} {}",
-                xs,
-                w,
-                pd(W),
-                o1 > 0   ? 1
-                : o1 < 0 ? -1
-                         : 0,
-                o2 > 0   ? 1
-                : o2 < 0 ? -1
-                         : 0,
-                o3 > 0   ? 1
-                : o3 < 0 ? -1
-                         : 0);
-            return {};
-        }
-        const double t = cr(X - W, W - U) / cr(X - W, V - U);
-        const Rational tt(t);
-        if (!(Rational(0) < tt && tt < Rational(1))) {
-            mtc_tag = " mtc P t_end " + xs;
-            return {};
-        }
-        mtc_tag = fmt::format(" mtc corner {} w {}", xs, w);
-        return tt;
-    };
-    // CANDU_MT_CORNER with bit 128: P = the highest point of e (edge_f_range, as mtf_t()), then
-    // mtc_place() with W = s; the reason when it does not apply is in mtk_tag (log only).
-    mtk_corner = [&](const std::array<size_t, 2>& e, const size_t s) -> std::optional<Rational> {
-        mtc_tag.clear();
-        const VtxF &va = vf(e[0]), &vb = vf(e[1]);
-        const auto rg = grow_exact::edge_f_range(
-            I0,
-            grow_exact::lift(va.p),
-            grow_exact::lift(vb.p),
-            va.f2,
-            vb.f2);
-        std::optional<Rational> r;
-        if (rg.ok && Rational(0) < rg.t_max && rg.t_max < Rational(1))
-            r = mtc_place(e, rg.t_max, int64_t(s));
-        else
-            mtc_tag = " mtc P no_tmax";
-        mtk_tag = mtc_tag;
-        return r;
-    };
-    const auto mtf_t = [&](const std::array<size_t, 2>& e, const CrT& t) {
-        mtc_tag.clear();
-        if (u_mtmid) return Rational(1) / Rational(2);
-        Rational tt = t.cut.t;
-        if (t.rule == 2) {
-            const VtxF &va = vf(e[0]), &vb = vf(e[1]);
-            const auto rg = grow_exact::edge_f_range(
-                I0,
-                grow_exact::lift(va.p),
-                grow_exact::lift(vb.p),
-                va.f2,
-                vb.f2);
-            if (rg.ok && Rational(0) < rg.t_max && rg.t_max < Rational(1)) {
-                tt = rg.t_max;
-                if (u_mtc)
-                    if (const auto c = mtc_place(e, tt)) tt = *c; // CANDU_MT_CORNER
-            } else if (u_mtc)
-                mtc_tag = " mtc P no_tmax";
-        }
-        return tt;
-    };
-    bool mtf_ran = false; // CANDU_MT_FRONT 2: the last take0() ran the cuts of its operation
     // The tracked curves (feature dimension 1, the domain wall included): per curve, components and
     // V - E, which a split keeps (it adds one vertex and one edge to its curve); read at the start
     // and in each CUTS1 line, which counts the curves where they differ (must be 0).
@@ -2556,44 +1886,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // happens and it returns false; TAKE_RESTORED (s from Q2): the gap cut, then no operation if
     // the pre-condition still fails. claimed_vs gets the vertices of the claimed simplices.
     // TAKE_CHECK (the exit test and the log): nothing happens; it returns whether the pre-condition
-    // fails at s.
-    // DIAGNOSTIC CANDIDATE U: TAKE_CHECK returns whether a gap cut is due at s (u_due(), below);
-    // TAKE_PRE whether the pre-condition fails at s; TAKE_GAP makes the gap cut at s if one is
-    // due (CANDU_ONECUT 0: repeated while the pre-condition fails), no operation, and returns
-    // whether it cut; TAKE_RESTORED makes the gap cut only if one is due (repeated as TAKE_GAP);
-    // TAKE_DRY: nothing happens; returns whether the operation at s would change the mesh or O,
-    // false where the pre-condition fails (there the operation does not run).
-    enum TakeMode { TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK, TAKE_PRE, TAKE_GAP, TAKE_DRY };
-    // DIAGNOSTIC DIAG_NO_FOLD_CLAIM (12-25, Uday). With
-    // DIAG_NO_FOLD_CLAIM=1, after the cuts of the offset growth operation at s and before its
-    // claim is written, the front is read as it would be after the claim: if a fold
-    // (count_folds()'s definition, the domain boundary read as the Growth phase's log reads it)
-    // would be at a vertex of the closed star of s where there is none now, the claim is refused:
-    // no label changes. The cuts already made stay; nothing else follows from the refusal (s is not
-    // put in queue2, no gap cut is made for it). Give-ups are not tested; the exit test is
-    // unchanged. Unset: today's code (the counts are logged either way). nf_last[v]: the last claim
-    // at v was refused by this test.
-    const bool nf_on = [] {
-        const char* e = std::getenv("DIAG_NO_FOLD_CLAIM");
-        return e != nullptr && std::atoi(e) >= 1;
-    }();
-    // DIAG_NO_FOLD_CLAIM=2 (Uday 12-26): the same test on a give-up.
-    // A give-up after which a fold would be in the closed star of s where there is none now is
-    // refused: no label changes, and nothing else follows from the refusal.
-    const bool nf_give = u_env("DIAG_NO_FOLD_CLAIM", 0) == 2;
-    // CANDU_NF_STEP=1 (with CANDU_MT_SWEEP; unset = no change; Uday 12-26): the
-    // fold test on claims and give-ups applies only after the round's first sweep of max_tol cuts,
-    // not while the front is brought to the level set by root cuts. Why: screw 2D, the test on in
-    // the first step leaves 217 front vertices inside, off none, with no fold at its end either
-    // way. Value 2: off only in that part of round 1. From round 2 on the front starts at the level
-    // set, and a give-up there makes the same fold again in every round (clipped screw in, one
-    // edge, rounds 5 to 10).
-    const int nf_step = int(u_env("CANDU_NF_STEP", 0));
-    bool nf_live = true;
-    size_t nf_gtried = 0, nf_grefused = 0;
-    size_t nf_tried = 0, nf_refused = 0;
-    std::unordered_map<size_t, char> nf_last;
-    std::map<size_t, size_t> nf_nref; // refusals by the fold test at each vertex, log only
+    // fails at s. TAKE_GAP: the gap cut alone, if one is due; whether it was made.
+    enum TakeMode { TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK, TAKE_GAP };
     // The fold vertices among vs, read exactly as count_folds() reads one vertex: the live front
     // edges at it with a normal out of the band, exactly two of them, sorted by fold_test().
     const auto nf_folds = [&](const std::vector<size_t>& vs) {
@@ -2626,14 +1920,13 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return out;
     };
-    const auto take0 = [&](const size_t s,
-                           TakeStats& st,
-                           const TakeMode mode,
-                           std::vector<size_t>& claimed_vs) -> bool {
+    const auto take = [&](const size_t s,
+                          TakeStats& st,
+                          const TakeMode mode,
+                          std::vector<size_t>& claimed_vs) -> bool {
         ca_op = 0, ca_op_far = 0; // CANDU_CUT_AT_S, log only
         const int k = band_v(s);
         const auto within = [&](const size_t v) { return !beyond(v); };
-        const auto on = [&](const size_t v) { return vf(v).side == grow_exact::Side::OnLevelSet; };
         const auto ok_edge = [&](const size_t a, const size_t b) {
             return allowed_edge_k(k, a, b);
         };
@@ -2690,8 +1983,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         struct Breaking
         {
             size_t n = 0; // the breaking simplices of St(s) not smaller than l
-            // DIAGNOSTIC CANDIDATE U: of them, those with no forbidden face through s
-            size_t n_far = 0;
             // "The gap cut splits edges, each once, at its midpoint: for a simplex of B through s,
             // every edge (s, w); for any other simplex of B, the edges (s, w) with w a vertex of a
             // forbidden face of it; and every edge of a simplex of B that does not contain s, is
@@ -2709,7 +2000,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const auto fs = get_incident_fids_for_edge(s, x);
                 if (std::none_of(fs.begin(), fs.end(), large)) continue;
                 ++br.n;
-                br.n_far += !forb_s;
                 br.ws.insert(x);
             }
             for (const size_t f : get_one_ring_fids_for_vertex(s)) { // the triangles (s, x, y)
@@ -2724,7 +2014,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 const bool forb_x = forb_v(x), forb_y = forb_v(y), forb_xy = forb_e(x, y);
                 if (!(through || forb_x || forb_y || forb_xy) || !large(f)) continue;
                 ++br.n;
-                br.n_far += !through;
                 if (through || forb_x || forb_xy) br.ws.insert(x);
                 if (through || forb_y || forb_xy) br.ws.insert(y);
                 if (!forb_xy && (forb_x || forb_y)) br.opp.insert(ekey(x, y));
@@ -2737,37 +2026,20 @@ void TopoOffsetTriMesh::t_ops_grow()
         // it, which is why a batch's closed stars are disjoint. Why the midpoint: a cut at min(l / 2,
         // |s w| / 2) from w leaves thin pieces next to w, which the remeshing leaves. MEASURED
         // (runs_12-13/gap2d_64_lk0.02): 25 triangles above AMIPS 100 with that cut, 0 without.
-        // DIAGNOSTIC CANDIDATE U: a gap cut is due at s (CANDU_ONECUT 1: a breaking simplex not
-        // smaller than l with no forbidden face through s; 0: any, today's test). With
-        // CANDU_ONECUT 0 the gap cut is repeated at s while the pre-condition fails (today's
-        // repetition), at most 64 times (1 + log2(longest edge at s / l) bounds it).
-        const auto u_due = [&](const Breaking& b) { return u_onecut ? b.n_far > 0 : b.n > 0; };
         {
-            Breaking br = breaking();
-            if (mode == TAKE_CHECK) return u_due(br);
-            if (mode == TAKE_PRE) return br.n > 0;
-            if (br.n > 0 && (mode == TAKE_NO_SPLIT || mode == TAKE_DRY)) return false;
-            bool cut = false;
-            for (int rep = 0; rep < 64 && u_due(br); ++rep) {
+            const Breaking br = breaking();
+            if (mode == TAKE_CHECK) return br.n > 0;
+            if (br.n > 0 && mode == TAKE_NO_SPLIT) return false;
+            if (br.n > 0) {
                 const Rational half(0.5);
                 od_why = "gap";
-                // CANDU_NO_QUEUE_NEW: each split_mid() makes vertex vert_capacity() or throws.
-                for (const size_t w : br.ws) {
-                    tv_note(vert_capacity(), 2); // made by an edge split of a gap cut
-                    split_mid(s, w, half);
-                }
-                for (const auto& [a, b] : br.opp) {
-                    tv_note(vert_capacity(), 2);
-                    split_mid(a, b, half);
-                }
+                for (const size_t w : br.ws) split_mid(s, w, half);
+                for (const auto& [a, b] : br.opp) split_mid(a, b, half);
                 ++st.passes;
                 st.split_e += br.ws.size() + br.opp.size();
                 gap_opp_cuts += br.opp.size();
-                cut = true;
-                if (u_onecut || !u_on) break; // !u_on: today's one gap cut per take
-                br = breaking();
             }
-            if (mode == TAKE_GAP) return cut;
+            if (mode == TAKE_GAP) return br.n > 0;
         }
         // "One gap cut if the pre-condition still fails, then the operation if it holds" (main.tex,
         // sec:brief).
@@ -2778,12 +2050,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             return true;
         }
         // Task A2: the cut rules at s (cr_at())
-        if (mode == TAKE_DRY)
-            for (const auto& e : cf_edges_at(s))
-                if (cr_test(e).rule != 0) return true;
         const size_t ca_vc0 = vert_capacity();
-        const size_t n = mode == TAKE_DRY ? 0 : cr_at(s);
-        mtf_ran = mode != TAKE_DRY; // CANDU_MT_FRONT 2
+        const size_t n = cr_at(s);
         st.cr_cuts += n;
         // CANDU_CUT_AT_S, log only: the cuts of this offset growth operation, and how far from s
         // the vertices they made lie (a cut makes one vertex, with the next index).
@@ -2803,11 +2071,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 "smaller than l, where the pre-condition held before the cuts",
                 s,
                 after);
-        if (mte_stop) { // CANDU_MT_OPEND: no claim, no give-up in this operation
-            mte_stop = false;
-            ++mte_ends;
-            return true;
-        }
         // The claim: every simplex of St(s) in D(s) (framework) and in no band, with every vertex
         // at f_k <= delta_k (contract), with its faces not in O; no join test. Without self-touch
         // every such claim meets O only in Cl St_O(s) and satisfies the cone condition, so O's
@@ -2867,92 +2130,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             for (const size_t fid : std::vector<size_t>(get_one_ring_fids_for_vertex(s))) {
                 if (inO_f(fid) || !Ds.f(fid)) continue;
                 const auto vs = oriented_tri_vids(fid);
-                const bool corners = within(vs[0]) && within(vs[1]) && within(vs[2]);
-                if (u_cle) { // CANDU_CLAIM_ENERGY: b(T) < 0 replaces the corner test
-                    std::array<Vector2d, 3> pq;
-                    for (int i = 0; i < 3; ++i) {
-                        const Vector2r& pr = vf(vs[i]).p;
-                        pq[i] = Vector2d(pr[0].to_double(), pr[1].to_double());
-                    }
-                    const double bT = bx->value(pq, delta) / delta;
-                    const bool neg = bT < 0;
-                    ++cle_n;
-                    cle_neg += neg;
-                    cle_corner += corners;
-                    cle_both += neg && corners;
-                    cle_neg_beyond += neg && !corners;
-                    cle_corner_nonneg += corners && !neg;
-                    cle_tiny += std::abs(bT) < 1e-12;
-                    if (!neg) continue;
-                } else if (!corners)
-                    continue;
-                if (u_noon && on(vs[0]) && on(vs[1]) && on(vs[2])) {
-                    ++noon_n;
-                    continue;
-                }
-                const bool cn3_in = cnc_v == 3 && (vf(vs[0]).side == grow_exact::Side::Inside ||
-                                                   vf(vs[1]).side == grow_exact::Side::Inside ||
-                                                   vf(vs[2]).side == grow_exact::Side::Inside);
-                if (cn3_in && cr_tri(fid) && mode != TAKE_DRY) { // CANDU_CLAIM_NO_CUT 3, log only
-                    int n_in = 0;
-                    for (size_t j = 0; j < 3; ++j)
-                        n_in += vf(vs[j]).side == grow_exact::Side::Inside;
-                    cnc_o << "CLAIM3 " << od_round << " " << od_queue << " " << od_pass << " "
-                          << od_op << " s " << s << " fid " << fid << " pattern "
-                          << (n_in == 3   ? "IN_IN_IN"
-                              : n_in == 2 ? "IN_IN_ON"
-                                          : "IN_ON_ON")
-                          << " rules";
-                    for (size_t j = 0; j < 3; ++j)
-                        cnc_o << " " << cr_test(ekey(vs[j], vs[(j + 1) % 3])).rule;
-                    cnc_o << "\n";
-                }
-                if (!cn3_in && cnc_v >= 0 &&
-                    cr_tri(fid)) { // CANDU_CLAIM_NO_CUT (the comment at cnc_v)
-                    bool at_s_rule = false;
-                    std::array<size_t, 2> opp{};
-                    int opp_rule = 0;
-                    for (size_t j = 0; j < 3; ++j) {
-                        const auto g = ekey(vs[j], vs[(j + 1) % 3]);
-                        const int r_ = cr_test(g).rule;
-                        if (g[0] == s || g[1] == s)
-                            at_s_rule = at_s_rule || r_ != 0;
-                        else
-                            opp = g, opp_rule = r_;
-                    }
-                    if (mode != TAKE_DRY) {
-                        ++cnc_n_ref;
-                        std::array<size_t, 3> sv{{vs[0], vs[1], vs[2]}};
-                        std::sort(sv.begin(), sv.end());
-                        cnc_ref[fid] = sv;
-                        if (!at_s_rule && opp_rule != 0) {
-                            ++cnc_n_ref_opp;
-                            const std::string info = fmt::format(
-                                "{} {} {} {} s {} fid {} rule {}",
-                                od_round,
-                                od_queue,
-                                od_pass,
-                                od_op,
-                                s,
-                                fid,
-                                opp_rule);
-                            cnc_pend[opp] = info;
-                            cnc_o << "REF " << info << " edge " << opp[0] << " " << opp[1]
-                                  << " sides " << int(vf(opp[0]).side) << " "
-                                  << int(vf(opp[1]).side) << "\n";
-                        } else
-                            cnc_o << "REF_AT_S " << od_round << " " << od_queue << " " << od_pass
-                                  << " " << od_op << " s " << s << " fid " << fid << "\n";
-                    }
-                    if (cnc_v == 3 && mode != TAKE_DRY) { // CANDU_CLAIM_NO_CUT 3, log only
-                        cnc_o << "KEEP3 " << od_round << " " << od_queue << " " << od_pass << " "
-                              << od_op << " s " << s << " fid " << fid << " rules";
-                        for (size_t j = 0; j < 3; ++j)
-                            cnc_o << " " << cr_test(ekey(vs[j], vs[(j + 1) % 3])).rule;
-                        cnc_o << "\n";
-                    }
-                    if (cnc_v >= 1) continue;
-                }
+                if (!(within(vs[0]) && within(vs[1]) && within(vs[2]))) continue;
                 std::vector<size_t> t{vs[0], vs[1], vs[2]};
                 std::sort(t.begin(), t.end());
                 tris.push_back(t);
@@ -2971,7 +2149,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             const std::vector<size_t> xv{x};
             if (!in_OC(xv) && allowed_s(xv) && !in_any(xv)) ++st.gd_drop_v;
         }
-        if (mode != TAKE_DRY) nf_last.erase(s); // DIAG_NO_FOLD_CLAIM
         // Task LINKS2D: the manifold rule (links) and the meeting set on the claim (the comment at
         // lk_rule2); C becomes exactly the tested state: the triangles made and their faces not
         // in O. lk_T: the triangles to claim; lk_o: the tested state after.
@@ -3001,78 +2178,16 @@ void TopoOffsetTriMesh::t_ops_grow()
         if (!within(s)) {
             std::vector<size_t> gv;
             for (const size_t fid : get_one_ring_fids_for_vertex(s))
-                if (inO_f(fid) && m_face_extra[fid].label != 1 && Ds.f(fid)) {
-                    if (u_cle2) { // CANDU_CLAIM_ENERGY 2: given up only if b(T) > 0
-                        const auto vs = oriented_tri_vids(fid);
-                        std::array<Vector2d, 3> pq;
-                        for (int i = 0; i < 3; ++i) {
-                            const Vector2r& pr = vf(vs[i]).p;
-                            pq[i] = Vector2d(pr[0].to_double(), pr[1].to_double());
-                        }
-                        const double bT = bx->value(pq, delta) / delta;
-                        ++cle_g_n;
-                        if (!(bT > 0)) {
-                            ++cle_g_keep;
-                            continue;
-                        }
-                        ++cle_g_pos;
-                    }
-                    if (cnc_v == 2 && cr_tri(fid)) { // CANDU_CLAIM_NO_CUT 2 (comment at cnc_v)
-                        if (mode != TAKE_DRY) {
-                            const auto vs = oriented_tri_vids(fid);
-                            cnc_o << "GKEEP " << od_round << " " << od_queue << " " << od_pass
-                                  << " " << od_op << " s " << s << " fid " << fid << " rules";
-                            for (size_t j = 0; j < 3; ++j)
-                                cnc_o << " " << cr_test(ekey(vs[j], vs[(j + 1) % 3])).rule;
-                            cnc_o << "\n";
-                        }
-                        continue;
-                    }
-                    if (cnc_v == 3) { // CANDU_CLAIM_NO_CUT 3 (comment at cnc_v)
-                        const auto vs = oriented_tri_vids(fid);
-                        if (vf(vs[0]).side == grow_exact::Side::Inside ||
-                            vf(vs[1]).side == grow_exact::Side::Inside ||
-                            vf(vs[2]).side == grow_exact::Side::Inside) {
-                            if (mode != TAKE_DRY) {
-                                cnc_o << "GKEEP3 " << od_round << " " << od_queue << " " << od_pass
-                                      << " " << od_op << " s " << s << " fid " << fid << " rules";
-                                for (size_t j = 0; j < 3; ++j)
-                                    cnc_o << " " << cr_test(ekey(vs[j], vs[(j + 1) % 3])).rule;
-                                cnc_o << "\n";
-                            }
-                            continue;
-                        }
-                    }
-                    gv.push_back(fid);
-                }
+                if (inO_f(fid) && m_face_extra[fid].label != 1 && Ds.f(fid)) gv.push_back(fid);
             if (gv.empty()) {
                 ++st.n_nothing;
-                return mode != TAKE_DRY;
+                return true;
             }
             LkState gv_o;
             if (!lk_operation(s, gv, false, self, st, gv_o)) {
                 od_ev("give-up-refused");
                 ++st.n_nothing;
-                return mode != TAKE_DRY;
-            }
-            if (mode == TAKE_DRY) return true;
-            ++nf_gtried;
-            if (nf_give && nf_live) { // DIAG_NO_FOLD_CLAIM=2 (the comment at nf_give)
-                std::vector<size_t> vs = link(s);
-                vs.push_back(s);
-                const std::set<size_t> now = nf_folds(vs);
-                std::vector<std::pair<size_t, decltype(m_face_extra[0].label)>> saved;
-                for (const size_t f : gv_o.f_off) {
-                    saved.push_back({f, m_face_extra[f].label});
-                    m_face_extra[f].label = 0;
-                }
-                const std::set<size_t> after = nf_folds(vs);
-                for (const auto& [f, l] : saved) m_face_extra[f].label = l;
-                if (!std::includes(now.begin(), now.end(), after.begin(), after.end())) {
-                    ++nf_grefused;
-                    od_ev("give-up-refused-fold");
-                    return true;
-                }
+                return true;
             }
             for (const size_t f : gv_o.f_off) {
                 m_face_extra[f].label = 0;
@@ -3087,9 +2202,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 set_vband(v, -1);
             }
             ++st.releases;
-            if (cnc_v == 2) // CANDU_CLAIM_NO_CUT 2, log only
-                cnc_o << "GIVEUP " << od_round << " " << od_queue << " " << od_pass << " " << od_op
-                      << " s " << s << " triangles " << gv_o.f_off.size() << "\n";
             od_ev("give-up");
             claimed_vs = link(s);
             claimed_vs.push_back(s);
@@ -3103,47 +2215,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         if (C.empty()) {
             ++st.n_nothing;
-            return mode != TAKE_DRY;
-        }
-        if (mode == TAKE_DRY) return true;
-        for (const auto& t : C)
-            if (t.size() == 3)
-                ++noon_h[on(s) ? 1 : 0][size_t(std::count_if(t.begin(), t.end(), on))];
-        // DIAG_NO_FOLD_CLAIM: the fold test on the claim (the comment at nf_on).
-        ++nf_tried;
-        if (nf_on && nf_live) {
-            std::vector<size_t> vs = link(s);
-            vs.push_back(s);
-            const std::set<size_t> now = nf_folds(vs);
-            std::vector<std::pair<size_t, decltype(m_face_extra[0].label)>> saved;
-            for (const auto& t : C) {
-                if (t.size() != 3) continue;
-                const size_t fid = fid_of(t[0], t[1], t[2]);
-                saved.push_back({fid, m_face_extra[fid].label});
-                m_face_extra[fid].label = 2;
-            }
-            const std::set<size_t> after = nf_folds(vs);
-            for (const auto& [fid, l] : saved) m_face_extra[fid].label = l;
-            bool made = false;
-            std::string made_at;
-            for (const size_t v : after)
-                if (!now.count(v)) {
-                    made = true;
-                    made_at += fmt::format(" {}", v);
-                }
-            if (made) {
-                logger().info(
-                    "\t[grow] NOFOLD refused at v{} ({:.4g}, {:.4g}): new fold vertices{}",
-                    s,
-                    m_vertex_attribute[s].m_posf[0],
-                    m_vertex_attribute[s].m_posf[1],
-                    made_at);
-                ++nf_refused;
-                nf_last[s] = 1;
-                ++nf_nref[s];
-                od_ev("claim-refused-fold");
-                return true;
-            }
+            return true;
         }
         for (const auto& t : C) {
             if (t.size() == 1) {
@@ -3164,74 +2236,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         ++st.n_claimed;
         st.simplices += C.size();
-        if (cnc_v >= 0 && mode != TAKE_DRY) // CANDU_CLAIM_NO_CUT, log only
-            for (const auto& t : C) {
-                if (t.size() != 3) continue;
-                if (vf(t[0]).side != grow_exact::Side::OnLevelSet ||
-                    vf(t[1]).side != grow_exact::Side::OnLevelSet ||
-                    vf(t[2]).side != grow_exact::Side::OnLevelSet)
-                    continue;
-                const std::array<size_t, 3> tri{{t[0], t[1], t[2]}};
-                cnc_on3_all.insert(tri);
-                cnc_on3[ekey(t[0], t[1])].push_back(tri);
-                cnc_on3[ekey(t[1], t[2])].push_back(tri);
-                cnc_on3[ekey(t[0], t[2])].push_back(tri);
-            }
         od_ev("claim");
         for (const auto& t : C) claimed_vs.insert(claimed_vs.end(), t.begin(), t.end());
         return true;
-    };
-    // CANDU_MT_FRONT 2 (the comment at u_mtf): after the claim or give-up of the operation at s,
-    // each front edge with s as an end to which the rise or the dip rule applies is cut once.
-    const auto take = [&](const size_t s,
-                          TakeStats& st,
-                          const TakeMode mode,
-                          std::vector<size_t>& claimed_vs) -> bool {
-        mtf_ran = false;
-        const bool r = take0(s, st, mode, claimed_vs);
-        if (u_mtf != 2 || !mtf_ran || nmc_on) return r; // CANDU_NO_MT_CUTS: no rise or dip cut
-        std::vector<std::array<size_t, 2>> L;
-        for (const size_t y : link(s))
-            if (mtf_front_e(s, y) && cr_test(ekey(s, y)).rule > 1) L.push_back(ekey(s, y));
-        size_t k = 0;
-        for (const auto& e : L) {
-            const CrT t = cr_test(e);
-            const Rational tt = mtf_t(e, t);
-            const size_t m = vert_capacity();
-            const std::string cl_ends = cl_on ? cl_v(e[0]) + " | " + cl_v(e[1]) : "";
-            const int fr = mtf_front_e(e[0], e[1]) ? 1 : 0;
-            cr_apply(e, &tt);
-            ++st.cr_cuts;
-            ++k;
-            if (cl_on) { // CANDU_CUT_LOG, log only: pass_in_op 0 marks these cuts
-                const double now =
-                    std::chrono::duration<double>(std::chrono::steady_clock::now() - cl_t0).count();
-                const Vector2r pm = m_vertex_attribute[m].pos();
-                cl_o << fmt::format(
-                            "{:.3f} {:.4f} R{} {} {} {} | {} {} | 0 {} {} | {} | {} | {} {} {} "
-                            "front {}",
-                            now,
-                            now - cl_last,
-                            od_round,
-                            od_queue,
-                            od_pass,
-                            od_op,
-                            cl_v(s),
-                            tv_is(s, 1) ? "made_by_cut" : "not_made_by_cut",
-                            k,
-                            t.rule == 2 ? "rise" : "dip",
-                            cl_ends,
-                            cl_v(m),
-                            cl_bits(pm[0]),
-                            cl_bits(pm[1]),
-                            m_vertex_attribute[m].m_exact.stored() ? 1 : 0,
-                            fr)
-                     << mtc_tag << "\n"
-                     << std::flush; // mtc_tag: CANDU_MT_CORNER only
-                cl_last = now;
-            }
-        }
-        return r;
     };
     // A front vertex: a vertex of O whose star holds a simplex in no band. A vertex of O on dOmega
     // is one whatever its star, as the outside of the domain is forbidden (the comment at I0). The
@@ -3293,13 +2300,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // (surface_envelope_for_edge()). Nor of 3D's surface flip (2D swaps no tracked edge).
     // A triangle's AMIPS (2 when equilateral), MAX_ENERGY when flat or inverted in doubles, as the
     // old loop reads it (t_ops_loop(), amips_q()).
-    const auto amips_q = [&](const std::array<size_t, 3>& vs) {
-        const std::array<double, 6> T = {
-            {P(vs[0]).x(), P(vs[0]).y(), P(vs[1]).x(), P(vs[1]).y(), P(vs[2]).x(), P(vs[2]).y()}};
-        const double q = wmtk::AMIPS2D_energy(T);
-        if (std::isinf(q) || std::isnan(q) || q < 2 - 1e-3) return MAX_ENERGY;
-        return q;
-    };
+    const auto amips_q = [&](const std::array<size_t, 3>& vs) { return get_quality(vs); };
     // s of an edge: the mean of its ends' sizing scalars, as the engine's gates read it.
     const auto sizing = [&](const size_t a, const size_t b) {
         return 0.5 *
@@ -3461,6 +2462,94 @@ void TopoOffsetTriMesh::t_ops_grow()
             memo_e.erase(std::array<size_t, 2>{{t[0], t[2]}});
             for (const size_t v : t) memo_v.erase(v);
         }
+    };
+    // CANDU_UNREACH: as 3D's (TOpsGrow3d.cpp, the comments at u_unr and un_t).
+    std::unordered_map<size_t, char> un_t;
+    std::unordered_map<size_t, size_t> un_c;
+    const auto un_open = [&](const size_t f) {
+        if (inO_f(f)) return false;
+        for (const size_t v : oriented_tri_vids(f))
+            if (vf(v).side == grow_exact::Side::Beyond) return false;
+        return true;
+    };
+    const auto un_comp = [&](const size_t v0) {
+        if (const auto it = un_c.find(v0); it != un_c.end()) return it->second;
+        std::vector<size_t> q{v0};
+        std::unordered_set<size_t> seen{v0};
+        size_t c = v0;
+        for (size_t i = 0; i < q.size(); ++i) {
+            if (const auto it = un_c.find(q[i]); it != un_c.end()) {
+                c = it->second;
+                break;
+            }
+            for (const size_t w : link(q[i]))
+                if (!seen.count(w) && inO_e(q[i], w)) seen.insert(w), q.push_back(w);
+        }
+        for (const size_t v : q) un_c.emplace(v, c);
+        return c;
+    };
+    // a triangle that is not in O, and is forbidden by its tags or has a face that is
+    const auto un_forb = [&](const size_t f) {
+        if (inO_f(f)) return false;
+        if (!allowed_face_k(0, f)) return true;
+        const auto t = oriented_tri_vids(f);
+        for (size_t j = 0; j < 3; ++j)
+            if (!allowed_edge_k(0, t[j], t[(j + 1) % 3]) || !allowed_vertex_k(0, t[j])) return true;
+        return false;
+    };
+    // The gap at the open triangle f0: 0 nothing, 1 it touches two components, 2 it has a triangle
+    // of un_forb(). CANDU_UNREACH=2: 1 also where V - E + F of its simplices not in O is not 0:
+    // to claim all of it changes O's topology (one part of O that faces itself around a hole). In
+    // 2D, for a gap that touches one component of O, this is exact: such a gap can be claimed whole
+    // without a change of topology if and only if the sum is 0. Why: c_shape, whose two arms are
+    // nearer than 2 delta: the pass from I was undone in all 12 tries, 248 vertices left at the
+    // middle of the opening.
+    const auto un_gap = [&](const size_t f0) -> char {
+        if (const auto it = un_t.find(f0); it != un_t.end()) return it->second;
+        std::vector<size_t> q{f0};
+        std::set<size_t> T{f0}, nv, comps;
+        std::set<std::array<size_t, 2>> ne;
+        const auto add = [&](const std::vector<size_t>& fs) {
+            for (const size_t f : fs)
+                if (!T.count(f) && un_open(f)) T.insert(f), q.push_back(f);
+        };
+        char g = 0;
+        for (size_t i = 0; i < q.size() && g != 2; ++i) { // joined through a simplex not in O
+            const auto it = un_t.find(q[i]);
+            if ((it != un_t.end() && it->second == 2) || un_forb(q[i])) g = 2;
+            const auto x = oriented_tri_vids(q[i]);
+            for (size_t j = 0; j < 3; ++j) {
+                if (inO_v(x[j]))
+                    comps.insert(un_comp(x[j]));
+                else if (nv.insert(x[j]).second)
+                    add(get_one_ring_fids_for_vertex(x[j]));
+                if (const auto e = ekey(x[j], x[(j + 1) % 3]);
+                    !inO_e(e[0], e[1]) && ne.insert(e).second)
+                    add(get_incident_fids_for_edge(e[0], e[1]));
+            }
+        }
+        if (g == 0 && (comps.size() > 1 || (u_unr2 && nv.size() + T.size() != ne.size()))) g = 1;
+        for (const size_t f : T) un_t[f] = g;
+        return g;
+    };
+    const auto unreachable = [&](const size_t v) {
+        if (!u_unr) return false;
+        bool any = false;
+        for (const size_t f : get_one_ring_fids_for_vertex(v))
+            any = any || (un_open(f) && un_gap(f) != 0);
+        if (!any) return false;
+        for (const size_t f : get_one_ring_fids_for_vertex(v)) {
+            if (!un_open(f) || un_forb(f)) continue;
+            const auto t = oriented_tri_vids(f);
+            for (size_t j = 0; j < 3; ++j)
+                if (grow_exact::edge_reaches(
+                        I0,
+                        grow_exact::lift(vf(t[j]).p),
+                        grow_exact::lift(vf(t[(j + 1) % 3]).p),
+                        cp.delta + cp.tau))
+                    return false;
+        }
+        return true;
     };
     const auto breaks_c = [&](const size_t v) {
         TakeStats none;
@@ -3901,6 +2990,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     // (envelope_rule_check.txt, g). MEASURED (envelope_diag, the three cases above): at l / 8 two
     // of them reach the round cap again, at l / 2 all converge with fewer cells.
     const double front_eps = l_term / 4.;
+    // CANDU_ENV_L (unset = l / 4): as 3D's: 1 = the envelope of F has width l, 2 = that of the
+    // front edges at the vertex before too.
+    const int env_l_switch = u_env("CANDU_ENV_L", 0);
+    const double front_F_eps = env_l_switch >= 1 ? l_term : front_eps;
+    const double front_b_eps = env_l_switch == 2 ? l_term : front_eps;
     std::unique_ptr<Envelope> front_F; // the envelope of F; none if F is empty
     const auto front_edge = [&](const size_t x, const size_t y) {
         size_t n = 0;
@@ -3915,7 +3009,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (front_edge(v, y)) g.push_back({{p, P(y)}});
         return g;
     };
-    const auto front_envelope = [&](const std::vector<FrontSeg>& g) {
+    const auto front_envelope = [&](const std::vector<FrontSeg>& g, const double eps) {
         std::unique_ptr<Envelope> env;
         if (g.empty()) return env;
         std::vector<Eigen::Vector2d> V;
@@ -3926,7 +3020,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             E.emplace_back(int(V.size() - 2), int(V.size() - 1));
         }
         env = std::make_unique<Envelope>(/*exact=*/true);
-        env->init(V, E, front_eps);
+        env->init(V, E, eps);
         return env;
     };
     const auto in_envelope = [&](const Envelope* env, const std::vector<FrontSeg>& g) {
@@ -3943,7 +3037,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             ++n_a;
             return false;
         }
-        if (!in_envelope(front_envelope(before).get(), made)) {
+        if (!in_envelope(front_envelope(before, front_b_eps).get(), made)) {
             ++n_b;
             return false;
         }
@@ -4997,7 +4091,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return x;
     };
-    // DIAG_NO_FOLD_CLAIM, log only: as 3D's, one dimension down (fold vertices; forbidden
+    // Log only: as 3D's, one dimension down (fold vertices; forbidden
     // triangles by their edges, edges, vertices).
     std::set<size_t> nf_growth_folds;
     const auto nf_tally = [&](const size_t rnd, const char* when, const bool at_growth) {
@@ -5029,67 +4123,39 @@ void TopoOffsetTriMesh::t_ops_grow()
             fresh += !nf_growth_folds.count(v);
         }
         if (at_growth) nf_growth_folds = std::set<size_t>(fv.begin(), fv.end());
-        size_t nfront = 0, nin = 0, nin_ref = 0, nfail = 0, nfail_ref = 0;
+        size_t nfront = 0, nin = 0, nfail = 0;
         std::string fail_list;
-        size_t nref_many = 0, nref_max = 0, nref_at = 0;
-        for (const auto& [v, c] : nf_nref) {
-            nref_many += c > 1;
-            if (c > nref_max) nref_max = c, nref_at = v;
-        }
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
             ++nfront;
-            const bool ref = nf_last.count(v) > 0;
-            if (vf(v).side == grow_exact::Side::Inside) {
-                ++nin;
-                nin_ref += ref;
-            }
+            nin += vf(v).side == grow_exact::Side::Inside;
             const bool by = beyond(v), gd = !by && breaks_c(v);
             if (by || gd) {
                 ++nfail;
-                nfail_ref += ref;
-                if (fail_list.size() < 600) {
-                    const auto it = nf_nref.find(v);
+                if (fail_list.size() < 600)
                     fail_list += fmt::format(
-                        " [v{} at {:.4g} {:.4g}{}: {}{}, refused {} times, last claim refused {}]",
+                        " [v{} at {:.4g} {:.4g}: {}{}]",
                         v,
                         m_vertex_attribute[v].m_posf[0],
                         m_vertex_attribute[v].m_posf[1],
-                        "",
                         by ? "beyond" : "gap cut due",
-                        vf(v).side == grow_exact::Side::Inside ? ", inside" : "",
-                        it == nf_nref.end() ? 0 : it->second,
-                        ref ? "yes" : "no");
-                }
+                        vf(v).side == grow_exact::Side::Inside ? ", inside" : "");
             }
         }
         logger().info(
-            "\t[grow] round {} NOFOLD {} (DIAG_NO_FOLD_CLAIM {}): claims tried {}, refused by the "
-            "fold test {} (both since the run's start); fold vertices {} (listed {}), farther than "
-            "2 l from the forbidden simplices {}, not fold vertices after this round's Growth "
-            "phase {}; front vertices {}, inside {}, inside with the last claim refused by the "
-            "fold test {}, failing the exit test {}, of them with the last claim refused by the "
-            "fold test {}; vertices refused at least once {}, more than once {}, most refusals "
-            "at one vertex {} (v{}); failing:{}",
+            "\t[grow] round {} NOFOLD {}: fold vertices {} (listed {}), farther than 2 l from the "
+            "forbidden simplices {}, not fold vertices after this round's Growth phase {}; front "
+            "vertices {}, inside {}, failing the exit test {}:{}",
             rnd,
             when,
-            nf_on ? "on" : "off",
-            nf_tried,
-            nf_refused,
             nfold,
             fv.size(),
             far,
             at_growth ? std::string("-") : std::to_string(fresh),
             nfront,
             nin,
-            nin_ref,
             nfail,
-            nfail_ref,
-            nf_nref.size(),
-            nref_many,
-            nref_max,
-            nref_at,
             fail_list);
     };
     // CANDU_REMESH_1253: PR 1253's remesh_r3(), its order: R3a, R3b, the quality step, R3c,
@@ -5190,13 +4256,18 @@ void TopoOffsetTriMesh::t_ops_grow()
             std::vector<FrontSeg> g;
             for (const auto& [a, b] : all_edges())
                 if (front_edge(a, b)) g.push_back({{P(a), P(b)}});
-            front_F = front_envelope(g);
+            front_F = front_envelope(g, front_F_eps);
         }
         const double t0 = elapsed();
         od_s = -1, od_op = 0;
         od_ev("end-of-growth");
         rs.splits = r3a_split();
         od_ev("remeshing-splits");
+        if (!redo_vs.empty() && u_redo_split) { // CANDU_REDO=1: the splits alone
+            r3_end();
+            front_F.reset();
+            return;
+        }
         // The stored quality the engine's AMIPS rule reads, fresh (r3b_collapse()).
         for (const Tuple& f : get_faces()) {
             m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
@@ -5276,6 +4347,17 @@ void TopoOffsetTriMesh::t_ops_grow()
             qmax,
             open);
     };
+    // CANDU_SIZE_INPUT=1 (prototype; unset = no change): as 3D's: the sizing field starts from the
+    // input mesh.
+    const bool u_s0 = u_env("CANDU_SIZE_INPUT", 0) != 0;
+    if (u_s0)
+        for (const auto& [a, b] : all_edges()) {
+            const double x =
+                1.000001 * std::sqrt((P(a) - P(b)).squaredNorm() / m_params.splitting_l2);
+            for (const size_t v : {a, b})
+                m_vertex_attribute[v].m_sizing_scalar =
+                    std::max(m_vertex_attribute[v].m_sizing_scalar, x);
+        }
     {
         double smin = std::numeric_limits<double>::infinity(), smax = 0;
         for (const Tuple& t : get_vertices()) {
@@ -5389,15 +4471,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         return rlog ? fmt::format("{}", x) : std::string("not read");
     };
     const std::map<int, std::pair<size_t, int64_t>> cr_curves0 = cr_curves(); // Task A2
-    std::set<size_t> u_waited_prev; // DIAGNOSTIC CANDIDATE U: the vertices that waited last round
-    logger().info(
-        "\t[grow] CANDU switches: n {}, LOCAL {}, ONECUT {}, WAIT {}, CUTWHEN {}, NEWGAP {}",
-        u_n,
-        int(u_local),
-        int(u_onecut),
-        int(u_wait),
-        u_cutwaited ? "waited" : "first",
-        int(u_newgap));
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
         od_round = round, od_pass = 0, od_s = -1, od_op = 0;
@@ -5407,18 +4480,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         RemeshStats rs;
         bool round_stop = false; // the exit test passed: G after Growth, quality after R3
         double t_r3 = 0;
-        // DIAGNOSTIC CANDIDATE U: the round's counts (one log line, "CANDU round"), the clauses
-        // read after the Growth phase (G) and the quality read after the remeshing; the loop
-        // stops iff both hold.
-        struct UCounts
-        {
-            size_t front0 = 0, passes = 0, gap = 0, gap_max_pass = 0, gap_max_round = 0,
-                   gap_new = 0, listed = 0, ch = 0, no = 0, waited = 0, waited_due = 0, off = 0,
-                   op_cuts = 0, ops_over_list = 0, ops_over_front0 = 0;
-            double t_growth = 0;
-        } u;
-        std::map<size_t, size_t> u_gap_round;
-        std::set<size_t> u_waited_now, u_changed_now;
         // The cut tests kept from earlier rounds stay, and only those of edges with a vertex no
         // longer in the mesh are dropped, to bound the memory: a kept answer is read only where
         // both ends are where they were when the test ran. As 3D's (the comment there).
@@ -5439,31 +4500,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         // (from queue1, or at their turn in queue2); restoring takes; vertices breaking (C) again
         // after their own restoring take (they wait for the next round).
         size_t q1_takes = 0, q1_after_q2 = 0, q2_takes = 0;
-        // CANDU_NO_QUEUE_NEW: the kinds of the vertices made in this Growth phase (tv_note()).
-        // Log only: (a) insertions into queue1 of a front vertex made by a cut of an offset growth
-        // operation (skipped with the switch, made without it); (b) takes from queue1 or queue2 at
-        // such a vertex (0 with the switch); (c) takes at a vertex made by an edge split of a gap
-        // cut; (d) tv_made_cut, tv_made_gap.
-        tv_kind.clear();
-        tv_maxtol.clear();
-        size_t nqm_left_out = 0; // CANDU_NO_QUEUE_MAXTOL: insertions into queue1 left out
-        // CANDU_NO_QUEUE_MAXTOL 3, log only: vertices put in queue2; insertions into queue1
-        // refused; of those vertices, taken in a queue2 pass; taken in a queue1 pass before the end
-        // of the queue1 pass that made them (0 by the rule).
-        size_t mq3_put = 0, mq3_refused = 0, mq3_q1_early = 0;
-        std::set<size_t> mq3_q2_taken;
-        mq3_pass_of.clear();
-        mq3_made.clear();
-        const auto mq3_of = [&](const size_t v) {
-            return v < mq3_pass_of.size() ? mq3_pass_of[v] : size_t(0);
-        };
-        tv_made_cut = tv_made_gap = 0;
-        const size_t tv_vcap0 = vert_capacity(); // log only: all vertices made, for the sum
-        size_t tv_skipped = 0, tv_takes_cut = 0, tv_takes_gap = 0;
-        const auto tv_take = [&](const size_t s) {
-            tv_takes_cut += tv_is(s, 1);
-            tv_takes_gap += tv_is(s, 2);
-        };
         std::set<size_t> q2_pushed, q2_no_restore;
         {
             // "The loop takes the vertices of Q1, and those of Q2, by the smallest f first,
@@ -5471,24 +4507,14 @@ void TopoOffsetTriMesh::t_ops_grow()
             // index" (main.tex, Implementation).
             using Key = std::pair<Rational, size_t>; // (f^2, index)
             const auto key = [&](const size_t v) { return Key{f2(v), v}; };
-            const auto mk_before = [&](const bool by_gen) {
-                return [&, by_gen](const Key& x, const Key& y) {
-                    if (by_gen) { // CANDU_MT_RULE bit 2: generation first
-                        const int gx = x.second < mt_gen.size() ? mt_gen[x.second] : 0,
-                                  gy = y.second < mt_gen.size() ? mt_gen[y.second] : 0;
-                        if (gx != gy) return gx < gy;
-                    }
-                    return grow_exact::f_order_less(
-                        x.first,
-                        int64_t(x.second),
-                        y.first,
-                        int64_t(y.second));
-                };
+            const auto before = [](const Key& x, const Key& y) {
+                return grow_exact::f_order_less(
+                    x.first,
+                    int64_t(x.second),
+                    y.first,
+                    int64_t(y.second));
             };
-            const auto before = mk_before(false);
-            std::set<Key, decltype(before)> queue1(mk_before((u_mt & 2) != 0)), queue2(before);
-            mt_gen.assign(vert_capacity(), 0);
-            mt_q2_has = [&](const size_t v) { return queue2.count(key(v)) > 0; };
+            std::set<Key, decltype(before)> queue1(before), queue2(before);
             // The gap cuts made at each vertex taken from Q2 in the round, and the longest edge
             // at it when it was first taken (the log line after the round).
             std::map<size_t, std::pair<size_t, double>> gap_cuts_at;
@@ -5499,6 +4525,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 pre_ring = link(s);
                 pre_ring.push_back(s);
                 pre_vcap = vert_capacity();
+                if (kc_on) kc_vs.insert(pre_ring.begin(), pre_ring.end());
             };
             // After an operation (or a gap cut and an operation) at s that changed the mesh or O:
             // "insert in queue Q1 the front vertices in the closed stars of s, of the vertices of
@@ -5511,22 +4538,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 [&](const size_t s, const size_t splits0, const bool fill = true) {
                     ++batches;
                     stopped = !positively_oriented(round, batches);
-                    if (u_mt != 0) { // CANDU_MT_RULE: generations, then bit 1
-                        if (mt_gen.size() < vert_capacity()) mt_gen.resize(vert_capacity(), 0);
-                        const int gs = s < mt_gen.size() ? mt_gen[s] : 0;
-                        for (size_t v = pre_vcap; v < vert_capacity(); ++v) mt_gen[v] = gs + 1;
-                        if (u_mt & 1)
-                            for (size_t v = pre_vcap; v < vert_capacity(); ++v)
-                                if (v < tv_maxtol.size() && tv_maxtol[v] &&
-                                    tuple_from_vertex(v).is_valid(*this) && on_front(v))
-                                    queue1.insert(key(v));
-                    }
-                    for (const size_t x : mq3_made) { // CANDU_NO_QUEUE_MAXTOL 3: into queue2
-                        queue2.insert(key(x));
-                        q2_pushed.insert(x);
-                        ++mq3_put;
-                    }
-                    mq3_made.clear();
                     if (!fill) return; // CANDU_ONEPASS
                     if (claimed_vs.empty() && st.splits() == splits0) return;
                     std::vector<size_t> w = pre_ring;
@@ -5534,21 +4545,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     for (size_t v = pre_vcap; v < vert_capacity(); ++v)
                         if (tuple_from_vertex(v).is_valid(*this)) w.push_back(v);
                     const auto put = [&](const size_t x) {
-                        if (!on_front(x)) return;
-                        if (tv_is(x, 1)) { // made by a cut of an offset growth operation
-                            ++tv_skipped;
-                            if (u_noqnew) return; // CANDU_NO_QUEUE_NEW
-                        }
-                        if (u_nqm == 3 && mq3_q1pass != 0 && mq3_of(x) == mq3_q1pass) {
-                            ++mq3_refused; // CANDU_NO_QUEUE_MAXTOL 3
-                            return;
-                        }
-                        if ((u_nqm == 1 || u_nqm == 2) && x < tv_maxtol.size() && tv_maxtol[x] &&
-                            (u_nqm == 2 || x >= pre_vcap)) { // CANDU_NO_QUEUE_MAXTOL
-                            ++nqm_left_out;
-                            return;
-                        }
-                        queue1.insert(key(x));
+                        if (on_front(x)) queue1.insert(key(x));
                     };
                     for (const size_t x : w) {
                         put(x);
@@ -5574,84 +4571,39 @@ void TopoOffsetTriMesh::t_ops_grow()
             // front dropped. thm:round-ends proves that a round ends (d <= 3); more than 100 x the
             // vertex slots taken from Q1 in one round contradicts it and throws.
             size_t q1_pops = 0, r2_passes = 0;
-            std::set<size_t> mtn_next; // CANDU_MT_NEXT: vertices to take before the queue order
             // CANDU_QUEUE_RULE=1 (unset = no change; Uday 12-26): Growth
             // takes a front vertex, from either queue or in a sweep of max_tol cuts, only if it is
             // not on the level set (within tau) or a front edge at it is past max_tol. As 3D
-            // (TOpsGrow3d.cpp), where the reason and the measurement are. Value 2: a front vertex
-            // on the level set is never taken from a queue; what is past max_tol at it is left to
-            // the max_tol cuts, whose sweep still visits it. Why: clipped screw out, one cut at a
-            // time, value 1: 27 operations per max_tol cut, claims at finished vertices among them.
-            const auto qr_takes = [&](const size_t s, const bool queue = false) {
-                if (vf(s).side != grow_exact::Side::OnLevelSet) return true;
-                if (queue && u_qr == 2) return false;
+            // (TOpsGrow3d.cpp), where the reason and the measurement are.
+            const auto qr_takes = [&](const size_t s) {
+                if (kc_on && s < kc_v0 && !kc_zone.count(s) &&
+                    (!kc_wide || vf(s).side == grow_exact::Side::OnLevelSet))
+                    return false; // CANDU_KEEP_CUT
+                if (vf(s).side != grow_exact::Side::OnLevelSet) {
+                    if (kc_wide && s < kc_v0) kc_took.insert(s);
+                    return true;
+                }
                 for (const size_t x : link(s))
                     if (front_edge(s, x) && cr_test(ekey(s, x)).rule > 1) return true;
                 return false;
             };
-            size_t qr_left = 0;
             const auto drain = [&]() {
                 od_queue = "Q1", ++od_pass;
-                mt_in_q1 = true;
-                if (u_nqm == 3) mq3_q1pass = ++mq3_q1pass_n;
                 while (!queue1.empty() && !stopped) {
-                    if (++q1_pops > 100 * vert_capacity() && (cle_log(round), true))
+                    if (++q1_pops > 100 * vert_capacity())
                         log_and_throw_error(
                             "EXPERIMENTAL_t_ops_grow: round {}: queue1 popped {} times, more than "
                             "100 x the {} vertices (thm:round-ends says a round ends)",
                             round,
                             q1_pops,
                             vert_capacity());
-                    size_t s = queue1.begin()->second;
-                    if (u_mtn) { // CANDU_MT_NEXT: the smallest key of mtn_next still in queue1
-                        bool got = false;
-                        for (const size_t v : mtn_next)
-                            if (queue1.count(key(v)) &&
-                                (!got || queue1.key_comp()(key(v), key(s)))) {
-                                s = v;
-                                got = true;
-                            }
-                        if (!got) s = queue1.begin()->second;
-                        mtn_next.erase(s);
-                        mtn_taken += got && s != queue1.begin()->second;
-                    }
-                    queue1.erase(key(s));
-                    const bool mt_pl = round == 1 && (s == 2597 || s == 2599);
-                    if (!on_front(s)) {
-                        if (mt_pl)
-                            logger().info(
-                                "\t[grow] MT_POP v{} take {} Q1: dropped, not on the front",
-                                s,
-                                batches + 1);
-                        continue;
-                    }
-                    if (u_qr && !qr_takes(s, true)) {
-                        ++qr_left;
-                        continue;
-                    }
-                    tv_take(s);
-                    mq3_q1_early += mq3_q1pass != 0 && mq3_of(s) == mq3_q1pass;
-                    const size_t mt_sp0 = st.splits(), mt_cl0 = st.n_claimed, mt_b0 = batches;
+                    const size_t s = queue1.begin()->second;
+                    queue1.erase(queue1.begin());
+                    if (!on_front(s)) continue;
+                    if (u_qr && !qr_takes(s)) continue;
                     // A beyond front vertex is taken as every other: the offset growth operation at
                     // it cuts, then gives up (take()).
-                    const size_t mtn_e0 = mte_ends; // CANDU_MT_NEXT
-                    mtn_ends.clear();
-                    const bool mt_tk = take_no_split(s);
-                    if (u_mtn && mte_ends > mtn_e0)
-                        for (const size_t v : mtn_ends)
-                            if (v != s) mtn_next.insert(v);
-                    mtn_ends.clear();
-                    if (mt_pl)
-                        logger().info(
-                            "\t[grow] MT_POP v{} take {} Q1: {} cuts {} claims {}, held dips so "
-                            "far {}",
-                            s,
-                            mt_b0 + 1,
-                            mt_tk ? "operated" : "pre-condition fails, to Q2",
-                            st.splits() - mt_sp0,
-                            st.n_claimed - mt_cl0,
-                            mt_held);
-                    if (mt_tk) {
+                    if (take_no_split(s)) {
                         ++q1_takes;
                         q1_after_q2 += q2_takes > 0;
                         continue;
@@ -5661,10 +4613,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     queue2.insert(key(s));
                     q2_pushed.insert(s);
                 }
-                mq3_q1pass = 0; // CANDU_NO_QUEUE_MAXTOL 3: the queue1 pass ends
-                mt_in_q1 = false;
             };
-            const auto drain_e = [&]() { drain(); };
             // R2 (below) re-checks a vertex of queue2 without restoring first (the take, if (C) now
             // holds), else restores (C) and takes (none if (C) still breaks after the pass). Every
             // take that can be done goes before any restoring (Uday 12-13; measured: round 1,
@@ -5672,30 +4621,10 @@ void TopoOffsetTriMesh::t_ops_grow()
             // restoring takes went on).
             size_t r1_passes = 0, n_restored = 0, n_nothing = 0;
             std::string per_r1 = "-";
-            // DIAGNOSTIC CANDIDATE U: the Growth phase (the comment at u_n) in place of the two
-            // queues: n passes, each vertex taken at most once per part, nothing put back.
-            const auto u_front = [&]() {
-                std::vector<Key> L;
-                for (const Tuple& t : get_vertices()) {
-                    const size_t v = t.vid(*this);
-                    if (on_front(v)) L.push_back(key(v));
-                }
-                std::sort(L.begin(), L.end(), before);
-                return L;
-            };
-            const auto u_batch = [&]() {
-                ++batches;
-                stopped = !positively_oriented(round, batches);
-            };
-            const auto u_op_cuts = [&]() { return st.cuts + st.cr_cuts; };
-            TakeStats u_none;
-            std::vector<size_t> u_none_vs;
-            const double u_t0 = elapsed();
-            if (!u_on) {
-                u.front0 = F.size();
+            {
                 // CANDU_MT_SWEEP: the Q1 / Q2 passes, run once, and once more after a sweep that cut.
                 const auto swp_passes = [&](const bool swp_first) {
-                    drain_e();
+                    drain();
                     // The changed round (Uday 12-24): "Q1 empty: take each front vertex s of Q2: a
                     // gap cut if the pre-condition still fails, then the operation if it holds,
                     // then L3. When all are taken, back to L2"; "the round ends when Q1 is empty
@@ -5732,30 +4661,14 @@ void TopoOffsetTriMesh::t_ops_grow()
                         const size_t q2_size = queue2.size(), restored0 = n_restored,
                                      nothing0 = n_nothing, claimed0 = st.n_claimed,
                                      splits00 = st.splits();
-                        std::vector<Key> q2(queue2.begin(), queue2.end());
-                        for (size_t qi = 0; qi < q2.size(); ++qi) {
-                            const Key q = q2[qi];
+                        const std::vector<Key> q2(queue2.begin(), queue2.end());
+                        for (const Key& q : q2) {
                             if (stopped) break;
                             const size_t s = q.second;
-                            const bool mt_pl = round == 1 && (s == 2597 || s == 2599);
-                            if (!queue2.count(q) || !restorable(s)) {
-                                if (mt_pl && queue2.count(q))
-                                    logger().info(
-                                        "\t[grow] MT_POP v{} take {} Q2: dropped, not on the front",
-                                        s,
-                                        batches + 1);
-                                continue;
-                            }
-                            const size_t mt_vc0 = vert_capacity(), mt_cl0 = st.n_claimed,
-                                         mt_b0 = batches;
+                            if (!queue2.count(q) || !restorable(s)) continue;
                             queue2.erase(q);
-                            if (u_qr && !qr_takes(s, true)) {
-                                ++qr_left;
-                                continue;
-                            }
+                            if (u_qr && !qr_takes(s)) continue;
                             ++q2_takes;
-                            tv_take(s);
-                            if (mq3_of(s) != 0) mq3_q2_taken.insert(s);
                             ++n_restored;
                             claimed_vs.clear();
                             const size_t splits0 = st.splits(), passes0 = st.passes;
@@ -5770,22 +4683,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                             take(s, st, TAKE_RESTORED, claimed_vs);
                             gap_cuts_at[s].first += st.passes - passes0;
                             n_nothing += claimed_vs.empty() && st.splits() == splits0;
-                            if (mt_pl)
-                                logger().info(
-                                    "\t[grow] MT_POP v{} take {} Q2: operated, cuts {} claims {}, "
-                                    "held dips so far {}",
-                                    s,
-                                    mt_b0 + 1,
-                                    st.splits() - splits0,
-                                    st.n_claimed - mt_cl0,
-                                    mt_held);
                             after_take(s, splits0, !u_onepass);
-                            if (u_mt & 96) // CANDU_MT_RULE bits 32 / 64: taken in this same Q2 pass
-                                for (size_t v = mt_vc0; v < vert_capacity(); ++v)
-                                    if (((u_mt & 64) || (v < tv_maxtol.size() && tv_maxtol[v])) &&
-                                        tuple_from_vertex(v).is_valid(*this) && on_front(v) &&
-                                        queue2.insert(key(v)).second)
-                                        q2.push_back(key(v));
                         }
                         logger().info(
                             "\t[grow] round {} R2 pass {}: queue2 {}, taken {} (changed nothing "
@@ -5800,7 +4698,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                             st.n_claimed - claimed0);
                         if (u_onepass) break;
                         const size_t c0 = st.n_claimed, k0 = st.cuts;
-                        drain_e();
+                        drain();
                         ++r1_passes;
                         per_r1 += fmt::format(", {}/{}", st.n_claimed - c0, st.cuts - k0);
                         logger().info(
@@ -5813,12 +4711,448 @@ void TopoOffsetTriMesh::t_ops_grow()
                         if (u_thenq1) break;
                     }
                 };
-                nf_live = nf_step == 0 || (nf_step == 2 && round > 1); // CANDU_NF_STEP
-                swp_passes(true);
-                nf_live = true;
-                for (
-                    int sw_k = 1; u_swp && !nmc_on && !stopped;
-                    ++sw_k) { // !nmc_on: CANDU_NO_MT_CUTS // CANDU_MT_SWEEP: the sweep (comment at u_swp)
+                const bool first = u_redo ? redo_first : round == 1;
+                const auto first_pass = [&]() {
+                    if (u_keep && !first) queue1.clear();
+                    swp_passes(true);
+                };
+                redo_vs.clear();
+                if (!(u_redo && first)) first_pass();
+                // CANDU_KEEP_CUT: kc is the mesh and O as they were before the cut on trial, a copy
+                // kept up to date over the stars that a kept cut changed. As 3D's.
+                const auto [kc_mv, kc_mt] = kc_members_2d();
+                auto& kc_V = this->*kc_mv;
+                auto& kc_T = this->*kc_mt;
+                struct
+                {
+                    std::vector<std::decay_t<decltype(kc_V[0])>> v;
+                    std::vector<std::decay_t<decltype(kc_T[0])>> t;
+                    std::decay_t<decltype(m_vertex_attribute.m_attributes)> va;
+                    std::decay_t<decltype(m_vertex_extra.m_attributes)> vx;
+                    std::decay_t<decltype(m_edge_attribute.m_attributes)> ea;
+                    std::decay_t<decltype(m_edge_extra.m_attributes)> ex;
+                    std::decay_t<decltype(m_face_attribute.m_attributes)> fa;
+                    std::decay_t<decltype(m_face_extra.m_attributes)> fx;
+                } kc;
+                std::unordered_set<size_t>
+                    kc_off; // the front vertices off the level set before the cut
+                size_t kc_t0 = 0, kc_kept = 0, kc_undone = 0, kc_skipped = 0, kc_far_n = 0;
+                // The undone cuts: the edge, and the triangles (index, O or not) at its ends then.
+                std::map<std::vector<size_t>, std::vector<size_t>> kc_tried;
+                const auto kc_around = [&](const std::vector<size_t>& x) {
+                    std::vector<size_t> a;
+                    for (const size_t v : x)
+                        for (const size_t f : get_one_ring_fids_for_vertex(v))
+                            a.push_back(2 * f + size_t(inO_f(f)));
+                    return a;
+                };
+                const auto kc_skip = [&](const std::vector<size_t>& x) {
+                    if (!u_keep) return false;
+                    const auto it = kc_tried.find(x);
+                    if (it == kc_tried.end() || it->second != kc_around(x)) return false;
+                    ++kc_skipped;
+                    return true;
+                };
+                auto kc_od_f = od_f;
+                auto kc_od_v = od_v;
+                const auto kc_left = [&](const size_t v) { // a front vertex off the level set
+                    if (band_v(v) < 0 || vf(v).side == grow_exact::Side::OnLevelSet) return false;
+                    for (const size_t f : get_one_ring_fids_for_vertex(v))
+                        if (band_f(f) < 0) return true;
+                    return false;
+                };
+                un_t.clear(), un_c.clear();
+                const auto kc_copy = [&](auto& to, const auto& from, const size_t i) {
+                    if (i >= from.size()) return;
+                    if (i >= to.size()) to.resize(i + 1);
+                    to[i] = from[i];
+                };
+                const auto kc_tri = [&](const size_t f, const bool back) {
+                    const auto cp1 = [&](auto& live, auto& kept, const size_t i) {
+                        if (back)
+                            kc_copy(live, kept, i);
+                        else
+                            kc_copy(kept, live, i);
+                    };
+                    if (back)
+                        kc_T[f] = kc.t[f];
+                    else {
+                        if (f >= kc.t.size()) kc.t.resize(f + 1);
+                        kc.t[f] = kc_T[f];
+                    }
+                    cp1(m_face_attribute.m_attributes, kc.fa, f);
+                    cp1(m_face_extra.m_attributes, kc.fx, f);
+                    for (size_t i = 0; i < 3; ++i) {
+                        cp1(m_edge_attribute.m_attributes, kc.ea, 3 * f + i);
+                        cp1(m_edge_extra.m_attributes, kc.ex, 3 * f + i);
+                    }
+                };
+                const auto kc_vtx = [&](const size_t v, const bool back) {
+                    if (back) {
+                        kc_V[v] = kc.v[v];
+                        m_vertex_attribute.m_attributes[v] = kc.va[v];
+                        m_vertex_extra.m_attributes[v] = kc.vx[v];
+                        return;
+                    }
+                    if (v >= kc.v.size()) kc.v.resize(v + 1);
+                    kc.v[v] = kc_V[v];
+                    kc_copy(kc.va, m_vertex_attribute.m_attributes, v);
+                    kc_copy(kc.vx, m_vertex_extra.m_attributes, v);
+                };
+                const auto kc_all = [&]() {
+                    if (nb != 1) log_and_throw_error("CANDU_KEEP_CUT is written for one band only");
+                    kc_off.clear();
+                    for (size_t v = 0; v < vert_capacity(); ++v) {
+                        kc_vtx(v, false);
+                        if (!kc_V[v].m_is_removed && kc_left(v)) kc_off.insert(v);
+                    }
+                    for (size_t f = 0; f < tri_capacity(); ++f) kc_tri(f, false);
+                };
+                if (u_keep && !stopped) kc_all();
+                // How far the farthest point of an edge past max_tol is from the level set, 0 for
+                // one that no rise or dip rule applies to; the rise side in floating point. It
+                // orders the cuts and compares edges, and decides no cut. As 3D's.
+                using E2 = std::array<size_t, 2>;
+                std::map<E2, double> kc_far_memo,
+                    kc_far_t; // kc_far_t: where on the edge, the rise side
+                const auto kc_far = [&](const E2& e) {
+                    if (const auto it = kc_far_memo.find(e); it != kc_far_memo.end())
+                        return it->second;
+                    double d = 0;
+                    const CrT t = cr_test(e);
+                    const auto at = [&](const Rational& x) {
+                        const double y = x.to_double();
+                        return std::abs(dist_k(0, P(e[0]) + y * (P(e[1]) - P(e[0]))) - delta);
+                    };
+                    if (t.rule == 2) {
+                        std::tie(d, kc_far_t[e]) = kc_top(e, t.cut.t.to_double());
+                        const VtxF &a = vf(e[0]), &b = vf(e[1]);
+                        if (const auto y = grow_exact::dip_on_edge(
+                                I0,
+                                grow_exact::lift(a.p),
+                                grow_exact::lift(b.p),
+                                a.f2,
+                                b.f2,
+                                cp))
+                            d = std::max(d, at(y->t));
+                    } else if (t.rule == 3)
+                        d = at(t.cut.t);
+                    return kc_far_memo[e] = d;
+                };
+                double kc_d = 0; // of the edge cut
+                long kc_s = -1; // the front vertex a trial of the first part is for
+                double kc_s_off = 0; // |f - delta| there before the trial
+                std::set<size_t> kc_folds; // the fold vertices before the cut
+                size_t kc_fold_n = 0, kc_deep_n = 0, kc_short_n = 0;
+                const auto kc_folds_of = [&](const std::vector<size_t>& vs) { // as 3D's
+                    std::set<size_t> f = nf_folds(vs);
+                    for (auto it = f.begin(); u_unr && it != f.end();) {
+                        bool forb = false;
+                        for (const size_t t : get_one_ring_fids_for_vertex(*it))
+                            forb = forb || un_forb(t) || (un_open(t) && un_gap(t) == 2);
+                        it = forb ? f.erase(it) : std::next(it);
+                    }
+                    return f;
+                };
+                const auto kc_live = [&]() {
+                    std::vector<size_t> all;
+                    for (const Tuple& t : get_vertices()) all.push_back(t.vid(*this));
+                    return all;
+                };
+                const auto kc_all_folds = [&]() {
+                    un_t.clear();
+                    kc_folds = kc_folds_of(kc_live());
+                };
+                if (u_keep) kc_all_folds();
+                const auto kc_begin = [&](const std::vector<size_t>& fs, const double d) {
+                    if (!u_keep) return;
+                    kc_d = d;
+                    kc_on = true;
+                    kc_vs.clear(), kc_dump.clear();
+                    kc_v0 = vert_capacity(), kc_t0 = tri_capacity();
+                    if (od_o.is_open()) kc_od_f = od_f, kc_od_v = od_v;
+                    for (const size_t f : fs)
+                        for (const size_t v : oriented_tri_vids(f)) kc_vs.insert(v);
+                    kc_zone = kc_vs;
+                };
+                // The trial's end: true if the cut is kept; undo: it is undone in any case.
+                const auto kc_end = [&](const bool gap = false, const bool undo = false) {
+                    if (!u_keep) return true;
+                    kc_on = false;
+                    for (size_t v = kc_v0; v < vert_capacity(); ++v) kc_vs.insert(v);
+                    bool ok = !undo;
+                    un_t.clear();
+                    std::vector<size_t> nearer; // CANDU_NEARER: the vertices it leaves
+                    for (const size_t v : kc_vs)
+                        if (ok && !kc_V[v].m_is_removed && !kc_off.count(v) && kc_left(v) &&
+                            !unreachable(v)) {
+                            ok = u_near && kc_s >= 0 && std::abs(dist(v) - delta) <= kc_s_off - tol;
+                            nearer.push_back(v);
+                        }
+                    if (ok && kc_s >= 0 && !kc_V[size_t(kc_s)].m_is_removed &&
+                        kc_left(size_t(kc_s)) && !unreachable(size_t(kc_s)))
+                        ok = false;
+                    kc_far_n += !ok && !undo;
+                    if (gap) ok = true;
+                    // the edge x was on the front before: in exactly one triangle of O
+                    const auto was = [&](const E2& x) {
+                        if (x[0] >= kc_v0 || x[1] >= kc_v0) return false;
+                        size_t n = 0;
+                        for (const size_t f : kc.v[x[0]].m_conn_tris)
+                            n += kc.t[f].find(x[1]) >= 0 && kc.fx[f].label != 0;
+                        return n == 1;
+                    };
+                    if (ok && !gap) {
+                        std::set<E2> es;
+                        std::vector<size_t> live;
+                        for (const size_t v : kc_vs) {
+                            if (kc_V[v].m_is_removed) continue;
+                            live.push_back(v);
+                            for (const size_t y : link(v))
+                                if (front_edge(v, y)) es.insert(ekey(v, y)), live.push_back(y);
+                        }
+                        for (const E2& e : es)
+                            if (ok && kc_far(e) >= kc_d && !was(e)) ok = false;
+                        kc_deep_n += !ok;
+                        if (ok) {
+                            for (const E2& e : es)
+                                if (ok && kc_s < 0 && e[0] < kc_v0 && e[1] >= kc_v0 &&
+                                    (P(e[0]) - P(e[1])).norm() < l_term)
+                                    ok = false;
+                            kc_short_n += !ok;
+                        }
+                        if (ok) {
+                            const std::set<size_t> now = kc_folds_of(live);
+                            ok = std::includes(
+                                kc_folds.begin(),
+                                kc_folds.end(),
+                                now.begin(),
+                                now.end());
+                            kc_fold_n += !ok;
+                            if (ok) {
+                                for (const size_t v : live) kc_folds.erase(v);
+                                kc_folds.insert(now.begin(), now.end());
+                            }
+                        }
+                    }
+                    // The triangles at the vertices of the triangles at kc_vs, before and after: an
+                    // edge's record is at its lowest triangle, which may be one ring further out.
+                    const auto ring = [&](const std::set<size_t>& vs) {
+                        std::set<size_t> fs;
+                        for (const size_t v : vs) {
+                            fs.insert(kc_V[v].m_conn_tris.begin(), kc_V[v].m_conn_tris.end());
+                            if (v < kc_v0)
+                                fs.insert(kc.v[v].m_conn_tris.begin(), kc.v[v].m_conn_tris.end());
+                        }
+                        return fs;
+                    };
+                    std::set<size_t> vs = kc_vs;
+                    for (const size_t f : ring(kc_vs)) {
+                        for (size_t i = 0; i < 3; ++i) vs.insert(kc_T[f][i]);
+                        if (f < kc_t0)
+                            for (size_t i = 0; i < 3; ++i) vs.insert(kc.t[f][i]);
+                    }
+                    const std::set<size_t> fs = ring(vs);
+                    if (ok) {
+                        ++kc_kept;
+                        for (const size_t v : vs) {
+                            kc_vtx(v, false);
+                            if (kc_off.count(v) && (kc_V[v].m_is_removed || !kc_left(v)))
+                                kc_off.erase(v);
+                            if (gap && !kc_V[v].m_is_removed && kc_left(v)) kc_off.insert(v);
+                        }
+                        kc_off.insert(nearer.begin(), nearer.end());
+                        for (const size_t f : fs) kc_tri(f, false);
+                        for (size_t f = kc_t0; f < tri_capacity(); ++f) kc_tri(f, false);
+                        if (od_o.is_open()) {
+                            od_o << kc_dump;
+                            if (od_flush) od_o.flush();
+                        }
+                        return true;
+                    }
+                    ++kc_undone;
+                    un_t.clear(); // found on the trial's mesh
+                    for (const size_t v : vs)
+                        if (v < kc_v0) kc_vtx(v, true);
+                    for (const size_t f : fs)
+                        if (f < kc_t0) kc_tri(f, true);
+                    for (size_t v = kc_v0; v < vert_capacity(); ++v) {
+                        un_c.erase(v);
+                        kc_V[v].m_conn_tris.clear();
+                        kc_V[v].m_is_removed = true;
+                        kc_vtx(v, false);
+                    }
+                    for (size_t f = kc_t0; f < tri_capacity(); ++f) {
+                        kc_T[f].m_is_removed = true;
+                        kc_tri(f, false);
+                    }
+                    for (const size_t f : fs) {
+                        if (f >= kc_t0 || kc_T[f].m_is_removed) continue;
+                        const auto t = oriented_tri_vids(f);
+                        if (inO_f(f)) fband[fkey(f)] = 0;
+                        for (size_t j = 0; j < 3; ++j) {
+                            const size_t w = t[(j + 1) % 3];
+                            if (inO_e(t[j], w)) eband[ekey(t[j], w)] = 0;
+                            set_vband(t[j], inO_v(t[j]) ? 0 : -1);
+                        }
+                    }
+                    queue1.clear(), queue2.clear();
+                    if (od_o.is_open()) od_f = kc_od_f, od_v = kc_od_v;
+                    return false;
+                };
+                if (u_redo && first && u_scut) {
+                    size_t n_e = 0, n_c = 0;
+                    std::vector<E2> es;
+                    for (const auto& [a, b] : all_edges()) es.push_back(ekey(a, b));
+                    std::sort(es.begin(), es.end());
+                    for (const E2& e : es) {
+                        ++n_e;
+                        if (inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1])) continue;
+                        if (0.5 * (dist(e[0]) + dist(e[1]) + (P(e[0]) - P(e[1])).norm()) < delta)
+                            continue; // f <= that on e
+                        const Rational x(kc_top(e, 0.5).second);
+                        const Vector2r a = vf(e[0]).p, b = vf(e[1]).p, q = a + (b - a) * x;
+                        if (Rational(0) < x && x < Rational(1) &&
+                            grow_exact::f_gt(I0.sq_dist(q), cp.delta + cp.tau))
+                            od_why = "start", split_mid(e[0], e[1], x), ++n_c;
+                    }
+                    logger().info("\t[grow] round {} START_CUT: edges {}, cut {}", round, n_e, n_c);
+                    if (n_c > 0) kc_all(), kc_all_folds();
+                }
+                if (u_redo && first) {
+                    kc_begin(all_fids(), std::numeric_limits<double>::infinity());
+                    kc_on = false;
+                    kc_buf = true;
+                    first_pass();
+                    kc_buf = false;
+                    std::string l;
+                    un_t.clear();
+                    size_t n_unr = 0;
+                    if (!stopped)
+                        for (size_t v = 0; v < kc_v0; ++v)
+                            if (!kc_V[v].m_is_removed && kc_left(v)) {
+                                if (unreachable(v)) {
+                                    ++n_unr;
+                                    continue;
+                                }
+                                redo_vs.push_back(v);
+                                l += fmt::format(
+                                    " v{} f/delta {:.3g} at {:.5g} {:.5g};",
+                                    v,
+                                    dist(v) / delta,
+                                    P(v)[0],
+                                    P(v)[1]);
+                            }
+                    std::vector<Vector2d> mid; // the fold vertices
+                    if (!stopped)
+                        for (const size_t v : kc_folds_of(kc_live()))
+                            if (!kc_folds.count(v)) mid.push_back(P(v));
+                    if ((!redo_vs.empty() || !mid.empty()) && redo_n < 12) {
+                        ++redo_n;
+                        kc_end(false, true);
+                        for (const Vector2d& p : mid) { // the triangle with the largest smallest
+                                                        // barycentric coordinate
+                            double best = -std::numeric_limits<double>::infinity();
+                            std::array<size_t, 3> at{};
+                            for (const size_t f : all_fids()) {
+                                const auto q = oriented_tri_vids(f);
+                                Eigen::Matrix2d M;
+                                for (int i = 0; i < 2; ++i)
+                                    M.col(i) = P(q[size_t(i) + 1]) - P(q[0]);
+                                const Vector2d b = M.inverse() * (p - P(q[0]));
+                                const double m = std::min(b.minCoeff(), 1 - b.sum());
+                                if (m > best) best = m, at = q;
+                            }
+                            l += fmt::format(" fold at {:.5g} {:.5g};", p[0], p[1]);
+                            redo_vs.insert(redo_vs.end(), at.begin(), at.end());
+                        }
+                    } else {
+                        redo_vs.clear();
+                        redo_first = false;
+                        if (od_o.is_open()) od_o << kc_dump;
+                        kc_all();
+                        kc_all_folds();
+                    }
+                    logger().info(
+                        "\t[grow] round {} REDO: the pass from I {}, vertices where the level set "
+                        "cannot be reached {}, vertices it left {}",
+                        round,
+                        redo_first ? "undone" : "kept",
+                        n_unr,
+                        l);
+                }
+                if (u_keep && redo_vs.empty() && round > 1) { // the first part, from round 2 on
+                    const size_t n0 = kc_off.size();
+                    size_t tries = 0, kept = 0, gaps = 0, wide = 0;
+                    for (bool again = true; again && !stopped;) {
+                        again = false;
+                        std::vector<std::pair<double, size_t>> L;
+                        for (const size_t v : kc_off) L.emplace_back(-std::abs(dist(v) - delta), v);
+                        std::sort(L.begin(), L.end());
+                        un_t.clear();
+                        for (const auto& [d, v] : L) {
+                            const bool unr = unreachable(v); // no try, a gap cut only if due
+                            if (unr && !breaks_c(v)) continue;
+                            for (int att = unr ? 1 : 0; att < 2 && !stopped && kc_off.count(v);
+                                 ++att) {
+                                const std::vector<size_t> id(
+                                    size_t(att) + 1,
+                                    v); // {v}, {v, v}: its two tries
+                                if (!unr && !kc_skip(id)) { // else: undone before, and no triangle
+                                                            // at it has changed since
+                                    ++tries;
+                                    kc_begin(
+                                        get_one_ring_fids_for_vertex(v),
+                                        std::numeric_limits<double>::infinity());
+                                    kc_s = long(v);
+                                    kc_s_off = std::abs(dist(v) - delta);
+                                    kc_wide = att == 1;
+                                    kc_took = {v};
+                                    queue1.insert(key(v));
+                                    swp_passes(false);
+                                    kc_wide = false;
+                                    const bool ok = kc_end();
+                                    kc_s = -1;
+                                    if (ok) {
+                                        again = true, ++kept, wide += size_t(att);
+                                        break;
+                                    }
+                                    for (const size_t w : kc_took) {
+                                        const std::vector<size_t> iw(size_t(att) + 1, w);
+                                        kc_tried[iw] = kc_around(iw);
+                                    }
+                                }
+                                if (att == 0) continue;
+                                kc_begin(
+                                    get_one_ring_fids_for_vertex(v),
+                                    std::numeric_limits<double>::infinity());
+                                claimed_vs.clear();
+                                note_pre(v);
+                                od_queue = "GAP", od_op = batches + 1, od_s = long(v);
+                                const bool cut = take(v, st, TAKE_GAP, claimed_vs);
+                                batches += cut;
+                                kc_end(true);
+                                if (cut) again = true, ++gaps;
+                            }
+                        }
+                    }
+                    logger().info(
+                        "\t[grow] round {} KEEP_FIRST: front vertices off the level set {}, trials "
+                        "{}, kept {} (with the others {}), gap cuts kept at a vertex {} times, "
+                        "left {}",
+                        round,
+                        n0,
+                        tries,
+                        kept,
+                        wide,
+                        gaps,
+                        kc_off.size());
+                }
+                size_t kc_past =
+                    std::numeric_limits<size_t>::max(); // past max_tol after the sweep before
+                for (int sw_k = 1; u_swp && !stopped && redo_vs.empty();
+                     ++sw_k) { // the comment at u_swp
+                    const size_t kc_k0 = kc_kept, kc_u0 = kc_undone;
                     std::set<std::array<size_t, 2>> sw_es;
                     for (const Tuple& vt : get_vertices()) {
                         const size_t v = vt.vid(*this);
@@ -5826,15 +5160,20 @@ void TopoOffsetTriMesh::t_ops_grow()
                         if (u_qr && !qr_takes(v)) continue;
                         for (const size_t f : get_one_ring_fids_for_vertex(v)) {
                             const auto t = oriented_tri_vids(f);
-                            for (size_t j = 0; j < 3; ++j) sw_es.insert(ekey(t[j], t[(j + 1) % 3]));
+                            for (size_t j = 0; j < 3; ++j)
+                                if (!u_keep || front_edge(t[j], t[(j + 1) % 3]))
+                                    sw_es.insert(ekey(t[j], t[(j + 1) % 3]));
                         }
                     }
                     std::vector<std::array<size_t, 2>> sw_L;
                     for (const auto& e : sw_es)
-                        if (cr_test(e).rule > 1 && (u_mtf != 1 || mtf_front_e(e[0], e[1])))
-                            sw_L.push_back(e); // CANDU_MT_FRONT 1: front edges only
+                        if (cr_test(e).rule > 1) sw_L.push_back(e);
+                    if (u_keep) // the farthest from the level set first
+                        std::sort(sw_L.begin(), sw_L.end(), [&](const auto& x, const auto& y) {
+                            const double a = kc_far(x), b = kc_far(y);
+                            return a != b ? a > b : x < y;
+                        });
                     size_t sw_n[2] = {0, 0}, sw_q = 0, sw_ops = 0;
-                    std::vector<size_t> sw_made, sw_ends;
                     const int od_pass0 = od_pass;
                     for (size_t k = 0; k < sw_L.size() && !stopped; ++k) {
                         const auto& e = sw_L[k];
@@ -5844,16 +5183,23 @@ void TopoOffsetTriMesh::t_ops_grow()
                             continue;
                         const CrT t = cr_test(e);
                         if (t.rule < 2) continue;
-                        if (u_swp == 4) { // still at a front vertex that Growth takes
-                            bool due = false;
-                            for (const size_t f : get_incident_fids_for_edge(e[0], e[1]))
-                                for (const size_t v : oriented_tri_vids(f))
-                                    due = due || (on_front(v) && (!u_qr || qr_takes(v)));
-                            if (!due) continue;
-                        }
+                        bool due = false; // still at a front vertex that Growth takes
+                        for (const size_t f : get_incident_fids_for_edge(e[0], e[1]))
+                            for (const size_t v : oriented_tri_vids(f))
+                                due = due || (on_front(v) && (!u_qr || qr_takes(v)));
+                        if (!due) continue;
+                        if (kc_skip({e[0], e[1]})) continue;
                         Rational tt = t.cut.t;
-                        if (t.rule ==
-                            2) { // rise at the largest f of the edge (as CANDU_MT_RULE bit 4)
+                        if (t.rule == 2 && u_keep) { // the rise next to the largest f, as 3D's
+                            kc_far(e);
+                            if (const auto it = kc_far_t.find(e); it != kc_far_t.end()) {
+                                const Rational y(it->second);
+                                const Vector2r a = vf(e[0]).p, q = a + (vf(e[1]).p - a) * y;
+                                if (Rational(0) < y && y < Rational(1) &&
+                                    grow_exact::f_ge(I0.sq_dist(q), cp.delta + cp.max_tol))
+                                    tt = y;
+                            }
+                        } else if (t.rule == 2) { // the rise at the largest f of the edge
                             const VtxF &va = vf(e[0]), &vb = vf(e[1]);
                             const auto rg = grow_exact::edge_f_range(
                                 I0,
@@ -5864,61 +5210,21 @@ void TopoOffsetTriMesh::t_ops_grow()
                             if (rg.ok && Rational(0) < rg.t_max && rg.t_max < Rational(1))
                                 tt = rg.t_max;
                         }
-                        if (u_mtf) tt = mtf_t(e, t); // CANDU_MT_FRONT
-                        const int sw_fr = mtf_front_e(e[0], e[1]) ? 1 : 0; // log only
                         od_queue = "SWEEP", od_pass = int(k + 1), od_op = sw_L.size(), od_s = -1;
+                        const int sw_c = t.rule - 2;
+                        kc_begin(get_incident_fids_for_edge(e[0], e[1]), u_keep ? kc_far(e) : 0.);
                         const size_t m = vert_capacity();
-                        const std::string cl_ends = cl_on ? cl_v(e[0]) + " | " + cl_v(e[1]) : "";
                         cr_apply(e, &tt);
-                        ++sw_n[t.rule - 2];
-                        sw_made.push_back(m);
-                        sw_ends.push_back(e[0]), sw_ends.push_back(e[1]);
-                        if (cl_on) { // CANDU_CUT_LOG, log only
-                            const double now = std::chrono::duration<double>(
-                                                   std::chrono::steady_clock::now() - cl_t0)
-                                                   .count();
-                            const Vector2r pm = m_vertex_attribute[m].pos();
-                            cl_o << fmt::format(
-                                        "{:.3f} {:.4f} R{} SWEEP {} {} | -1 0 0 sweep "
-                                        "not_made_by_cut | 1 {} {} | {} | {} | {} {} {}",
-                                        now,
-                                        now - cl_last,
-                                        od_round,
-                                        k + 1,
-                                        sw_L.size(),
-                                        k + 1,
-                                        t.rule == 2 ? "rise" : "dip",
-                                        cl_ends,
-                                        cl_v(m),
-                                        cl_bits(pm[0]),
-                                        cl_bits(pm[1]),
-                                        m_vertex_attribute[m].m_exact.stored() ? 1 : 0)
-                                 << (u_mtf ? fmt::format(" front {}", sw_fr) : std::string())
-                                 << mtc_tag // CANDU_MT_CORNER only
-                                 << "\n"
-                                 << std::flush;
-                            cl_last = now;
-                        }
-                        if (u_swp == 4) { // Growth at the cut just made
-                            if (on_front(m)) sw_q += queue1.insert(key(m)).second;
-                            const size_t b0 = batches;
-                            swp_passes(false);
-                            sw_ops += batches - b0;
-                        }
+                        ++sw_n[sw_c];
+                        if (on_front(m)) sw_q += queue1.insert(key(m)).second;
+                        const size_t b0 = batches; // Growth at the cut just made
+                        swp_passes(false);
+                        sw_ops += batches - b0;
+                        if (kc_end()) continue;
+                        --sw_n[sw_c];
+                        kc_tried[{e[0], e[1]}] = kc_around({e[0], e[1]});
                     }
                     od_pass = od_pass0;
-                    if (sw_n[0] + sw_n[1] > 0 && !stopped && u_swp != 4) {
-                        std::set<size_t> sw_put;
-                        for (const size_t v : sw_made) sw_put.insert(v);
-                        if (u_swp == 2)
-                            for (const size_t v : sw_ends) sw_put.insert(v);
-                        for (const size_t v : sw_put)
-                            if (tuple_from_vertex(v).is_valid(*this) && on_front(v))
-                                sw_q += queue1.insert(key(v)).second;
-                        const size_t b0 = batches;
-                        swp_passes(false);
-                        sw_ops = batches - b0;
-                    }
                     logger().info(
                         "\t[grow] round {} MT_SWEEP: edges tested {}, listed {}, rise cuts {}, dip "
                         "cuts {}, "
@@ -5930,19 +5236,45 @@ void TopoOffsetTriMesh::t_ops_grow()
                         sw_n[1],
                         sw_q,
                         sw_ops);
-                    if (u_swp >= 3)
+                    logger().info(
+                        "\t[grow] round {} MT_SWEEP3: sweep {}, edges tested {}, rise cuts {}, "
+                        "dip cuts {}, "
+                        "vertices queued {}, operations in the extra passes {}",
+                        round,
+                        sw_k,
+                        sw_es.size(),
+                        sw_n[0],
+                        sw_n[1],
+                        sw_q,
+                        sw_ops);
+                    if (u_keep) { // the front edges still past max_tol, the farthest, in tau
+                        size_t p_e = 0;
+                        double far = 0;
+                        for (const auto& [a, b] : all_edges())
+                            if (front_edge(a, b))
+                                if (const double d = kc_far(ekey(a, b)); d > 0)
+                                    ++p_e, far = std::max(far, d / tol);
                         logger().info(
-                            "\t[grow] round {} MT_SWEEP3: sweep {}, edges tested {}, rise cuts {}, "
-                            "dip cuts {}, "
-                            "vertices queued {}, operations in the extra passes {}",
+                            "\t[grow] round {} KEEP_CUT: sweep {}, kept {}, undone tries {} (front "
+                            "vertices left {}, not nearer {}, shorter than l {}, fold {}), not "
+                            "tried again {}, waiting 0; front edges past max_tol {}, front "
+                            "triangles 0, farthest {:.3g} tol; front vertices off the level set "
+                            "{}",
                             round,
                             sw_k,
-                            sw_es.size(),
-                            sw_n[0],
-                            sw_n[1],
-                            sw_q,
-                            sw_ops);
-                    if (u_swp < 3 || stopped || sw_n[0] + sw_n[1] == 0) break;
+                            kc_kept - kc_k0,
+                            kc_undone - kc_u0,
+                            std::exchange(kc_far_n, 0),
+                            std::exchange(kc_deep_n, 0),
+                            std::exchange(kc_short_n, 0),
+                            std::exchange(kc_fold_n, 0),
+                            std::exchange(kc_skipped, 0),
+                            p_e,
+                            far,
+                            kc_off.size());
+                        if (u_kstop && p_e >= std::exchange(kc_past, p_e)) break;
+                    }
+                    if (stopped || sw_n[0] + sw_n[1] == 0) break;
                     if (sw_k >= 100) {
                         logger().info(
                             "\t[grow] round {} MT_SWEEP_GUARD: 100 sweeps, stop repeating",
@@ -5950,27 +5282,12 @@ void TopoOffsetTriMesh::t_ops_grow()
                         break;
                     }
                 }
-                if (u_nqm == 3)
-                    logger().info(
-                        "\t[grow] round {} NO_QUEUE_MAXTOL 3: max_tol vertices put in queue2 {}, "
-                        "insertions into queue1 refused {}, of those vertices taken in a queue2 "
-                        "pass {}, "
-                        "taken in a queue1 pass before the end of the queue1 pass that made them "
-                        "{}",
-                        round,
-                        mq3_put,
-                        mq3_refused,
-                        mq3_q2_taken.size(),
-                        mq3_q1_early);
-                else if (u_nqm != 0)
-                    logger().info(
-                        "\t[grow] round {} NO_QUEUE_MAXTOL {}: insertions into queue1 left out {}",
-                        round,
-                        u_nqm,
-                        nqm_left_out);
-                if (!u_mtmoff) { // MT_MEASURE (log only, every run but CANDU_MT_MEASURE_OFF=1): at
-                                 // the end of the Growth phase, front edges to
-                    // which rise / dip applies, and min / max of (f - delta) / tau over front edges.
+                // MT_MEASURE, log only: at the end of the Growth phase, the front edges to which
+                // the
+                // rise or the dip rule applies, and min / max of (f - delta) / tau over the front
+                // edges. Not with CANDU_KEEP_CUT, whose own line has it: it was 61 % of a run
+                // (disks).
+                if (!u_keep) {
                     size_t ne = 0, nr = 0, nd = 0;
                     double lo = 1e300, hi = -1e300;
                     for (const auto& [a, b] : all_edges()) {
@@ -6000,162 +5317,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                         lo,
                         hi);
                 }
-                if (u_mt & 16) // CANDU_MT_RULE bit 16, log only
-                    logger().info(
-                        "\t[grow] round {} MT_HELD: dips held back so far {}",
-                        round,
-                        mt_held);
-                cle_log(round); // CANDU_CLAIM_ENERGY, log only, per Growth phase
-                if (u_mt & 384) // CANDU_MT_RULE bits 128 / 256, log only
-                    logger().info(
-                        "\t[grow] round {} MT_RULE3: cuts on an edge opposite s so far {}, dips "
-                        "held "
-                        "back by bit 256 so far {}",
-                        round,
-                        mt_opp_cuts,
-                        mt_held256);
-                if (u_mtn) // CANDU_MT_NEXT, log only
-                    logger().info(
-                        "	[grow] round {} MT_NEXT: takes moved ahead of the queue order so far "
-                        "{}",
-                        round,
-                        mtn_taken);
-                if (u_msin) // CANDU_MT_SIN, log only
-                    logger().info(
-                        "\t[grow] round {} MT_SIN: rise or dip tests opposite s skipped so far {}",
-                        round,
-                        msin_skip);
-                if (u_mte) // CANDU_MT_OPEND, log only
-                    logger().info(
-                        "	[grow] round {} MT_OPEND: operations ended after a rise or dip pass so "
-                        "far {}",
-                        round,
-                        mte_ends);
-                if (rlog)
-                    logger().info(
-                        "\t[grow] round {} NO_QUEUE_NEW {}: vertices made in this Growth phase {}: "
-                        "by a cut of an offset growth operation {}, by an edge split of a gap cut "
-                        "{}; "
-                        "insertions into queue1 of a front vertex made by a cut {} ({}); takes at "
-                        "a "
-                        "vertex made by a cut {}; takes at a vertex made by a gap cut {}",
-                        round,
-                        int(u_noqnew),
-                        vert_capacity() - tv_vcap0,
-                        tv_made_cut,
-                        tv_made_gap,
-                        tv_skipped,
-                        u_noqnew ? "skipped" : "made",
-                        tv_takes_cut,
-                        tv_takes_gap);
-            } else {
-                for (int pass = 1; pass <= u_n && !stopped; ++pass) {
-                    ++u.passes;
-                    const size_t gap0 = st.passes, ch0 = u.ch, ops0 = u.ch + u.no,
-                                 listed0 = u.listed;
-                    std::map<size_t, size_t> cuts_at; // the gap cuts at each vertex in this pass
-                    const std::vector<Key> L0 = u_front();
-                    if (pass == 1) u.front0 = L0.size();
-                    if (u_wait) {
-                        // Part 1: the gap cuts over the front, smallest f first, no claim; the
-                        // front vertices that these cuts make get theirs too.
-                        std::set<Key, decltype(before)> q(before);
-                        for (const Key& x : L0) q.insert(x);
-                        while (!q.empty() && !stopped) {
-                            const size_t s = q.begin()->second;
-                            q.erase(q.begin());
-                            if (!on_front(s) || cuts_at.count(s)) continue;
-                            // CANDU_CUTWHEN "waited": only at a vertex that waited in the previous
-                            // round's Growth phase; the front vertices these cuts make get none.
-                            if (u_cutwaited && !u_waited_prev.count(s)) continue;
-                            claimed_vs.clear();
-                            const size_t p0 = st.passes, vcap = vert_capacity();
-                            od_queue = "GAP", od_pass = pass, od_op = batches + 1, od_s = long(s);
-                            if (!take(s, st, TAKE_GAP, claimed_vs)) continue;
-                            cuts_at[s] = st.passes - p0;
-                            u_batch();
-                            for (size_t v = vcap; v < vert_capacity(); ++v)
-                                if (u_newgap && tuple_from_vertex(v).is_valid(*this) &&
-                                    on_front(v)) {
-                                    q.insert(key(v));
-                                    ++u.gap_new;
-                                }
-                        }
-                        // Part 2: the front as it is now, each vertex taken once, nothing added.
-                        const std::vector<Key> L = u_front();
-                        u.listed += L.size();
-                        for (const Key& x : L) {
-                            if (stopped) break;
-                            const size_t s = x.second;
-                            if (!on_front(s)) {
-                                ++u.off;
-                                continue;
-                            }
-                            claimed_vs.clear();
-                            const size_t c0 = u_op_cuts();
-                            od_queue = "OP", od_pass = pass, od_op = batches + 1, od_s = long(s);
-                            if (!take(s, st, TAKE_NO_SPLIT, claimed_vs)) {
-                                ++u.waited;
-                                if (take(s, u_none, TAKE_CHECK, u_none_vs)) ++u.waited_due;
-                                u_waited_now.insert(s);
-                                continue;
-                            }
-                            u_batch();
-                            const size_t made = u_op_cuts() - c0;
-                            u.op_cuts += made;
-                            if (!claimed_vs.empty() || made > 0) {
-                                ++u.ch;
-                                u_changed_now.insert(s);
-                            } else {
-                                ++u.no;
-                            }
-                        }
-                    } else {
-                        // The theory note's variant: the front at the pass's start, each vertex
-                        // taken once: the gap cut if one is due, then the operation if the
-                        // pre-condition holds.
-                        u.listed += L0.size();
-                        for (const Key& x : L0) {
-                            if (stopped) break;
-                            const size_t s = x.second;
-                            if (!on_front(s)) {
-                                ++u.off;
-                                continue;
-                            }
-                            claimed_vs.clear();
-                            const size_t c0 = u_op_cuts(), p0 = st.passes, nt0 = st.no_take;
-                            take(s, st, TAKE_RESTORED, claimed_vs);
-                            if (st.passes > p0) cuts_at[s] = st.passes - p0;
-                            u_batch();
-                            if (st.no_take > nt0) { // the pre-condition fails after the gap cut
-                                ++u.waited;
-                                if (take(s, u_none, TAKE_CHECK, u_none_vs)) ++u.waited_due;
-                                u_waited_now.insert(s);
-                                continue;
-                            }
-                            const size_t made = u_op_cuts() - c0;
-                            u.op_cuts += made;
-                            if (!claimed_vs.empty() || made > 0) {
-                                ++u.ch;
-                                u_changed_now.insert(s);
-                            } else {
-                                ++u.no;
-                            }
-                        }
-                    }
-                    const size_t gap_pass = st.passes - gap0;
-                    u.gap += gap_pass;
-                    for (const auto& [v, c] : cuts_at) {
-                        u.gap_max_pass = std::max(u.gap_max_pass, c);
-                        u_gap_round[v] += c;
-                    }
-                    // Operations in the pass against its list and the front at its start.
-                    u.ops_over_list += u.ch + u.no - ops0 > u.listed - listed0;
-                    u.ops_over_front0 += u.ch + u.no - ops0 > L0.size();
-                    if (gap_pass == 0 && u.ch == ch0) break; // the pass changed nothing
-                }
-                for (const auto& [v, c] : u_gap_round)
-                    u.gap_max_round = std::max(u.gap_max_round, c);
             }
             // The largest number of gap cuts made at one vertex in the round, beside that vertex's
             // bound 1 + log2(longest edge at s / l), 1 if that edge is shorter than l, with the
@@ -6219,39 +5380,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 curves_bad += it == cv.end() || it->second != x;
             }
             for (const auto& [c, x] : cv) curves_bad += !cr_curves0.count(c);
-            if (u_env("CANDU_NO_CLAIM_ON", 0) != 0 || nf_give) { // log only
-                size_t in_o = 0, out_o = 0;
-                for (const Tuple& t : get_faces()) {
-                    const size_t fid = t.fid(*this);
-                    const auto q = oriented_tri_vids(fid);
-                    if (!std::all_of(q.begin(), q.end(), [&](const size_t v) {
-                            return vf(v).side == grow_exact::Side::OnLevelSet;
-                        }))
-                        continue;
-                    (inO_f(fid) ? in_o : out_o) += 1;
-                }
-                logger().info(
-                    "\t[grow] CLAIMED round {}: left out {}; cells claimed by their number of "
-                    "vertices on the level set (0..4), s inside {} {} {} {} {}, s on {} {} {} {} "
-                    "{}; at the end cells with all vertices on: in O {}, outside {}; give-ups "
-                    "tried {}, refused for a fold {}",
-                    round,
-                    noon_n,
-                    noon_h[0][0],
-                    noon_h[0][1],
-                    noon_h[0][2],
-                    noon_h[0][3],
-                    noon_h[0][4],
-                    noon_h[1][0],
-                    noon_h[1][1],
-                    noon_h[1][2],
-                    noon_h[1][3],
-                    noon_h[1][4],
-                    in_o,
-                    out_o,
-                    nf_gtried,
-                    nf_grefused);
-            }
             logger().info(
                 "\t[grow] CUTS1 round {}: tau {:.6g}, tau' {:.6g}, max_tol {:.6g}; steps that ran "
                 "the cut rules {}; cuts root {}, rise {}, dip {}, of them of edges of tracked "
@@ -6279,7 +5407,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 "its "
                 "cuts made {:.4f} delta from s)",
                 round,
-                u_cutat_mode,
+                int(u_cutats),
                 ca_cuts,
                 ca_off,
                 read_or(root_left.size()),
@@ -6288,50 +5416,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 ca_max_s,
                 ca_max_far);
             ca_cuts = ca_off = 0;
-            if (cnc_v >= 0) { // CANDU_CLAIM_NO_CUT, log only
-                size_t left_unclaimed = 0;
-                for (const Tuple& ft : get_faces()) {
-                    const size_t f = ft.fid(*this);
-                    const auto it = cnc_ref.find(f);
-                    if (it == cnc_ref.end() || inO_f(f)) continue;
-                    const auto vs = oriented_tri_vids(f);
-                    std::array<size_t, 3> sv{{vs[0], vs[1], vs[2]}};
-                    std::sort(sv.begin(), sv.end());
-                    left_unclaimed += sv == it->second;
-                }
-                size_t left_opp = 0;
-                for (const auto& [e, info] : cnc_pend)
-                    left_opp += try_tuple_from_edge(e).has_value() && cr_test(e).rule != 0;
-                const std::string line = fmt::format(
-                    "CNC round {}: switch {}; triangles kept from the claim by a rule on an edge "
-                    "{} "
-                    "(of them with the rule only on the edge opposite s {}); of these triangles "
-                    "still in the mesh and not in O at the end of Growth {}; edges opposite s "
-                    "refused and later cut {} (in queue1 {}); refused edges opposite s still in "
-                    "the "
-                    "mesh with a rule at the end of Growth {}; claimed triangles with three "
-                    "within-tol vertices {}, of them with a later rise or dip cut on an edge in "
-                    "this "
-                    "Growth phase {}",
-                    round,
-                    cnc_v,
-                    cnc_n_ref,
-                    cnc_n_ref_opp,
-                    left_unclaimed,
-                    cnc_n_later,
-                    cnc_n_later_q1,
-                    left_opp,
-                    cnc_on3_all.size(),
-                    cnc_on3_hit.size());
-                logger().info("\t[grow] {}", line);
-                cnc_o << line << "\n" << std::flush;
-                cnc_n_ref = cnc_n_ref_opp = cnc_n_later = cnc_n_later_q1 = 0;
-                cnc_ref.clear();
-                cnc_pend.clear();
-                cnc_on3.clear();
-                cnc_on3_all.clear();
-                cnc_on3_hit.clear();
-            }
             logger().info(
                 "\t[grow] round {}: R1 passes {} (claims/metric cuts "
                 "per pass: {}), R2 passes {}, vertices restored {} (changed nothing {}), (C) "
@@ -6344,7 +5428,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 n_nothing);
             logger().info("\t[grow] round {}: R1 takes skipped, closed star unchanged 0", round);
             queue1.clear();
-            nf_tally(round, "after Growth", true); // DIAG_NO_FOLD_CLAIM, log only
+            nf_tally(round, "after Growth", true); // log only
             queue2.clear();
             // The exit test, read where each part is certified (Uday 12-24): its conditions on
             // Growth's work, settle_mark's tests on the front (G: every front vertex within tau of
@@ -6376,42 +5460,14 @@ void TopoOffsetTriMesh::t_ops_grow()
             // and without step 10's other rules, dd_d, which without both reaches the cap (one
             // triangle at AMIPS 161.4 from round 2 on, which no R3 operation changes), refines at
             // round 3 (3 vertices, 1 edge) and exits at round 4 (worst AMIPS 79.5).
-            const double t_growth_end = elapsed(); // DIAGNOSTIC CANDIDATE U
             if (!stopped) {
                 bool g_ok = false; // G: the conditions on Growth's work passed
-                ExitFront gx; // DIAGNOSTIC CANDIDATE U: exit_front()'s counts
                 size_t n_bad = 0;
                 double worst = 0;
                 for (const size_t fid : all_fids()) {
                     const double q = amips_q(oriented_tri_vids(fid));
                     worst = std::max(worst, q);
                     n_bad += q > m_params.stop_energy;
-                }
-                // CANDU_LOG_BAD_CELLS=1, log only (sweep3_cell_probe_2d, 12-25): each cell above
-                // stop_energy counted here (at most 20 a round), its three vertices as the cut log
-                // prints them (id x y class (f-delta)/tau) and whether each is a front vertex.
-                // Unset: nothing printed, no state read or changed.
-                if (n_bad > 0 && u_env("CANDU_LOG_BAD_CELLS", 0) == 1) {
-                    size_t nb = 0;
-                    for (const size_t fid : all_fids()) {
-                        const auto tv = oriented_tri_vids(fid);
-                        const double q = amips_q(tv);
-                        if (!(q > m_params.stop_energy)) continue;
-                        if (++nb > 20) break;
-                        std::string s;
-                        for (int i = 0; i < 3; ++i)
-                            s += fmt::format(
-                                " | {} {}",
-                                cl_v(tv[i]),
-                                on_front(tv[i]) ? "front" : "not_front");
-                        logger().info(
-                            "BAD_CELL: round {} tri {} energy {:.6g} {}{}",
-                            round,
-                            fid,
-                            q,
-                            band_f(fid) >= 0 ? "in_O" : "not_in_O",
-                            s);
-                    }
                 }
                 std::string sr_what = "not read";
                 if (n_bad > 0) {
@@ -6437,7 +5493,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 {
                     const double t0 = elapsed();
                     const ExitFront x = exit_front();
-                    gx = x;
                     g_ok = x.e_fail == 0 && x.v_fail == 0;
                     logger().info(
                         "\t[grow] round {} exit check, front (settle_mark \"{}\"): edges {} "
@@ -6542,37 +5597,77 @@ void TopoOffsetTriMesh::t_ops_grow()
                         n_bad,
                         eag_stop ? "yes" : "no");
                 }
-                // DIAGNOSTIC CANDIDATE U: G, the front conditions read on the state at the end of
-                // the Growth phase (exit_front(), its "gap cut due" by u_due()), and with the
-                // candidate also: at every inside front vertex where the pre-condition holds the
-                // operation changes nothing (a dry run, TAKE_DRY). Counted beside them: front
-                // vertices (not beyond) where the pre-condition fails, of them with no gap cut due
-                // (a forbidden simplex through s). Read in today's code only with CANDU_SMEASURE.
-                size_t g_op = 0, g_inside = 0, g_through = 0, g_pre = 0;
-                if (u_on || u_smeasure) {
-                    od_queue = "DRY";
-                    for (const Tuple& t : get_vertices()) {
-                        const size_t v = t.vid(*this);
-                        if (!on_front(v) || beyond(v)) continue;
-                        if (take(v, u_none, TAKE_PRE, u_none_vs)) {
-                            ++g_pre;
-                            g_through += !take(v, u_none, TAKE_CHECK, u_none_vs);
-                            continue;
+                if (u_ksize && !stopped) { // as 3D's (TOpsGrow3d.cpp, the comment at u_ksize)
+                    un_t.clear(), un_c.clear();
+                    const double s_floor = std::max(
+                        m_offset_params.min_sizing_scalar,
+                        l_term / std::max(m_params.l, 1e-300));
+                    std::vector<std::vector<size_t>>
+                        past; // the triangles at each front edge past max_tol
+                    for (const auto& [a, b] : all_edges())
+                        if (front_edge(a, b) && cr_test(ekey(a, b)).rule > 1)
+                            past.push_back(get_incident_fids_for_edge(a, b));
+                    size_t n_past = past.size(), n_floor = 0;
+                    for (const Tuple& vt :
+                         get_vertices()) { // and at each front vertex off the level set
+                        const size_t v = vt.vid(*this);
+                        if (!on_front(v) || vf(v).side == grow_exact::Side::OnLevelSet) continue;
+                        if (unreachable(v) && !breaks_c(v)) continue;
+                        const std::vector<size_t> fs = get_one_ring_fids_for_vertex(v);
+                        if (std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
+                                return !inO_f(f);
+                            }))
+                            past.push_back(fs);
+                    }
+                    if (!redo_vs.empty()) { // CANDU_REDO: only at the vertices the undone pass left
+                        past.clear(), n_past = 0;
+                        for (const size_t v : redo_vs)
+                            past.push_back(get_one_ring_fids_for_vertex(v));
+                    }
+                    const size_t n_left = past.size() - n_past;
+                    std::set<size_t> lower;
+                    for (const auto& fs : past) {
+                        bool can = false;
+                        for (const size_t f : fs)
+                            for (const size_t v : oriented_tri_vids(f))
+                                if (m_vertex_attribute[v].m_sizing_scalar > s_floor)
+                                    can = true, lower.insert(v);
+                        n_floor += !can;
+                    }
+                    double s_min = 1;
+                    for (const size_t v : lower) {
+                        double& sc = m_vertex_attribute[v].m_sizing_scalar;
+                        sc = std::max(0.5 * sc, s_floor);
+                        s_min = std::min(s_min, sc);
+                    }
+                    if (u_s0) { // gradation_smooth_sizing() without its stop at 1
+                        std::deque<size_t> q(lower.begin(), lower.end());
+                        while (!q.empty()) {
+                            const double cap = m_offset_params.sizing_gradation *
+                                               m_vertex_attribute[q.front()].m_sizing_scalar;
+                            for (const size_t w : link(q.front()))
+                                if (double& sw = m_vertex_attribute[w].m_sizing_scalar; sw > cap)
+                                    sw = cap, q.push_back(w);
+                            q.pop_front();
                         }
-                        if (vf(v).side != grow_exact::Side::Inside) continue;
-                        ++g_inside;
-                        g_op += take(v, u_none, TAKE_DRY, u_none_vs);
-                    }
+                    } else if (!lower.empty())
+                        gradation_smooth_sizing(
+                            m_offset_params.sizing_gradation,
+                            std::vector<size_t>(lower.begin(), lower.end()));
+                    if (u_ksize == 2 && past.size() > n_floor) eag_stop = false;
+                    if (!redo_vs.empty()) eag_stop = false;
+                    logger().info(
+                        "\t[grow] round {} KEEP_SIZE: front edges and triangles past max_tol {}, "
+                        "front vertices off the level set {}, at the floor {}; sizing halved at {} "
+                        "vertices, smallest target length {:.4g} tau; exit {}",
+                        round,
+                        n_past,
+                        n_left,
+                        n_floor,
+                        lower.size(),
+                        s_min * m_params.l / tol,
+                        eag_stop ? "yes" : "no");
                 }
-                if (u_on) g_ok = g_ok && g_op == 0;
-                // The front vertices and their exact positions where the remeshing starts
-                // (log only: read only by the CANDU round line).
-                std::vector<std::pair<size_t, Vector2r>> u_fr;
-                if (rlog)
-                    for (const Tuple& t : get_vertices()) {
-                        const size_t v = t.vid(*this);
-                        if (on_front(v)) u_fr.emplace_back(v, m_vertex_attribute[v].pos());
-                    }
                 // Log only: the front vertices R3's splits of front edges made, counted at the stop
                 // as the front vertices with an index >= r3_first. In R3 only splits make
                 // vertices, a split's vertex takes an index larger than that of every other vertex
@@ -6626,109 +5721,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                         made,
                         made_beyond);
                 }
-                size_t s_tol = 0, s_in = 0, s_beyond = 0; // front vertices after the remeshing
-                if (rlog) // log only: read only by the CANDU round line
-                    for (const Tuple& t : get_vertices()) {
-                        const size_t v = t.vid(*this);
-                        if (!on_front(v)) continue;
-                        const auto sd = vf(v).side;
-                        s_tol += sd == grow_exact::Side::OnLevelSet;
-                        s_in += sd == grow_exact::Side::Inside;
-                        s_beyond += sd == grow_exact::Side::Beyond;
-                    }
-                if (!u_on) u.gap = st.passes;
-                u.t_growth = t_growth_end - u_t0;
-                size_t gone = 0, off = 0, moved = 0;
-                for (const auto& [v, p] : u_fr) {
-                    if (!tuple_from_vertex(v).is_valid(*this)) {
-                        ++gone;
-                        continue;
-                    }
-                    off += !on_front(v);
-                    moved += !(m_vertex_attribute[v].pos() == p);
-                }
-                size_t adv = 0, again = 0;
-                for (const size_t v : u_waited_prev) {
-                    adv += u_changed_now.count(v);
-                    again += u_waited_now.count(v);
-                }
-                logger().info(
-                    "\t[grow] CANDU round {}: n {} LOCAL {} ONECUT {} WAIT {} CUTWHEN {}; front "
-                    "vertices at the "
-                    "start {}; passes {}; gap cuts {} (most at one vertex in a pass {}, in the "
-                    "round "
-                    "{}; new front vertices given theirs {}); listed {}; operations changed "
-                    "something "
-                    "{}, changed nothing {}, waited {} (of them gap cut due {}), no longer on the "
-                    "front {}; passes with more operations than listed {}, than front vertices at "
-                    "the pass's start {}; new cuts by operations {}; cuts off the triangles at s "
-                    "{}, "
-                    "passed over {}; waited in the round before {}, of them changed something now "
-                    "{}, "
-                    "waited again {}; G {}: front vertices {}, beyond {}, failing not beyond {}, "
-                    "edge points "
-                    "past max_tol {}, inside front vertices dry-run {} of them operation changes "
-                    "something {}; pre-condition fails with no gap cut due {}; pre-condition fails "
-                    "or operation changes something {} (of them pre-condition {}); cells above "
-                    "stop_energy {} after Growth {} (worst {:.4g}), after the remeshing {} (worst "
-                    "{:.4g}); front at the remeshing's start: {} vertices, gone {}, off the front "
-                    "{}, moved {}; after the remeshing front vertices within tau {}, inside {}, "
-                    "beyond {}; cells {}; "
-                    "seconds Growth {:.3f}, remeshing {:.3f}; stop {}",
-                    round,
-                    u_n,
-                    int(u_local),
-                    int(u_onecut),
-                    int(u_wait),
-                    u_cutwaited ? "waited" : "first",
-                    u.front0,
-                    u.passes,
-                    u.gap,
-                    u.gap_max_pass,
-                    u.gap_max_round,
-                    u.gap_new,
-                    u.listed,
-                    u.ch,
-                    u.no,
-                    u.waited,
-                    u.waited_due,
-                    u.off,
-                    u.ops_over_list,
-                    u.ops_over_front0,
-                    u.op_cuts,
-                    u_cut_off_star,
-                    u_skip_off_star,
-                    u_waited_prev.size(),
-                    adv,
-                    again,
-                    g_ok ? "pass" : "fail",
-                    gx.verts,
-                    gx.v_beyond,
-                    gx.v_fail - gx.v_beyond,
-                    gx.e_fail,
-                    g_inside,
-                    g_op,
-                    g_through,
-                    g_pre + g_op,
-                    g_pre,
-                    m_params.stop_energy,
-                    n_bad,
-                    worst,
-                    q_bad,
-                    q_worst,
-                    read_or(u_fr.size()),
-                    read_or(gone),
-                    read_or(off),
-                    read_or(moved),
-                    read_or(s_tol),
-                    read_or(s_in),
-                    read_or(s_beyond),
-                    all_fids().size(),
-                    u.t_growth,
-                    t_r3,
-                    round_stop ? "yes" : "no");
-                u_cut_off_star = u_skip_off_star = 0;
-                u_waited_prev = u_waited_now;
             }
         }
         run_st.add(st);
@@ -6878,7 +5870,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
         }
         band_frame(round);
-        nf_tally(round, "at the round's end", false); // DIAG_NO_FOLD_CLAIM, log only
+        nf_tally(round, "at the round's end", false); // log only
         if (stopped) break;
         // Stop when the exit test passed (G after Growth, quality after R3).
         if (round_stop) {
@@ -7051,11 +6043,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             rlog ? fmt::format("{}", low_bad)
                  : fmt::format("{} (rounds not read, the end only)", low_bad));
     }
-    if (cr_check)
-        logger().info(
-            "\t[grow] DIAG_CHECK_SAVINGS: kept answers of the cut tests compared with the exact "
-            "test {}, all equal",
-            cr_checked);
     // Log only: the topology of O and I, once, at the end of the run (the rounds' lines leave it
     // out, see there); the mesh is the last round's, so it is that round's topology.
     logger().info(

@@ -24,8 +24,7 @@ namespace {
 
 int sgn(const Rational& r)
 {
-    const int s = r.get_sign();
-    return s > 0 ? 1 : (s < 0 ? -1 : 0);
+    return r.get_sign();
 }
 
 Rational dot(const Vector3r& a, const Vector3r& b)
@@ -997,29 +996,37 @@ std::optional<Cut> root_on_edge(
     const Vector3r& b,
     const Rational& f2a,
     const Rational& f2b,
-    const CutParams& p)
+    const CutParams& p,
+    const bool nearest)
 {
     if (!root_applies(f2a, f2b, p)) return std::nullopt;
     // lo: the end with f < delta, hi: the end with f > delta. At a midpoint the certified bounds of
     // f are read first, f^2 if they do not decide.
-    Rational lo(0), hi(1);
-    if (side(f2a, p) == Side::Beyond) std::swap(lo, hi);
     const auto d = bracket(p.delta), d0 = bracket(p.delta - p.tau_p),
                d1 = bracket(p.delta + p.tau_p);
-    for (int it = 0; it < 4000; ++it) {
-        const Rational m = (lo + hi) / Rational(2);
-        const Cut x = edge_cut(a, b, m);
-        const double fu = I.upper_bound(x.point), fl = I.lower_bound(x.point);
-        if (fl >= d0.second && fu <= d1.first) return x;
-        bool less = fu < d.first;
-        if (!less && !(fl > d.second)) {
-            const Rational f2 = I.sq_dist(x.point);
-            if (f_ge(f2, p.delta - p.tau_p) && f_le(f2, p.delta + p.tau_p)) return x;
-            less = f_lt(f2, p.delta);
+    const auto root = [&](Rational lo, Rational hi) {
+        for (int it = 0; it < 4000; ++it) {
+            const Rational m = (lo + hi) / Rational(2);
+            const Cut x = edge_cut(a, b, m);
+            const double fu = I.upper_bound(x.point), fl = I.lower_bound(x.point);
+            if (fl >= d0.second && fu <= d1.first) return x;
+            bool less = fu < d.first;
+            if (!less && !(fl > d.second)) {
+                const Rational f2 = I.sq_dist(x.point);
+                if (f_ge(f2, p.delta - p.tau_p) && f_le(f2, p.delta + p.tau_p)) return x;
+                less = f_lt(f2, p.delta);
+            }
+            (less ? lo : hi) = m;
         }
-        (less ? lo : hi) = m;
-    }
-    throw std::logic_error("grow_exact: root rule found no point with |f - delta| <= tau'");
+        throw std::logic_error("grow_exact: root rule found no point with |f - delta| <= tau'");
+    };
+    const bool rev = side(f2a, p) == Side::Beyond; // the inside end is b
+    const Rational in(rev ? 1 : 0);
+    Cut x = root(in, Rational(rev ? 0 : 1));
+    if (nearest)
+        while (const auto t = edge_reaches(I, rev ? b : a, x.point, p.delta + p.tau))
+            x = root(in, in + (x.t - in) * *t);
+    return x;
 }
 
 std::optional<Rational>
@@ -1057,16 +1064,6 @@ std::optional<Cut> rise_on_edge(
     if (rise_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
     auto t = edge_reaches(I, a, b, p.delta + p.max_tol);
     if (!t) return std::nullopt;
-    // CANDU_MT_RULE bit 4 (diagnostic, cut rule): the rise cut at the candidate where f is largest,
-    // not at the first candidate that reaches delta + max_tol. Condition unchanged.
-    static const int mt_rule = [] {
-        const char* e = std::getenv("CANDU_MT_RULE");
-        return e ? std::atoi(e) : 0;
-    }();
-    if (mt_rule & 4) {
-        const EdgeFRange r = edge_f_range(I, a, b, f2a, f2b);
-        if (r.ok && sgn(r.t_max) > 0 && r.t_max < Rational(1)) t = r.t_max;
-    }
     // A point with f >= c is in the open edge, as the ends are not beyond and max_tol > tau.
     if (!(sgn(*t) > 0 && *t < Rational(1)))
         throw std::logic_error("grow_exact: rise point at an end of the edge");
