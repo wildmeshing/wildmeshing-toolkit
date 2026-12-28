@@ -35,13 +35,17 @@ Growth2d::Growth2d(TopoOffsetTriMesh& mesh)
     , m_l(mesh.m_offset_params.t_ops_growth_termination_len)
     , m_l_exact(m_l)
     , m_cp{Rational(m_delta), Rational(m_tau), Rational(mesh.m_offset_params.t_ops_grow_max_tol), Rational(mesh.m_offset_params.t_ops_grow_tau_prime)}
-    , m_out_ids(read_output_tags(mesh.m_offset_params, mesh.m_tag_name_to_id))
-    , m_exact_distance(mesh.band_exact_for(-1))
     , m_I0(input_complex())
+    , m_group(entry_groups(mesh.m_offset_params.offsets.size(), mesh.m_shared_vertex_entries))
+    , m_self_touch(may_touch_itself(mesh.m_offset_params))
+    , m_forbid_names(read_forbidden(mesh.m_offset_params, mesh.m_tag_name_to_id))
 {
     const Parameters& params = m_mesh.m_offset_params;
-    read_allow_contact(params, m_mesh.m_tag_name_to_id, m_out_ids, m_self_touch, m_forbid_names);
-    m_tfs.skip = m_out_ids;
+    if (params.offsets.size() == 1)
+        m_exact_distances = {m_mesh.band_exact_for(-1)};
+    else
+        for (size_t r = 0; r < m_mesh.m_region_offset.size(); ++r)
+            m_exact_distances.push_back(m_mesh.band_exact_for(int(r)));
     add_forbidden_level_set();
     label_input();
     add_input_envelope();
@@ -89,7 +93,12 @@ void Growth2d::add_forbidden_level_set()
 void Growth2d::label_input()
 {
     const auto to_1 = [](int& label) { label = label != 0; };
-    for (const size_t v : all_vids()) to_1(m_mesh.m_vertex_extra[v].label);
+    for (const size_t v : all_vids()) {
+        to_1(m_mesh.m_vertex_extra[v].label);
+        if (label_v(v) == 1)
+            m_mesh.m_vertex_extra[v].offset = int(m_group[size_t(m_mesh.m_vertex_extra[v].offset)]);
+    }
+    m_mesh.m_shared_vertex_entries.clear(); // they are one group now
     for (const E2& e : all_edges()) to_1(m_mesh.m_edge_extra[eid_of(e)].label);
     for (const size_t f : all_fids()) to_1(m_mesh.m_face_extra[f].label);
 }
@@ -865,20 +874,33 @@ void Growth2d::grade_sizing(const std::set<size_t>& from)
     }
 }
 
+// As in 3D.
 size_t Growth2d::tag_output()
 {
+    std::vector<size_t> piece;
+    std::vector<std::set<size_t>> groups(m_mesh.flood_fill(&piece)); // of the I in each piece of O
+    for (const size_t v : all_vids())
+        if (label_v(v) == 1) groups[piece[v]].insert(size_t(m_mesh.m_vertex_extra[v].offset));
+    std::vector<size_t> entries(m_mesh.tri_capacity(), 0);
     size_t n = 0;
     for (const size_t f : all_fids()) {
         if (label_f(f) != 2) continue;
         ++n;
-        CellTag tag = m_mesh.m_face_attribute[f].tags;
-        tag.insert(m_out_ids.begin(), m_out_ids.end());
-        if (m_mesh.has_body(tag))
-            tag.erase(0);
-        else
-            tag.insert(0);
-        m_mesh.m_face_attribute[f].tags = tag;
+        if (m_group.size() == 1) continue;
+        const auto q = m_mesh.oriented_tri_vids(f);
+        Vector2d c = Vector2d::Zero();
+        for (const size_t v : q) c += position(v) / 3;
+        double least = inf;
+        for (size_t k = 0; k < m_group.size(); ++k) {
+            if (!groups[piece[q[0]]].count(m_group[k])) continue;
+            const double d = m_mesh.side_distance(k, c);
+            if (d < least) entries[f] = k;
+            least = std::min(d, least);
+        }
     }
+    m_mesh.set_offset_tri_tags(entries);
+    m_mesh.release_covered_edge_tags();
+    m_mesh.untrack_covered_boundaries();
     return n;
 }
 

@@ -37,11 +37,10 @@ struct SimplexHash
 
 /// The tracked features of EXPERIMENTAL_t_ops_grow, numbered in the order met and named as the grow
 /// log prints them: the struct both meshes fill (TopoOffsetTriMesh::tracked_feature_*,
-/// Growth2d; TopoOffsetTetMesh::tracked_feature_*, Growth3d), read from the tags with
-/// `skip` (the bands' output tags) left out.
+/// Growth2d; TopoOffsetTetMesh::tracked_feature_*, Growth3d), read from the input's tags: Growth
+/// writes the output tags when it ends.
 struct TrackedFeatures
 {
-    std::set<int64_t> skip;
     std::map<std::vector<int64_t>, int> ids;
     std::vector<std::string> names;
     std::vector<int> dims;
@@ -102,14 +101,10 @@ tf_id(TrackedFeatures& tf, const FKey& key, const int dim, const std::function<s
     return id;
 }
 
-/// A top cell's tag set (a triangle's in 2D, a tet's in 3D) without the skipped tags, sorted.
-inline std::vector<int64_t> tf_cell_set(const TrackedFeatures& tf, const std::set<int64_t>& tags)
+/// A top cell's tag set (a triangle's in 2D, a tet's in 3D), sorted.
+inline std::vector<int64_t> tf_cell_set(const std::set<int64_t>& tags)
 {
-    std::vector<int64_t> s;
-    for (const int64_t id : tags) {
-        if (!tf.skip.count(id)) s.push_back(id);
-    }
-    return s; // sorted: a std::set
+    return {tags.begin(), tags.end()};
 }
 
 } // namespace wmtk::components::topological_offset

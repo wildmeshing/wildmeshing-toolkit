@@ -31,7 +31,7 @@ int TopoOffsetTetMesh::tracked_feature_t(TrackedFeatures& tf, const size_t tid)
 {
     const auto [it, unread] = tf.of_t.try_emplace(sorted<4>(oriented_tet_vids(tid)));
     if (!unread) return it->second;
-    const auto s = tf_cell_set(tf, m_tet_attribute[tid].tag);
+    const auto s = tf_cell_set(m_tet_attribute[tid].tag);
     FKey key{0};
     put_set(key, s);
     return it->second =
@@ -45,14 +45,12 @@ int TopoOffsetTetMesh::tracked_feature_f(TrackedFeatures& tf, const std::array<s
     std::set<std::vector<int64_t>> sides;
     size_t n = 0; // the tets at f
     for (const size_t t : tets_of_face(f)) {
-        sides.insert(tf_cell_set(tf, m_tet_attribute[t].tag));
+        sides.insert(tf_cell_set(m_tet_attribute[t].tag));
         ++n;
     }
     if (n < 2) sides.insert({-1});
-    std::vector<int64_t> tags;
-    for (const int64_t id : face_own_tags_held(std::get<1>(tuple_from_face(f)))) {
-        if (!tf.skip.count(id)) tags.push_back(id);
-    }
+    const std::vector<int64_t> tags =
+        tf_cell_set(face_own_tags_held(std::get<1>(tuple_from_face(f))));
     if (tags.empty() && sides.size() == 1) {
         FKey key{0};
         put_set(key, *sides.begin());
@@ -72,34 +70,24 @@ int TopoOffsetTetMesh::tracked_feature_f(TrackedFeatures& tf, const std::array<s
            });
 }
 
-bool TopoOffsetTetMesh::one_tag_set(const TrackedFeatures& tf, const std::vector<size_t>& tids)
-    const
+bool TopoOffsetTetMesh::one_tag_set(const std::vector<size_t>& tids) const
 {
     const CellTag& tag0 = m_tet_attribute[tids[0]].tag;
-    const std::vector<int64_t> s0 = tf_cell_set(tf, tag0);
     return std::all_of(tids.begin(), tids.end(), [&](const size_t t) {
-        const CellTag& tag = m_tet_attribute[t].tag;
-        return tag == tag0 || tf_cell_set(tf, tag) == s0;
+        return m_tet_attribute[t].tag == tag0;
     });
 }
 
-bool TopoOffsetTetMesh::face_has_own_tag(const TrackedFeatures& tf, const std::array<size_t, 3>& f)
-    const
+bool TopoOffsetTetMesh::face_has_own_tag(const std::array<size_t, 3>& f) const
 {
     if (m_sheet_tag <= 0 && m_face_tag_bit.empty()) return false;
-    const auto ids = face_own_tags_held(std::get<1>(tuple_from_face(f)));
-    return std::any_of(ids.begin(), ids.end(), [&](const int64_t id) {
-        return !tf.skip.count(id);
-    });
+    return !face_own_tags_held(std::get<1>(tuple_from_face(f))).empty();
 }
 
-size_t TopoOffsetTetMesh::plain_tet_at_edge(
-    const TrackedFeatures& tf,
-    const size_t a,
-    const size_t b) const
+size_t TopoOffsetTetMesh::plain_tet_at_edge(const size_t a, const size_t b) const
 {
     const std::vector<size_t> tids = get_incident_tids_for_edge(a, b);
-    if (tids.empty() || !one_tag_set(tf, tids)) return size_t(-1);
+    if (tids.empty() || !one_tag_set(tids)) return size_t(-1);
     std::vector<size_t> cs; // the faces at the edge, by their third vertex
     for (const size_t t : tids)
         for (const size_t c : oriented_tet_vids(t))
@@ -109,10 +97,10 @@ size_t TopoOffsetTetMesh::plain_tet_at_edge(
     if (!m_edge_tag_bit.empty()) {
         const size_t eid = tuple_from_edge({{a, b}}).eid(*this);
         for (const auto& [id, bit] : m_edge_tag_bit)
-            if (edge_has_tag(eid, bit) && !tf.skip.count(id)) return size_t(-1);
+            if (edge_has_tag(eid, bit)) return size_t(-1);
     }
     for (size_t i = 0; i < cs.size(); i += 2)
-        if (face_has_own_tag(tf, sorted<3>({{a, b, cs[i]}}))) return size_t(-1);
+        if (face_has_own_tag(sorted<3>({{a, b, cs[i]}}))) return size_t(-1);
     return tids[0];
 }
 
@@ -120,18 +108,18 @@ int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
 {
     const auto [it, unread] = tf.of_e.try_emplace(sorted<2>({{a, b}}));
     if (!unread) return it->second;
-    if (const size_t t = plain_tet_at_edge(tf, a, b); t != size_t(-1))
+    if (const size_t t = plain_tet_at_edge(a, b); t != size_t(-1))
         return it->second = tracked_feature_t(tf, t);
     std::vector<int64_t> etags;
     const size_t eid = tuple_from_edge({{a, b}}).eid(*this);
     for (const auto& [id, bit] : m_edge_tag_bit) {
-        if (edge_has_tag(eid, bit) && !tf.skip.count(id)) etags.push_back(id);
+        if (edge_has_tag(eid, bit)) etags.push_back(id);
     }
     std::sort(etags.begin(), etags.end());
     std::set<std::vector<int64_t>> around;
     std::set<std::array<size_t, 3>> faces;
     for (const size_t t : get_incident_tids_for_edge(a, b)) {
-        around.insert(tf_cell_set(tf, m_tet_attribute[t].tag));
+        around.insert(tf_cell_set(m_tet_attribute[t].tag));
         for (const size_t c : oriented_tet_vids(t)) {
             if (c == a || c == b) continue;
             faces.insert(sorted<3>({{a, b, c}}));
@@ -145,9 +133,8 @@ int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
         if (tf.dims[size_t(ff)] == 2) {
             ++n;
             surfaces.insert(ff);
-            for (const int64_t id : face_own_tags_held(std::get<1>(tuple_from_face(f)))) {
-                if (!tf.skip.count(id)) ftags.insert(id);
-            }
+            const CellTag own = face_own_tags_held(std::get<1>(tuple_from_face(f)));
+            ftags.insert(own.begin(), own.end());
         } else {
             region = ff;
         }
@@ -174,12 +161,12 @@ int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
            });
 }
 
-size_t TopoOffsetTetMesh::plain_tet_at_vertex(const TrackedFeatures& tf, const size_t v) const
+size_t TopoOffsetTetMesh::plain_tet_at_vertex(const size_t v) const
 {
     const std::vector<size_t>& tids = get_one_ring_tids_for_vertex(v);
     for (const auto& [id, bit] : m_point_tag_bit)
-        if (vertex_has_point(v, bit) && !tf.skip.count(id)) return size_t(-1);
-    if (tids.empty() || !one_tag_set(tf, tids)) return size_t(-1);
+        if (vertex_has_point(v, bit)) return size_t(-1);
+    if (tids.empty() || !one_tag_set(tids)) return size_t(-1);
     std::vector<std::array<size_t, 2>> fs; // the faces at v, by their other two vertices
     for (const size_t t : tids) {
         std::array<size_t, 3> o;
@@ -192,10 +179,10 @@ size_t TopoOffsetTetMesh::plain_tet_at_vertex(const TrackedFeatures& tf, const s
     std::sort(fs.begin(), fs.end());
     if (!all_twice(fs)) return size_t(-1);
     for (size_t i = 0; i < fs.size(); i += 2)
-        if (face_has_own_tag(tf, sorted<3>({{fs[i][0], fs[i][1], v}}))) return size_t(-1);
+        if (face_has_own_tag(sorted<3>({{fs[i][0], fs[i][1], v}}))) return size_t(-1);
     const auto tagged = [&](const size_t eid) {
         for (const auto& [id, bit] : m_edge_tag_bit)
-            if (edge_has_tag(eid, bit) && !tf.skip.count(id)) return true;
+            if (edge_has_tag(eid, bit)) return true;
         return false;
     };
     if (!m_edge_tag_bit.empty() && for_each_incident_edge_eid(v, tagged)) return size_t(-1);
@@ -206,16 +193,16 @@ int TopoOffsetTetMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
 {
     const auto [it, unread] = tf.of_v.try_emplace(v);
     if (!unread) return it->second;
-    if (const size_t t = plain_tet_at_vertex(tf, v); t != size_t(-1))
+    if (const size_t t = plain_tet_at_vertex(v); t != size_t(-1))
         return it->second = tracked_feature_t(tf, t);
     std::vector<int64_t> pts;
     for (const auto& [id, bit] : m_point_tag_bit) {
-        if (vertex_has_point(v, bit) && !tf.skip.count(id)) pts.push_back(id);
+        if (vertex_has_point(v, bit)) pts.push_back(id);
     }
     std::sort(pts.begin(), pts.end());
     std::set<std::vector<int64_t>> around;
     for (const size_t t : get_one_ring_tids_for_vertex(v))
-        around.insert(tf_cell_set(tf, m_tet_attribute[t].tag));
+        around.insert(tf_cell_set(m_tet_attribute[t].tag));
     std::set<int64_t> etags, ftags;
     std::set<int> curves, surfaces;
     int n = 0, region = -1;
@@ -226,7 +213,7 @@ int TopoOffsetTetMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
             curves.insert(fe);
             const size_t eid = tuple_from_edge({{v, u}}).eid(*this);
             for (const auto& [id, bit] : m_edge_tag_bit) {
-                if (edge_has_tag(eid, bit) && !tf.skip.count(id)) etags.insert(id);
+                if (edge_has_tag(eid, bit)) etags.insert(id);
             }
         } else if (tf.dims[size_t(fe)] == 2) {
             surfaces.insert(fe);
@@ -238,9 +225,8 @@ int TopoOffsetTetMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
     for (const auto& [f, fid, ts] : faces_at_vertex(v)) {
         if (ts.size() < 2) around.insert({-1});
         if (tf.dims[size_t(tracked_feature_f(tf, f))] != 2) continue;
-        for (const int64_t id : face_own_tags_held(std::get<1>(tuple_from_face(f)))) {
-            if (!tf.skip.count(id)) ftags.insert(id);
-        }
+        const CellTag own = face_own_tags_held(std::get<1>(tuple_from_face(f)));
+        ftags.insert(own.begin(), own.end());
     }
     if (pts.empty() && n == 0 && surfaces.empty() && region >= 0) return it->second = region;
     if (pts.empty() && n == 0 && surfaces.size() == 1) return it->second = *surfaces.begin();
@@ -277,7 +263,10 @@ double Growth3d::dist(const size_t v)
 
 double Growth3d::dist_at(const Vector3d& x)
 {
-    return m_I0.has_forbidden() ? m_I0.value(x) : m_exact_distance->distance(x);
+    if (m_I0.has_forbidden()) return m_I0.value(x);
+    double d = std::numeric_limits<double>::infinity();
+    for (const auto& part : m_exact_distances) d = std::min(d, part->distance(x));
+    return d;
 }
 
 grow_exact::InputComplex Growth3d::input_complex()

@@ -35,13 +35,17 @@ Growth3d::Growth3d(TopoOffsetTetMesh& mesh)
     , m_l(mesh.m_offset_params.t_ops_growth_termination_len)
     , m_l_exact(m_l)
     , m_cp{Rational(m_delta), Rational(m_tau), Rational(mesh.m_offset_params.t_ops_grow_max_tol), Rational(mesh.m_offset_params.t_ops_grow_tau_prime)}
-    , m_out_ids(read_output_tags(mesh.m_offset_params, mesh.m_tag_name_to_id))
-    , m_exact_distance(mesh.band_exact_for(-1))
     , m_I0(input_complex())
+    , m_group(entry_groups(mesh.m_offset_params.offsets.size(), mesh.m_shared_vertex_entries))
+    , m_self_touch(may_touch_itself(mesh.m_offset_params))
+    , m_forbid_names(read_forbidden(mesh.m_offset_params, mesh.m_tag_name_to_id))
 {
     const Parameters& params = m_mesh.m_offset_params;
-    read_allow_contact(params, m_mesh.m_tag_name_to_id, m_out_ids, m_self_touch, m_forbid_names);
-    m_tfs.skip = m_out_ids;
+    if (params.offsets.size() == 1)
+        m_exact_distances = {m_mesh.band_exact_for(-1)};
+    else
+        for (size_t r = 0; r < m_mesh.m_region_offset.size(); ++r)
+            m_exact_distances.push_back(m_mesh.band_exact_for(int(r)));
     add_forbidden_level_set();
     label_input();
     add_input_envelope();
@@ -91,7 +95,12 @@ void Growth3d::add_forbidden_level_set()
 void Growth3d::label_input()
 {
     const auto to_1 = [](int& label) { label = label != 0; };
-    for (const size_t v : all_vids()) to_1(m_mesh.m_vertex_extra[v].label);
+    for (const size_t v : all_vids()) {
+        to_1(m_mesh.m_vertex_extra[v].label);
+        if (label_v(v) == 1)
+            m_mesh.m_vertex_extra[v].offset = int(m_group[size_t(m_mesh.m_vertex_extra[v].offset)]);
+    }
+    m_mesh.m_shared_vertex_entries.clear(); // they are one group now
     for (const E2& e : all_edges()) to_1(m_mesh.m_edge_attribute[eid_of(e[0], e[1])].label);
     for (const F3& f : all_faces()) to_1(m_mesh.m_face_extra[fid_of(f)].label);
     for (const size_t t : all_tids()) to_1(m_mesh.m_tet_attribute[t].label);
@@ -965,20 +974,34 @@ void Growth3d::grade_sizing(const std::set<size_t>& from)
     }
 }
 
+// band_cell_entry() reads the entry from a tet's own vertices on I; after the cuts and the
+// remeshing most tets of O have none. With several entries in a piece of O, as their inputs touch,
+// the nearest input decides; of two as near the first entry.
 size_t Growth3d::tag_output()
 {
+    std::vector<size_t> piece;
+    std::vector<std::set<size_t>> groups(m_mesh.flood_fill(&piece)); // of the I in each piece of O
+    for (const size_t v : all_vids())
+        if (label_v(v) == 1) groups[piece[v]].insert(size_t(m_mesh.m_vertex_extra[v].offset));
+    std::vector<size_t> entries(m_mesh.tet_capacity(), 0);
     size_t n = 0;
     for (const size_t t : all_tids()) {
         if (label_t(t) != 2) continue;
         ++n;
-        CellTag tag = m_mesh.m_tet_attribute[t].tag;
-        tag.insert(m_out_ids.begin(), m_out_ids.end());
-        if (m_mesh.has_body(tag))
-            tag.erase(0);
-        else
-            tag.insert(0);
-        m_mesh.m_tet_attribute[t].tag = tag;
+        if (m_group.size() == 1) continue;
+        const T4 q = m_mesh.oriented_tet_vids(t);
+        Vector3d c = Vector3d::Zero();
+        for (const size_t v : q) c += position(v) / 4;
+        double least = inf;
+        for (size_t k = 0; k < m_group.size(); ++k) {
+            if (!groups[piece[q[0]]].count(m_group[k])) continue;
+            const double d = m_mesh.side_distance(k, c);
+            if (d < least) entries[t] = k;
+            least = std::min(d, least);
+        }
     }
+    m_mesh.set_offset_tet_tags(entries);
+    m_mesh.untrack_covered_boundaries();
     return n;
 }
 

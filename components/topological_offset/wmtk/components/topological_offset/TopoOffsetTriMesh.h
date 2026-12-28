@@ -3460,8 +3460,9 @@ public:
     void relabel_input_complex();
 
     /// Label connected simplicial complex components (simplices labelled 1 or 2) and return
-    /// their number. The driver compares the count before and after construction. As in 3D.
-    size_t flood_fill();
+    /// their number, and in `piece`, if given, the component of each such vertex. The driver
+    /// compares the count before and after construction. As in 3D.
+    size_t flood_fill(std::vector<size_t>* piece = nullptr);
     /// All one-ring vertices through input / offset edges (labelled 1 or 2).
     std::vector<size_t> connected_components_helper(const size_t v_id) const
     {
@@ -3494,9 +3495,9 @@ public:
 
     /**
      * @brief update 'tags' data for triangles in the offset region (tris labelled 2) based on
-     * the given offset tag values in m_offset_params.offset_tag_value
+     * the given offset tag values in m_offset_params.offset_tag_value. `entries` as in 3D.
      */
-    void set_offset_tri_tags();
+    void set_offset_tri_tags(const std::vector<size_t>& entries = {});
     /// The edges the band covers (band triangles on both sides), not of the input complex: their
     /// edge tags and the curve group give way unless protected_tags keeps them. Run after
     /// set_offset_tri_tags() and by label growth after each flip pass. 3D's

@@ -656,13 +656,28 @@ struct Parameters : public wmtk::OptimizerParameters
         // env, the largest distance a tracked surface, curve or point may move, must stay below
         // target_distance - tau.
         if (t_ops_grow) {
-            if (offsets.size() != 1)
+            for (size_t k = 0; k < offsets.size(); ++k) {
+                if (direction(k) != Offset::Direction::Out)
+                    log_and_throw_error(
+                        "EXPERIMENTAL_t_ops_grow: offsets[{}] has a direction, which Growth does "
+                        "not read; select the features of the region's boundary (in 3D "
+                        "\"surface A | B\", in 2D \"curve A | B\") and forbid the regions not to "
+                        "grow into (EXPERIMENTAL_t_ops_allow_contact)",
+                        k);
+                if (offsets[k].target_distance != offsets[0].target_distance)
+                    log_and_throw_error(
+                        "EXPERIMENTAL_t_ops_grow: offsets[0] and offsets[{}] have different "
+                        "distances ({} and {}); the growth loop takes one",
+                        k,
+                        offsets[0].target_distance,
+                        offsets[k].target_distance);
+            }
+            if (!protected_tags.empty())
                 log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
-            if (direction(0) != Offset::Direction::Out)
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: no direction; select a region's boundary as tracked "
-                    "features and forbid the side not to grow into");
+                    "EXPERIMENTAL_t_ops_grow: protected_tags ('{}') is not read by Growth; forbid "
+                    "the features of those tags instead, e.g. [output tag, \"region A\", "
+                    "\"forbid\"] in EXPERIMENTAL_t_ops_allow_contact",
+                    protected_tags);
             if (!per_input_envelopes)
                 log_and_throw_error("EXPERIMENTAL_t_ops_grow needs per_input_envelopes");
             const double held =

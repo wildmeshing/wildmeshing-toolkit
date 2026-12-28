@@ -151,7 +151,7 @@
       "in",
       "both"
     ],
-    "doc": "Which side of the selection's boundary the band grows on: 'out' (default) away from the selection's cells, 'in' into them, 'both' both sides. Without cells (a sheet, curve or points) 'out' and 'both' are the same, and an 'in' offset is dropped with a warning."
+    "doc": "Which side of the selection's boundary the band grows on: 'out' (default) away from the selection's cells, 'in' into them, 'both' both sides. Without cells (a sheet, curve or points) 'out' and 'both' are the same, and an 'in' offset is dropped with a warning. With EXPERIMENTAL_t_ops_grow only 'out': for the others, select the features of the region's boundary and forbid the side not to grow into."
   },
   {
     "pointer": "/offsets/*/output_tags",
@@ -184,7 +184,7 @@
     "type": "string",
     "default": "",
     "labels": "expression",
-    "doc": "Tag expression of what the offset does not overwrite, e.g. 'tag_1 | tag_2'; empty: nothing; 'ambient' is refused. The band may take a protected cell, but the cell keeps its protected tags, and a protected face the band covers keeps its protected tags and stays held. Overlays are always protected."
+    "doc": "Tag expression of what the offset does not overwrite, e.g. 'tag_1 | tag_2'; empty: nothing; 'ambient' is refused. The band may take a protected cell, but the cell keeps its protected tags, and a protected face the band covers keeps its protected tags and stays held. Overlays are always protected. Not with EXPERIMENTAL_t_ops_grow: forbid the features of those tags instead (EXPERIMENTAL_t_ops_allow_contact)."
   },
   {
     "pointer": "/throw_on_nonconvergence",
@@ -214,7 +214,7 @@
     "pointer": "/EXPERIMENTAL_t_ops_allow_contact",
     "type": "list",
     "default": [],
-    "doc": "With EXPERIMENTAL_t_ops_grow: what the offset may touch, as [name, name, type]. [output tag, tracked feature, \"forbid\"] forbids the feature to the offset; everything not forbidden is allowed. The features are named as the log lists them, e.g. \"region tag_1\". [output tag, output tag] lets two parts of the offset meet; without it they stay apart. Other entries are not read, with a warning."
+    "doc": "With EXPERIMENTAL_t_ops_grow: what the offset may touch, as [name, name, type]. [output tag, tracked feature, \"forbid\"] forbids the feature to the offset; everything not forbidden is allowed. The forbidden features hold for every entry of offsets, so entries with different output tags must each list the same ones. The features are named as the log lists them, e.g. \"region tag_1\". [output tag, output tag] lets two parts of the offsets meet, for every entry and every two or for none; without it they stay apart. Other entries are not read, with a warning."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_allow_contact/*",
@@ -236,7 +236,7 @@
     "pointer": "/EXPERIMENTAL_t_ops_grow",
     "type": "bool",
     "default": false,
-    "doc": "2D and 3D, one outward entry only, num_threads for the remeshing passes and, in 3D, for what the rest of Growth reads: Growth in place of the march, label growth and the optimization. The offset starts as the input. In each round it claims the cells around each front vertex up to the level set, or gives up those past it, each time only if the topology does not change; then the engine's split, collapse, swap and smoothing passes remesh around it. It stops when every front vertex is within EXPERIMENTAL_t_ops_grow_tau of the level set where the level set can be reached, the front between them is within EXPERIMENTAL_t_ops_grow_max_tol, or the mesh there is at its smallest size, and no cell is above stop_energy; or after max_rounds. At the end it warns of front vertices off the level set, front edges and triangles past max_tol, folds, an offset cut off by the domain, and no offset at all; the report says whether it converged, and throw_on_nonconvergence applies. The entry's selection may name tracked features, as the log lists them, joined by ' ; '. DEBUG_output: the mesh with the offset and the forbidden features at the start and at the end."
+    "doc": "2D and 3D, num_threads for the remeshing passes and, in 3D, for what the rest of Growth reads: Growth in place of the march, label growth and the optimization. The offset starts as the input. Several entries of offsets grow in the same run, all at once; they need one distance, their parts stay apart as those of one offset do, and where their inputs touch a cell is of the nearest one. In each round it claims the cells around each front vertex up to the level set, or gives up those past it, each time only if the topology does not change; then the engine's split, collapse, swap and smoothing passes remesh around it. It stops when every front vertex is within EXPERIMENTAL_t_ops_grow_tau of the level set where the level set can be reached, the front between them is within EXPERIMENTAL_t_ops_grow_max_tol, or the mesh there is at its smallest size, and no cell is above stop_energy; or after max_rounds. At the end it warns of front vertices off the level set, front edges and triangles past max_tol, folds, an offset cut off by the domain, and no offset at all; the report says whether it converged, and throw_on_nonconvergence applies. The entry's selection may name tracked features, as the log lists them, joined by ' ; '. DEBUG_output: the mesh with the offset and the forbidden features at the start and at the end."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_growth_termination_len",

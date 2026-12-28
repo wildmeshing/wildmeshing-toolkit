@@ -238,14 +238,14 @@ public:
     int tracked_feature_e(TrackedFeatures& tf, size_t a, size_t b);
     int tracked_feature_v(TrackedFeatures& tf, size_t v);
     /// Whether the tets have one tag set.
-    bool one_tag_set(const TrackedFeatures& tf, const std::vector<size_t>& tids) const;
+    bool one_tag_set(const std::vector<size_t>& tids) const;
     /// Whether the face has a face tag of its own.
-    bool face_has_own_tag(const TrackedFeatures& tf, const std::array<size_t, 3>& f) const;
+    bool face_has_own_tag(const std::array<size_t, 3>& f) const;
     /// A tet at an edge, or at a vertex, inside one region with no tag of its own on any simplex
     /// there: that has the region's feature. -1 if there is none. Most simplices have one, and it
     /// is read without sets.
-    size_t plain_tet_at_edge(const TrackedFeatures& tf, size_t a, size_t b) const;
-    size_t plain_tet_at_vertex(const TrackedFeatures& tf, size_t v) const;
+    size_t plain_tet_at_edge(size_t a, size_t b) const;
+    size_t plain_tet_at_vertex(size_t v) const;
     /// The surface group as loaded, kept because the classification below is redone on demand.
     MatrixXd m_sheet_V;
     MatrixXi m_sheet_F;
@@ -3557,8 +3557,9 @@ public:
     std::vector<int8_t> m_phi_F_inner;
     std::vector<int> m_phi_P;
 
-    /// label connected simplicial complex components (simplices labelled 1 or 2)
-    size_t flood_fill();
+    /// label connected simplicial complex components (simplices labelled 1 or 2); their number, and
+    /// in `piece`, if given, the component of each such vertex
+    size_t flood_fill(std::vector<size_t>* piece = nullptr);
 
     //// overriden splits/invariants
     bool split_edge_before(const Tuple& t) override;
@@ -3620,8 +3621,10 @@ public:
     /// update 'tags' data for tets in the offset region (tets labelled 2), and on the faces it
     /// covers (both tets band, the input complex's own faces excepted) the face tags and the sheet
     /// group, by the same rule: each gives way unless the face is protected (its own tags satisfy
-    /// protected_tags) and the expression names it.
-    void set_offset_tet_tags();
+    /// protected_tags) and the expression names it. `entries`: per tet the entry of offsets whose
+    /// output tags it takes; empty: band_cell_entry(), which holds only beside the march, where
+    /// every band cell has a vertex on the input complex.
+    void set_offset_tet_tags(const std::vector<size_t>& entries = {});
     /**
      * @brief After set_offset_tet_tags(): a tracked face stays tracked iff it still passes the
      * load-time rule (face_is_tag_boundary()) or is the input complex's (below); any other is

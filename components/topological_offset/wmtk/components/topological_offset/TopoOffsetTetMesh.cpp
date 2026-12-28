@@ -2788,9 +2788,10 @@ void TopoOffsetTetMesh::init_region_potentials(const double delta)
     assign_band_regions();
 }
 
-size_t TopoOffsetTetMesh::flood_fill()
+size_t TopoOffsetTetMesh::flood_fill(std::vector<size_t>* piece)
 {
     size_t current_id = 0;
+    if (piece) piece->assign(vert_capacity(), size_t(-1));
     auto verts = get_vertices();
     std::map<size_t, bool> visited_verts;
 
@@ -2800,6 +2801,7 @@ size_t TopoOffsetTetMesh::flood_fill()
         if (visited_verts.find(v_id) != visited_verts.end()) continue; // vertex already visited
 
         visited_verts[v_id] = true;
+        if (piece) (*piece)[v_id] = current_id;
         std::queue<size_t> bfs_queue;
 
         // initial propagation
@@ -2815,6 +2817,7 @@ size_t TopoOffsetTetMesh::flood_fill()
             bfs_queue.pop();
             if (visited_verts.find(curr_vid) != visited_verts.end()) continue; // already visited
             visited_verts[curr_vid] = true;
+            if (piece) (*piece)[curr_vid] = current_id;
 
             // propagate
             auto onering_verts_tmp = connected_components_helper(curr_vid);
@@ -3642,7 +3645,7 @@ size_t TopoOffsetTetMesh::band_cell_entry(const size_t tid) const
     return candidates.empty() ? 0 : *candidates.begin();
 }
 
-void TopoOffsetTetMesh::set_offset_tet_tags()
+void TopoOffsetTetMesh::set_offset_tet_tags(const std::vector<size_t>& entries)
 {
     // Each entry's output tags, by id: init_from_image() added the new ones to the mesh.
     const std::vector<Parameters::Offset>& offsets = m_offset_params.offsets;
@@ -3664,7 +3667,7 @@ void TopoOffsetTetMesh::set_offset_tet_tags()
             // (band_cell_entry(): the entry of its vertices on the complex -- every band cell has
             // one, the frontier vertex it was taken around -- or, at a vertex two In entries share,
             // the one whose selection holds it).
-            const size_t k = band_cell_entry(t_id);
+            const size_t k = entries.empty() ? band_cell_entry(t_id) : entries[t_id];
             // No entry (a Parameters built by hand, the unit tests): ambient.
             const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag();
             CellTag new_tag = m_offset_params.protected_kept(m_tet_attribute[t_id].tag);

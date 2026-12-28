@@ -396,9 +396,12 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
         m_edge_extra[new_e_id].label = f_attr.extra.label;
     }
     // Growth: the state the engine's rules read, as the engine's split writes it: the new vertex on
-    // the input complex iff its label is 1, and each new triangle's stored quality. As 3D's.
+    // the input complex iff its label is 1, and each new triangle's stored quality; and the new
+    // vertex's entry of offsets, that of the simplex it is on. As 3D's.
     if (m_offset_params.t_ops_grow) {
         m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
+        m_vertex_extra[v_id].offset =
+            m_vertex_extra[v_id].label != 0 ? m_vertex_extra[cache.v1_id].offset : -1;
         for (const Tuple& f : get_one_ring_tris_for_vertex(t.switch_vertex(*this))) {
             m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
         }
@@ -503,6 +506,8 @@ bool TopoOffsetTriMesh::split_face_after(const Tuple& t)
     // Growth: as marching_split_edge_after().
     if (m_offset_params.t_ops_grow) {
         m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
+        m_vertex_extra[v_id].offset =
+            m_vertex_extra[v_id].label != 0 ? m_vertex_extra[cache.v1_id].offset : -1;
         for (const Tuple& f : get_one_ring_tris_for_vertex(v_tuple)) {
             m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
         }

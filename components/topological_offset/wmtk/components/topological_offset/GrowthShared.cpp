@@ -5,44 +5,61 @@
 #include <wmtk/utils/Logger.hpp>
 
 #include <fstream>
+#include <numeric>
 
 namespace wmtk::components::topological_offset {
 
-std::set<int64_t> read_output_tags(
+std::vector<size_t> entry_groups(
+    const size_t n,
+    const std::map<size_t, std::vector<size_t>>& shared)
+{
+    std::vector<size_t> group(n);
+    std::iota(group.begin(), group.end(), size_t(0));
+    for (const auto& [v, entries] : shared)
+        for (const size_t k : entries) {
+            const size_t a = group[entries[0]], b = group[k];
+            std::replace(group.begin(), group.end(), std::max(a, b), std::min(a, b));
+        }
+    return group;
+}
+
+bool may_touch_itself(const Parameters& p)
+{
+    const size_t n = p.offsets.size();
+    std::set<std::pair<size_t, size_t>> touch; // the entries of offsets (j, k), j <= k
+    for (const auto& [n1, n2, type] : p.t_ops_allow_contact)
+        for (size_t j = 0; j < n && type != "forbid"; ++j)
+            for (size_t k = 0; k < n; ++k)
+                if (p.offsets[j].output_tags.count(n1) && p.offsets[k].output_tags.count(n2))
+                    touch.insert(std::minmax(j, k));
+    if (!touch.empty() && touch.size() < n * (n + 1) / 2)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_allow_contact: whether offsets may touch holds for the whole run; "
+            "list [output tag, output tag] for every entry of offsets and every two, or for none");
+    return !touch.empty();
+}
+
+std::set<std::string> read_forbidden(
     const Parameters& p,
     const std::map<std::string, int64_t>& tag_name_to_id)
 {
-    std::set<int64_t> out_ids;
-    for (const std::string& name : p.offsets[0].output_tags) {
-        const auto it = tag_name_to_id.find(name);
-        if (it == tag_name_to_id.end())
-            log_and_throw_error("EXPERIMENTAL_t_ops_grow: output tag {} is not a tag", name);
-        out_ids.insert(it->second);
-    }
-    return out_ids;
-}
-
-void read_allow_contact(
-    const Parameters& p,
-    const std::map<std::string, int64_t>& tag_name_to_id,
-    const std::set<int64_t>& out_ids,
-    bool& self_touch,
-    std::set<std::string>& forbid_names)
-{
+    const std::vector<Parameters::Offset>& offsets = p.offsets;
+    const auto output = [&](const std::string& name) {
+        return std::any_of(offsets.begin(), offsets.end(), [&](const Parameters::Offset& o) {
+            return o.output_tags.count(name) > 0;
+        });
+    };
+    std::vector<std::set<std::string>> names(offsets.size()); // per entry
     std::string unread;
     for (const auto& [n1, n2, type] : p.t_ops_allow_contact) {
-        const auto i1 = tag_name_to_id.find(n1), i2 = tag_name_to_id.find(n2);
-        if (i1 == tag_name_to_id.end())
+        if (!tag_name_to_id.count(n1))
             log_and_throw_error("EXPERIMENTAL_t_ops_allow_contact: unknown tag {}", n1);
-        const bool output = out_ids.count(i1->second) > 0;
         if (type == "forbid") {
-            if (output) forbid_names.insert(n2);
-            continue;
-        }
-        if (output && i2 != tag_name_to_id.end() && out_ids.count(i2->second) > 0)
-            self_touch = true;
-        else
+            for (size_t k = 0; k < offsets.size(); ++k)
+                if (offsets[k].output_tags.count(n1)) names[k].insert(n2);
+        } else if (!output(n1) || !output(n2)) {
             unread += fmt::format(" [{}, {}, {}]", n1, n2, type);
+        }
     }
     if (!unread.empty())
         logger().warn(
@@ -50,6 +67,23 @@ void read_allow_contact(
             "feature, \"forbid\"] forbids it; [output tag, output tag] lets the offset touch "
             "itself):{}",
             unread);
+    for (size_t k = 1; k < offsets.size(); ++k) {
+        std::vector<std::string> one; // of one of the two entries only
+        std::set_symmetric_difference(
+            names[0].begin(),
+            names[0].end(),
+            names[k].begin(),
+            names[k].end(),
+            std::back_inserter(one));
+        if (!one.empty())
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_allow_contact: the forbidden features hold for the whole run, "
+                "but only one of offsets[0] and offsets[{}] forbids: {}; list them for the output "
+                "tags of both",
+                k,
+                fmt::join(one, " ; "));
+    }
+    return names[0];
 }
 
 void log_round(const int round, const RoundLog& r, const int dim)

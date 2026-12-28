@@ -1936,9 +1936,10 @@ void TopoOffsetTriMesh::audit_input_curves() const
         worst);
 }
 
-size_t TopoOffsetTriMesh::flood_fill()
+size_t TopoOffsetTriMesh::flood_fill(std::vector<size_t>* piece)
 {
     size_t current_id = 0;
+    if (piece) piece->assign(vert_capacity(), size_t(-1));
     std::vector<char> visited(vert_capacity(), 0);
     for (const Tuple& v : get_vertices()) {
         const size_t v_id = v.vid(*this);
@@ -1946,6 +1947,7 @@ size_t TopoOffsetTriMesh::flood_fill()
         if (visited[v_id]) continue; // vertex already visited
 
         visited[v_id] = 1;
+        if (piece) (*piece)[v_id] = current_id;
         std::queue<size_t> bfs_queue;
         for (const size_t other_v_id : connected_components_helper(v_id)) {
             if (!visited[other_v_id]) bfs_queue.push(other_v_id);
@@ -1955,6 +1957,7 @@ size_t TopoOffsetTriMesh::flood_fill()
             bfs_queue.pop();
             if (visited[curr_vid]) continue;
             visited[curr_vid] = 1;
+            if (piece) (*piece)[curr_vid] = current_id;
             for (const size_t other_v_id : connected_components_helper(curr_vid)) {
                 if (!visited[other_v_id]) bfs_queue.push(other_v_id);
             }
@@ -2579,7 +2582,7 @@ size_t TopoOffsetTriMesh::band_face_entry(const size_t fid) const
     return candidates.empty() ? 0 : *candidates.begin();
 }
 
-void TopoOffsetTriMesh::set_offset_tri_tags()
+void TopoOffsetTriMesh::set_offset_tri_tags(const std::vector<size_t>& entries)
 {
     // Each entry's output tags, by id: init_from_image() added the new ones to the mesh. As in 3D.
     const std::vector<Parameters::Offset>& offsets = m_offset_params.offsets;
@@ -2607,7 +2610,7 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
             // one, the frontier vertex it was taken around -- or, at a vertex two In entries
             // share, the one whose selection holds it). No entry (a Parameters built by hand, the
             // unit tests): ambient. As in 3D.
-            const size_t k = band_face_entry(f_id);
+            const size_t k = entries.empty() ? band_face_entry(f_id) : entries[f_id];
             const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag{0};
             new_tag.insert(ids.begin(), ids.end());
             // ... and the face's overlays: a band keeps them, as it keeps protected tags, laid

@@ -506,9 +506,12 @@ bool TopoOffsetTetMesh::marching_split_edge_after(const Tuple& t)
     }
 
     // Growth: the state the engine's rules read, as the engine's split writes it: the new vertex on
-    // the input complex iff its label is 1, and each new tet's stored quality.
+    // the input complex iff its label is 1, and each new tet's stored quality; and the new vertex's
+    // entry of offsets, that of the simplex it is on.
     if (m_offset_params.t_ops_grow) {
         m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
+        m_vertex_extra[v_id].offset =
+            m_vertex_extra[v_id].label != 0 ? m_vertex_extra[v1_id].offset : -1;
         for (const Tuple& l : locs) set_cell_quality(l.tid(*this), get_quality(l));
     }
 
@@ -728,6 +731,8 @@ bool TopoOffsetTetMesh::split_face_after(const Tuple& t)
     // Growth: as marching_split_edge_after().
     if (m_offset_params.t_ops_grow) {
         m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
+        m_vertex_extra[v_id].offset =
+            m_vertex_extra[v_id].label != 0 ? m_vertex_extra[v1_id].offset : -1;
         for (const Tuple& l : get_one_ring_tets_for_vertex(t.switch_vertex(*this))) {
             set_cell_quality(l.tid(*this), get_quality(l));
         }

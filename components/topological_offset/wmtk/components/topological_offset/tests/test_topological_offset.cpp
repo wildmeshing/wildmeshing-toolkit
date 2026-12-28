@@ -9641,6 +9641,124 @@ TEST_CASE("several-offsets-as-alone", "[offset][3d]")
         cells_tagged(construct_offsets(m, nlohmann::json::array({a_at_c})), "a_band"));
 }
 
+namespace {
+/// A run of Growth (EXPERIMENTAL_t_ops_grow) through the driver: tau a hundredth of the first
+/// entry's distance, l twice that, max_tol off.
+MeshData grow_offsets(const MeshData& m, const nlohmann::json& offsets, const nlohmann::json& keys)
+{
+    const double tau = 0.01 * offsets[0].at("target_distance").get<double>();
+    nlohmann::json j = {
+        {"input", "m"},
+        {"offsets", offsets},
+        {"EXPERIMENTAL_t_ops_grow", true},
+        {"EXPERIMENTAL_t_ops_grow_tau", tau},
+        {"EXPERIMENTAL_t_ops_grow_tau_prime", tau / 2},
+        {"EXPERIMENTAL_t_ops_grow_max_tol", 1e6},
+        {"EXPERIMENTAL_t_ops_growth_termination_len", 2 * tau},
+        {"max_rounds", 2},
+        {"num_threads", 0}};
+    for (const auto& [key, value] : keys.items()) j[key] = value;
+    return components::topological_offset::topological_offset(j, {{"m", m}}).first.at("mesh");
+}
+
+/// Growth with several entries of offsets: `mesh` makes the grid with the box a and b on its right,
+/// away from it, touching it, or touching it and deep; `cells` reads a tag's cells of a result;
+/// `nearer` whether a cell's centroid is nearer to a than to such a b, or as near.
+template <class Mesh, class Cells, class Nearer>
+void check_growth_several_offsets(const Mesh& mesh, const Cells& cells, const Nearer& nearer)
+{
+    const auto entry = [](const std::string& selection, const std::string& tag) {
+        return nlohmann::json{
+            {"selection", selection},
+            {"output_tags", {tag}},
+            {"target_distance", 0.1}};
+    };
+    const auto one = [](const nlohmann::json& x) { return nlohmann::json::array({x}); };
+    const auto with = [](auto x, const auto& y) {
+        x.insert(y.begin(), y.end());
+        return x;
+    };
+    const nlohmann::json both = nlohmann::json::array({entry("a", "a_new"), entry("b", "b_new")});
+    // Two entries make the offset that one of both inputs makes, and each cell of it has the tag of
+    // the entry whose input is nearer: apart, that of its part, and where they touch too.
+    for (const std::string& b : {"apart", "touching"}) {
+        INFO("b " << b);
+        const MeshData two = grow_offsets(mesh(b), both, {});
+        const auto of_a = cells(two, "a_new"), of_b = cells(two, "b_new");
+        CHECK(!of_a.empty());
+        CHECK(!of_b.empty());
+        CHECK(of_a.size() + of_b.size() == with(of_a, of_b).size());
+        CHECK(
+            with(of_a, of_b) ==
+            cells(grow_offsets(mesh(b), one(entry("a | b", "new")), {}), "new"));
+        for (const auto& c : of_a) CHECK(nearer(c, b));
+        for (const auto& c : of_b) CHECK(!nearer(c, b));
+    }
+    // The output tags take the place of the bodies' as in the march's offset: "ambient" carves b,
+    // and a tag that the input has already changes no other cell and no name of a feature.
+    const MeshData m = mesh("deep");
+    const auto run = [&](const std::string& tag, const nlohmann::json& keys) {
+        return grow_offsets(m, one(entry("a", tag)), keys);
+    };
+    const auto forbid_b = [](const std::string& tag) {
+        return nlohmann::json{
+            {"EXPERIMENTAL_t_ops_allow_contact",
+             nlohmann::json::array({nlohmann::json::array({tag, "region b", "forbid"})})}};
+    };
+    const MeshData fresh = run("new", {}), carved = run("ambient", {});
+    CHECK(cells(fresh, "b").size() < cells(run("new", forbid_b("new")), "b").size());
+    CHECK(cells(carved, "b") == cells(fresh, "b"));
+    CHECK(cells(carved, "ambient") == with(cells(fresh, "ambient"), cells(fresh, "new")));
+    const MeshData beside = run("new", forbid_b("new")), joined = run("b", forbid_b("b"));
+    CHECK(cells(joined, "b") == with(cells(beside, "b"), cells(beside, "new")));
+    CHECK(cells(joined, "ambient") == cells(beside, "ambient"));
+
+    // What Growth does not read, or reads for the whole run, is refused with what to write.
+    const auto refused =
+        [&](const nlohmann::json& offsets, const nlohmann::json& keys, const std::string& what) {
+            CHECK_THROWS_WITH(
+                grow_offsets(mesh("apart"), offsets, keys),
+                Catch::Matchers::ContainsSubstring(what));
+        };
+    nlohmann::json x = both;
+    x[1]["direction"] = "in";
+    refused(x, {}, "offsets[1] has a direction");
+    x = both;
+    x[1]["target_distance"] = 0.2;
+    refused(x, {}, "offsets[0] and offsets[1] have different distances");
+    refused(both, {{"protected_tags", "b"}}, "protected_tags ('b') is not read");
+    const auto contact = [](const nlohmann::json& pairs) {
+        return nlohmann::json{{"EXPERIMENTAL_t_ops_allow_contact", pairs}};
+    };
+    refused(
+        both,
+        contact({{"a_new", "region b", "forbid"}, {"b_new", "region a", "forbid"}}),
+        "only one of offsets[0] and offsets[1] forbids: region a ; region b");
+    const auto itself = [](const std::string& t) { return nlohmann::json::array({t, t}); };
+    refused(
+        both,
+        contact(nlohmann::json::array({itself("a_new"), itself("b_new")})),
+        "whether offsets may touch");
+}
+} // namespace
+
+TEST_CASE("growth-several-offsets", "[offset][3d][growth]" + release_only)
+{
+    const std::array<int, 6> a = {{1, 2, 3, 4, 3, 4}};
+    const std::map<std::string, std::array<int, 6>> b = {
+        {"apart", {{5, 6, 3, 4, 3, 4}}},
+        {"touching", {{3, 4, 3, 4, 3, 4}}},
+        {"deep", {{3, 6, 2, 5, 2, 5}}}};
+    check_growth_several_offsets(
+        [&](const std::string& where) { return box_grid({{"a", a}, {"b", b.at(where)}}); },
+        cells_tagged,
+        [&](const CellCorners& c, const std::string& where) {
+            Vector3d x = Vector3d::Zero();
+            for (const auto& q : c) x += Vector3d(q[0], q[1], q[2]) / 4.;
+            return box_distance(x, a) <= box_distance(x, b.at(where));
+        });
+}
+
 TEST_CASE("several-offsets-touch", "[offset][3d]")
 {
     // Entries that share cells are refused (label_input_complex()); b's cubes next to a's share
@@ -12165,6 +12283,24 @@ TEST_CASE("several-offsets-as-alone-run-2d", "[offset][2d]")
     CHECK(
         result_faces_tagged_2d(joint, "a_band") !=
         result_faces_tagged_2d(construct_offsets_2d(m, nlohmann::json::array({a_at_c})), "a_band"));
+}
+
+TEST_CASE("growth-several-offsets-2d", "[offset][2d][growth]")
+{
+    // The 2D twin of growth-several-offsets.
+    const Box2d a = {{1, 2, 3, 4}};
+    const std::map<std::string, Box2d> b = {
+        {"apart", {{5, 6, 3, 4}}},
+        {"touching", {{3, 4, 3, 4}}},
+        {"deep", {{3, 6, 2, 5}}}};
+    check_growth_several_offsets(
+        [&](const std::string& where) { return box_mesh_2d({{"a", a}, {"b", b.at(where)}}); },
+        result_faces_tagged_2d,
+        [&](const FaceCorners2d& c, const std::string& where) {
+            Vector2d x = Vector2d::Zero();
+            for (const auto& q : c) x += Vector2d(q[0], q[1]) / 3.;
+            return box_distance_2d(x, a) <= box_distance_2d(x, b.at(where));
+        });
 }
 
 TEST_CASE("several-offsets-touch-run-2d", "[offset][2d]")

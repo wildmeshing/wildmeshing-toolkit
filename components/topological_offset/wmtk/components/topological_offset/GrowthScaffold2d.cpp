@@ -16,7 +16,7 @@ int TopoOffsetTriMesh::tracked_feature_f(TrackedFeatures& tf, const size_t fid)
 {
     const auto [it, unread] = tf.of_f.try_emplace(sorted<3>(oriented_tri_vids(fid)));
     if (!unread) return it->second;
-    const auto s = tf_cell_set(tf, m_face_attribute[fid].tags);
+    const auto s = tf_cell_set(m_face_attribute[fid].tags);
     FKey key{0};
     put_set(key, s);
     return it->second =
@@ -29,12 +29,10 @@ int TopoOffsetTriMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
     if (!unread) return it->second;
     std::set<std::vector<int64_t>> sides;
     const auto fids = get_incident_fids_for_edge(a, b);
-    for (const size_t fid : fids) sides.insert(tf_cell_set(tf, m_face_attribute[fid].tags));
+    for (const size_t fid : fids) sides.insert(tf_cell_set(m_face_attribute[fid].tags));
     if (fids.size() < 2) sides.insert({-1});
-    std::vector<int64_t> tags;
-    for (const int64_t id : edge_own_tags_held(get_tuple_from_edge(simplex::Edge(a, b)))) {
-        if (!tf.skip.count(id)) tags.push_back(id);
-    }
+    const std::vector<int64_t> tags =
+        tf_cell_set(edge_own_tags_held(get_tuple_from_edge(simplex::Edge(a, b))));
     if (tags.empty() && sides.size() == 1) {
         const auto s = *sides.begin();
         FKey key{0};
@@ -60,7 +58,7 @@ int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
     if (!unread) return it->second;
     std::vector<int64_t> pts;
     for (const auto& [id, bit] : m_point_tag_bit) {
-        if (vertex_has_point(v, bit) && !tf.skip.count(id)) pts.push_back(id);
+        if (vertex_has_point(v, bit)) pts.push_back(id);
     }
     std::sort(pts.begin(), pts.end());
     std::set<std::vector<int64_t>> around;
@@ -71,14 +69,13 @@ int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
         const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
         const int fe = tracked_feature_e(tf, a, b);
         const auto fids = get_incident_fids_for_edge(a, b);
-        for (const size_t fid : fids) around.insert(tf_cell_set(tf, m_face_attribute[fid].tags));
+        for (const size_t fid : fids) around.insert(tf_cell_set(m_face_attribute[fid].tags));
         if (fids.size() < 2) around.insert({-1});
         if (tf.dims[size_t(fe)] == 1) {
             ++n;
             curves.insert(fe);
-            for (const int64_t id : edge_own_tags_held(e)) {
-                if (!tf.skip.count(id)) etags.insert(id);
-            }
+            const CellTag own = edge_own_tags_held(e);
+            etags.insert(own.begin(), own.end());
         } else {
             region = fe;
         }
@@ -114,8 +111,10 @@ double Growth2d::dist(const size_t v)
 
 double Growth2d::dist_at(const Vector2d& x)
 {
-    return m_I0.has_forbidden() ? m_I0.value(Vector3d(x[0], x[1], 0))
-                                : m_exact_distance->distance(x);
+    if (m_I0.has_forbidden()) return m_I0.value(Vector3d(x[0], x[1], 0));
+    double d = std::numeric_limits<double>::infinity();
+    for (const auto& part : m_exact_distances) d = std::min(d, part->distance(x));
+    return d;
 }
 
 grow_exact::InputComplex Growth2d::input_complex()

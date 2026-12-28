@@ -160,18 +160,18 @@ void copy_entry(Live& live, Kept& kept, const size_t i, const bool back)
         kept[i] = live[i];
 }
 
-/// The offset's output tags, by id; throws on a name that is no tag.
-std::set<int64_t> read_output_tags(
+/// Per entry of offsets the first entry of its group; entries whose inputs touch are one group.
+/// `shared`: per vertex on the inputs of several entries, those (m_shared_vertex_entries).
+std::vector<size_t> entry_groups(size_t n, const std::map<size_t, std::vector<size_t>>& shared);
+/// EXPERIMENTAL_t_ops_allow_contact, for the whole run: whether O may touch itself, a pair of output
+/// tags; throws if only some of the entries of offsets, and of their pairs, are listed so.
+bool may_touch_itself(const Parameters& p);
+/// EXPERIMENTAL_t_ops_allow_contact, for the whole run: the features that an entry [t, name,
+/// "forbid"], t an output tag, forbids; throws if two entries of offsets do not list the same.
+/// Warns of what neither of the two reads.
+std::set<std::string> read_forbidden(
     const Parameters& p,
     const std::map<std::string, int64_t>& tag_name_to_id);
-/// EXPERIMENTAL_t_ops_allow_contact: an entry [t, name, "forbid"], t an output tag, forbids the
-/// feature named; a pair of output tags lets O touch itself. Warns of the entries it does not read.
-void read_allow_contact(
-    const Parameters& p,
-    const std::map<std::string, int64_t>& tag_name_to_id,
-    const std::set<int64_t>& out_ids,
-    bool& self_touch,
-    std::set<std::string>& forbid_names);
 /// The tracked features that a selection names, joined by " ; ".
 std::set<std::string> names_in_selection(const std::string& selection);
 

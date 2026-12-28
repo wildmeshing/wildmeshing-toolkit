@@ -65,6 +65,10 @@ namespace wmtk::components::topological_offset {
 /// (add_forbidden_level_set()), and its tolerance between vertices there is min(max_tol, max(tau,
 /// l)), also where max_tol is switched off.
 ///
+/// Several entries of offsets grow at once, from the union of their inputs, with one distance and one
+/// forbidden set. A part of O takes the output tags of the entry whose input it holds
+/// (tag_output()).
+///
 /// Whether a cut rule applies, on which side of the level set a vertex lies and whether O keeps its
 /// topology is decided exactly. In doubles are: folds, the distances and lengths that trial_ok()
 /// compares, where in an edge or a triangle a cut goes, and, with a forbidden set, f itself: its
@@ -139,7 +143,7 @@ private:
     /// Adds the level set of the forbidden set W, at distance l from it, to f. W: the forbidden
     /// simplices of the allowed tets, the only place where O can meet it.
     void add_forbidden_level_set();
-    /// O = I: label 1 on every labelled simplex.
+    /// O = I: label 1 on every labelled simplex, and on each vertex its group (m_group).
     void label_input();
     /// Gives the faces of I that no envelope of the engine keeps near I one more label, whose
     /// envelope is around them.
@@ -250,7 +254,8 @@ private:
     /// Grades the sizing outward from the vertices `from`; not if sizing_gradation <= 1.
     void grade_sizing(const std::set<size_t>& from);
 
-    /// Gives the tets of O that are not in I the output tags; their number.
+    /// Gives the tets of O that are not in I the output tags of their entry of offsets, that of the
+    /// input in their piece of O; their number.
     size_t tag_output();
     /// The debug frame: every tet, and the faces, edges and vertices that are forbidden, or of O
     /// and on no tet of O, with their labels, permissions and features.
@@ -457,14 +462,17 @@ private:
     const double m_l; // the smallest target length
     const Rational m_l_exact;
     const grow_exact::CutParams m_cp; // delta, tau, max_tol and tau', exact
-    const std::set<int64_t> m_out_ids; // the output tags
 
     // ---- f
 
-    /// The exact distance to I, in doubles.
-    const std::shared_ptr<const ExactBandIntegral>& m_exact_distance;
+    /// The exact distance to I, in doubles: the least of these. With several entries of offsets one
+    /// per connected part of I: the one over all of I leaves out segments if it has triangles.
+    std::vector<std::shared_ptr<const ExactBandIntegral>> m_exact_distances;
     /// I at the start, with the forbidden set's level set once that is added: f, exact without one.
     grow_exact::InputComplex m_I0;
+    /// Per entry of offsets its group (entry_groups()); a vertex of I has its group in
+    /// VertexExtra::offset.
+    const std::vector<size_t> m_group;
     /// f_at()'s answers, an exact distance each; a deque: growing it keeps references valid.
     std::deque<VertexF> m_f_memo;
     /// The same by position, for the positions stored as doubles.
@@ -473,8 +481,8 @@ private:
 
     // ---- the permission
 
-    bool m_self_touch = false; // O may touch itself
-    std::set<std::string> m_forbid_names; // the forbidden features
+    const bool m_self_touch; // O may touch itself
+    const std::set<std::string> m_forbid_names; // the forbidden features
     TrackedFeatures m_tfs; // the features met so far
     std::vector<char> m_forbidden; // per feature
     /// has_forbidden_face()'s answers, by the tet's sorted vertices, as long as those of m_tfs.
