@@ -152,7 +152,8 @@ private:
     /// Sweeps while they lower the number of front edges past max_tol; some can be left.
     void max_tol_cuts();
 
-    /// A triangle not in O with no beyond vertex.
+    /// A triangle not in O with no beyond vertex, or a forbidden one with an inside vertex: no cut
+    /// at the level set shows that part of it.
     bool open_cell(size_t f);
     /// Whether triangle f, not in O, is forbidden or has a forbidden face; with a forbidden set,
     /// one with a beyond vertex only if it is forbidden itself.
@@ -269,8 +270,8 @@ private:
     /// The largest f - delta on edge e, up to farthest_point_accuracy, and where.
     std::pair<double, double> farthest_point(const E2& e);
     size_t cut_edge(const E2& e);
-    /// Cuts the edges of the triangles at s by the root and rise rules, until none applies; whether
-    /// it cut any.
+    /// Cuts the edges of the allowed triangles at s by the root and rise rules, until none applies;
+    /// whether it cut any.
     bool cut_star(size_t s);
 
     /// The start cuts, before a pass from I; they stay if it is undone. An edge with a point beyond

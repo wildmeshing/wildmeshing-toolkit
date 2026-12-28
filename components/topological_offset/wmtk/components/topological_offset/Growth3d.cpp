@@ -809,6 +809,10 @@ bool Growth3d::open_cell(const size_t t)
 {
     if (inO_t(t)) return false;
     const T4 q = m_mesh.oriented_tet_vids(t);
+    if (!allowed_t(t) && std::any_of(q.begin(), q.end(), [&](const size_t v) {
+            return f_at(v).side == grow_exact::Side::Inside;
+        }))
+        return true;
     return std::none_of(q.begin(), q.end(), [&](const size_t v) { return beyond(v); });
 }
 
@@ -862,6 +866,7 @@ GapKind Growth3d::gap_kind(const size_t t0)
 
 bool Growth3d::unreachable(const size_t v)
 {
+    if (beyond(v)) return false; // O can give up the tets at it
     const std::vector<size_t>& ts = m_mesh.get_one_ring_tids_for_vertex(v);
     if (std::none_of(ts.begin(), ts.end(), [&](const size_t t) {
             return open_cell(t) && gap_kind(t) != GapKind::Fillable;

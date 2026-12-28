@@ -700,6 +700,10 @@ bool Growth2d::open_cell(const size_t f)
 {
     if (inO_f(f)) return false;
     const F3 q = m_mesh.oriented_tri_vids(f);
+    if (!allowed_f(f) && std::any_of(q.begin(), q.end(), [&](const size_t v) {
+            return f_at(v).side == grow_exact::Side::Inside;
+        }))
+        return true;
     return std::none_of(q.begin(), q.end(), [&](const size_t v) { return beyond(v); });
 }
 
@@ -770,6 +774,7 @@ GapKind Growth2d::gap_kind(const size_t f0)
 
 bool Growth2d::unreachable(const size_t v)
 {
+    if (beyond(v)) return false; // O can give up the triangles at it
     const std::vector<size_t> fs = fids_at(v);
     if (std::none_of(fs.begin(), fs.end(), [&](const size_t f) {
             return open_cell(f) && gap_kind(f) != GapKind::Fillable;

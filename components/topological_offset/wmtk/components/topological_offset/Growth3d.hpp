@@ -49,12 +49,14 @@ namespace wmtk::components::topological_offset {
 ///    undone pass, when O is I, only split and swap.
 ///
 /// The offset growth operation at a front vertex s:
-/// - The pre-condition: no allowed simplex of St(s), smaller than l excepted, has a face forbidden
-///   relative to s, that is, no gap cut is due. Where one is, it splits the edges between s and
-///   that face, and s waits (queue 2).
+/// - The pre-condition: no allowed simplex of St(s) on an allowed tet, smaller than l excepted, has
+///   a face forbidden relative to s, that is, no gap cut is due. Where one is, it splits the edges
+///   between s and that face, and s waits (queue 2).
 /// - The cuts: a root cut where an edge crosses the level set, a rise cut where an edge or a
 ///   triangle without a beyond vertex has a point farther than delta + max_tol. A dip cut (nearer
 ///   than delta - max_tol) is made by max_tol_cuts() only: beside an advancing front it folds it.
+///   Only the allowed tets at s ask for cuts: the claim reads no other tet, and a split changes only
+///   the tets at its edge or triangle.
 /// - The claim: every allowed tet at s without a beyond vertex joins O. If s is beyond, O gives up
 ///   the tets at s instead. Either is made in full, and only if O keeps its topology (relabel()).
 ///
@@ -228,7 +230,8 @@ private:
     /// Sweeps while they lower the number of front simplices past max_tol; some can be left.
     void max_tol_cuts();
 
-    /// A tet not in O with no beyond vertex.
+    /// A tet not in O with no beyond vertex, or a forbidden one with an inside vertex: no cut at the
+    /// level set shows that part of it.
     bool open_cell(size_t t);
     /// Whether tet t, not in O, is forbidden or has a forbidden face; with a forbidden set, one
     /// with a beyond vertex only if it is forbidden itself.
@@ -387,7 +390,7 @@ private:
     Rational cut_at(const E2& e);
     size_t cut_edge(const E2& e);
     size_t cut_triangle(const F3& f);
-    /// Cuts the edges and triangles of the tets at s by the root and rise rules, until none
+    /// Cuts the edges and triangles of the allowed tets at s by the root and rise rules, until none
     /// applies; whether it cut any.
     bool cut_star(size_t s);
 
@@ -415,6 +418,9 @@ private:
     bool touched(size_t s, size_t t);
     /// Whether tet t at s is allowed with all its faces.
     bool claimable(size_t s, size_t t);
+    /// Whether the simplex with the vertices x is on a tet that O may claim.
+    template <size_t N>
+    bool on_allowed_tet(const std::array<size_t, N>& x);
     /// Whether the permission of a simplex with the vertices x counts: always without a forbidden
     /// set; with one, only if it has no beyond vertex and is on an allowed tet, as O claims no
     /// other.

@@ -116,6 +116,7 @@ bool Growth2d::cut_star(const size_t s)
     for (int pass = 0; pass < max_cut_passes; ++pass) {
         std::vector<E2> es;
         for (const size_t f : fids_at(s)) {
+            if (!allowed_f(f)) continue;
             for (const E2& e : edges_of(sorted_tri(f)))
                 if (edge_rule(e, false) != CutRule::None) es.push_back(e);
         }
@@ -286,11 +287,11 @@ bool Growth2d::large(const size_t f)
     return grow_exact::size_sign(x, m_l_exact) >= 0;
 }
 
-// It counts the allowed simplices of St(s) that have a face forbidden relative to s and are not
-// smaller than l: a triangle's size is the diameter of its inscribed circle; an edge is smaller
-// than l if every triangle at it is. For one with such a face through s, every edge (s, w) of it is
-// split; for any other, the edges (s, w) to that face, and its edge off s if that is allowed and
-// has a forbidden end.
+// It counts the allowed simplices of St(s) that are on an allowed triangle, have a face forbidden
+// relative to s and are not smaller than l: a triangle's size is the diameter of its inscribed
+// circle; an edge is smaller than l if every triangle at it is. For one with such a face through s,
+// every edge (s, w) of it is split; for any other, the edges (s, w) to that face, and its edge off
+// s if that is allowed and has a forbidden end.
 GapCut Growth2d::gap_cut_due(const size_t s)
 {
     GapCut g;
@@ -298,7 +299,9 @@ GapCut Growth2d::gap_cut_due(const size_t s)
     for (const size_t x : link(s)) { // the edges (s, x)
         if (!(through_s || forbidden_v(s, x)) || forbidden_e(s, {{s, x}})) continue;
         const std::vector<size_t> fs = fids_at(E2{{s, x}});
-        if (std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return large(f); })) continue;
+        if (std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return large(f); }) ||
+            std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return allowed_f(f); }))
+            continue;
         ++g.n;
         g.w.insert(x);
     }

@@ -117,7 +117,7 @@ void Growth3d::read_ahead(const std::vector<size_t>& ts)
     std::vector<F3> fs;
     for (const size_t t : ts) {
         const T4 q = sorted_tet(t);
-        if (m_not_cut_memo.count(ids_of(q))) continue;
+        if (!allowed_t(t) || m_not_cut_memo.count(ids_of(q))) continue;
         for (const E2& e : edges_of_tet(q)) es.push_back(e);
         for (const F3& f : faces_of(q)) fs.push_back(f);
     }
@@ -240,7 +240,7 @@ bool Growth3d::cut_star(const size_t s)
         std::vector<F3> fs;
         for (const size_t t : tids_at(s)) {
             const T4 q = sorted_tet(t), ids = ids_of(q);
-            if (m_not_cut_memo.count(ids)) continue;
+            if (!allowed_t(t) || m_not_cut_memo.count(ids)) continue;
             const size_t n = es.size() + fs.size();
             for (const E2& e : edges_of_tet(q))
                 if (edge_rule(e, false) != CutRule::None) es.push_back(e);
@@ -423,10 +423,8 @@ bool Growth3d::claimable(const size_t s, const size_t t)
 }
 
 template <size_t N>
-bool Growth3d::permission_counts(const std::array<size_t, N>& x)
+bool Growth3d::on_allowed_tet(const std::array<size_t, N>& x)
 {
-    if (!m_I0.has_forbidden()) return true;
-    if (std::any_of(x.begin(), x.end(), [&](const size_t v) { return beyond(v); })) return false;
     const std::vector<size_t>& ts = m_mesh.get_one_ring_tids_for_vertex(x[0]);
     return std::any_of(ts.begin(), ts.end(), [&](const size_t t) {
         const T4 q = sorted_tet(t);
@@ -434,6 +432,14 @@ bool Growth3d::permission_counts(const std::array<size_t, N>& x)
                    return std::find(q.begin(), q.end(), v) != q.end();
                });
     });
+}
+
+template <size_t N>
+bool Growth3d::permission_counts(const std::array<size_t, N>& x)
+{
+    if (!m_I0.has_forbidden()) return true;
+    return std::none_of(x.begin(), x.end(), [&](const size_t v) { return beyond(v); }) &&
+           on_allowed_tet(x);
 }
 
 bool Growth3d::forbidden_v(const size_t s, const size_t v)
@@ -462,11 +468,11 @@ bool Growth3d::large(const size_t t)
     return it->second;
 }
 
-// It counts the allowed simplices of St(s) that have a face forbidden relative to s and are not
-// smaller than l: a tet's size is the diameter of its inscribed ball; a lower simplex is smaller
-// than l if every tet at it is. For one with such a face through s, every edge (s, w) of it is
-// split; for any other, the edges (s, w) to that face, and its edges off s that are allowed and
-// have a forbidden end.
+// It counts the allowed simplices of St(s) that are on an allowed tet, have a face forbidden
+// relative to s and are not smaller than l: a tet's size is the diameter of its inscribed ball; a
+// lower simplex is smaller than l if every tet at it is. For one with such a face through s, every
+// edge (s, w) of it is split; for any other, the edges (s, w) to that face, and its edges off s
+// that are allowed and have a forbidden end.
 GapCut Growth3d::gap_cut_due(const size_t s)
 {
     const std::vector<size_t>& ts = m_mesh.get_one_ring_tids_for_vertex(s);
@@ -517,7 +523,7 @@ GapCut Growth3d::gap_cut_due(const size_t s)
     const bool through_s = forbidden_v(s, s);
     for (const size_t x : vs) { // the edges (s, x)
         const InLink& fx = at_v(x);
-        if (fx.sx || !(through_s || fx.x) || !fx.large) continue;
+        if (fx.sx || !(through_s || fx.x) || !fx.large || !on_allowed_tet(E2{{s, x}})) continue;
         ++g.n;
         g.w.insert(x);
     }
@@ -525,7 +531,9 @@ GapCut Growth3d::gap_cut_due(const size_t s)
         const auto [x, y] = e;
         const InLink &fx = at_v(x), &fy = at_v(y), &fe = at_e(e);
         const bool through = through_s || fx.sx || fy.sx;
-        if (fe.sx || !(through || fx.x || fy.x || fe.x) || !fe.large) continue;
+        if (fe.sx || !(through || fx.x || fy.x || fe.x) || !fe.large ||
+            !on_allowed_tet(F3{{s, x, y}}))
+            continue;
         ++g.n;
         if (through || fx.x || fe.x) g.w.insert(x);
         if (through || fy.x || fe.x) g.w.insert(y);

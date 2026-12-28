@@ -9706,7 +9706,18 @@ void check_growth_several_offsets(const Mesh& mesh, const Cells& cells, const Ne
              nlohmann::json::array({nlohmann::json::array({tag, "region b", "forbid"})})}};
     };
     const MeshData fresh = run("new", {}), carved = run("ambient", {});
-    CHECK(cells(fresh, "b").size() < cells(run("new", forbid_b("new")), "b").size());
+    // the volume (area) of b, up to the same factor
+    const auto size_of_b = [&](const MeshData& x) {
+        double size = 0;
+        for (const auto& c : cells(x, "b")) {
+            Eigen::MatrixXd M(c[0].size(), c[0].size());
+            for (Eigen::Index i = 0; i < M.rows(); ++i)
+                for (Eigen::Index k = 0; k < M.cols(); ++k) M(i, k) = c[k + 1][i] - c[0][i];
+            size += std::abs(M.determinant());
+        }
+        return size;
+    };
+    CHECK(size_of_b(fresh) < size_of_b(run("new", forbid_b("new"))));
     CHECK(cells(carved, "b") == cells(fresh, "b"));
     CHECK(cells(carved, "ambient") == with(cells(fresh, "ambient"), cells(fresh, "new")));
     const MeshData beside = run("new", forbid_b("new")), joined = run("b", forbid_b("b"));
