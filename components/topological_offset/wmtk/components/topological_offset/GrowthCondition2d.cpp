@@ -161,7 +161,7 @@ bool Growth2d::allowed_vertex(const size_t v)
 // Forbidding governs claims only: an operation claims only simplices of D(s), every face
 // allowed; I may hold forbidden simplices. Whether claimed triangle fid (label 2) has a face, a
 // vertex included, that the tags forbid (allowed_*(), not the self-touch clause, which is
-// relative to s). The remeshing keeps the same rule (the (C) check), and the log counts them.
+// relative to s). The remeshing keeps the same rule (the (C) check).
 bool Growth2d::claimed_forbidden(const size_t fid)
 {
     if (m_mesh.m_face_extra[fid].label != 2) return false;
@@ -171,13 +171,6 @@ bool Growth2d::claimed_forbidden(const size_t fid)
         if (!allowed_edge(t[j], t[(j + 1) % 3]) || !allowed_vertex(t[j])) return true;
     }
     return false;
-}
-
-size_t Growth2d::forbidden_in_O()
-{
-    size_t n = 0;
-    for (const size_t fid : all_fids()) n += claimed_forbidden(fid) ? 1 : 0;
-    return n;
 }
 
 Growth2d::Link Growth2d::link_of(const size_t s)
@@ -400,39 +393,23 @@ Growth2d::state_after(const size_t s, const std::vector<size_t>& T, const bool c
 }
 
 // The operation at s that claims or gives up the triangles T, in full or not at all: true if it
-// is made, with o the state after it (o is empty before: the labels as they are). Counts into
-// side j of st (0 claim, 1 give-up): refused by the manifold rule (links) at s, by the manifold
-// rule at another vertex of C only, by the meeting set only (tested only when O may not touch
-// itself).
+// is made, with o the state after it. The manifold rule reads only the state after the operation,
+// so it is the same for claims and give-ups; the meeting set is taken in the smaller state, and
+// only when O may not touch itself.
 bool Growth2d::pre_condition(
     const size_t s,
     const std::vector<size_t>& T,
     const bool claim,
     const bool self,
-    TakeStats& st,
     LabelState& o)
 {
-    const size_t j = claim ? 0 : 1;
-    auto& c = st.refusals[j];
-    ++c[0];
-    const LabelState after = state_after(s, T, claim);
-    // The manifold rule reads only the state after the operation, so it is the same for claims and
-    // give-ups; the meeting set is taken in the smaller state.
-    const auto refused = [&]() -> size_t {
-        if (!links_ok(after, s)) return 2;
-        std::set<size_t> vs;
-        for (const size_t f : T)
-            for (const size_t u : m_mesh.oriented_tri_vids(f))
-                if (u != s) vs.insert(u);
-        for (const size_t v : vs)
-            if (!links_ok(after, v)) return 3;
-        return !self && !meeting_set_ok(T, claim ? LabelState() : after) ? 4 : 0;
-    };
-    const size_t w = refused();
-    ++c[w == 0 ? 1 : w];
-    if (w != 0) return false;
-    o = after;
-    return true;
+    o = state_after(s, T, claim);
+    std::set<size_t> vs{s};
+    for (const size_t f : T)
+        for (const size_t u : m_mesh.oriented_tri_vids(f)) vs.insert(u);
+    for (const size_t v : vs)
+        if (!links_ok(o, v)) return false;
+    return self || meeting_set_ok(T, claim ? LabelState() : o);
 }
 
 // R3 reads the stored state. Where 2D differs from 3D: no stored vertex order to set here
@@ -440,38 +417,6 @@ bool Growth2d::pre_condition(
 // (TriMesh::get_order_of_vertex()).
 void Growth2d::check_input()
 {
-    { // log only: I that is not triangles with their faces and points
-        // Edges of I in no triangle of I; vertices of I in an edge of I but in no triangle of I;
-        // vertices of O at the start where the manifold rule (links) fails. The rule decides on
-        // these as written (no special case).
-        size_t i_e = 0, i_v = 0, r2_bad = 0;
-        for (const auto& [a, b] : all_edges()) {
-            if (m_mesh.m_edge_extra[eid_of(a, b)].label != 1) continue;
-            bool in_t = false;
-            for (const size_t f : m_mesh.get_incident_fids_for_edge(a, b))
-                in_t = in_t || m_mesh.m_face_extra[f].label == 1;
-            i_e += !in_t;
-        }
-        for (const Tuple& tv : m_mesh.get_vertices()) {
-            const size_t v = tv.vid(m_mesh);
-            if (m_mesh.m_vertex_extra[v].label == 1) {
-                bool in_t = false, in_e = false;
-                for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(v))
-                    in_t = in_t || m_mesh.m_face_extra[f].label == 1;
-                for (const size_t y : link(v))
-                    in_e = in_e || m_mesh.m_edge_extra[eid_of(v, y)].label == 1;
-                i_v += in_e && !in_t;
-            }
-            r2_bad += inO_v(v) && !links_ok(LabelState(), v);
-        }
-        logger().info(
-            "\t[grow] LINKS setup: edges of I in no triangle of I {}, vertices of I in an edge of "
-            "I and in no triangle of I {}; vertices of O at the start where the manifold rule "
-            "(links) fails {}",
-            i_e,
-            i_v,
-            r2_bad);
-    }
     // The outside of the domain is forbidden, and the rules at a vertex of I_{<k} are stated for a
     // vertex off dOmega only: the run stops where I_{<k} has a vertex on dOmega.
     for (const Tuple& t : m_mesh.get_vertices()) {

@@ -13,7 +13,7 @@
 
 namespace wmtk::components::topological_offset {
 
-bool Growth2d::positively_oriented(const int r, const size_t b)
+bool Growth2d::positively_oriented()
 {
     std::set<size_t> fids;
     for (size_t v = m_oriented_from; v < m_mesh.vert_capacity(); ++v) {
@@ -29,10 +29,9 @@ bool Growth2d::positively_oriented(const int r, const size_t b)
     if (nx == 0) return true;
     const auto vs = m_mesh.oriented_tri_vids(ex);
     logger().error(
-        "\t[grow] round {} batch {}: triangles not positively oriented: {} (e.g. face {}: "
+        "\t[grow] round {}: triangles not positively oriented: {} (e.g. face {}: "
         "({:.17g}, {:.17g}), ({:.17g}, {:.17g}), ({:.17g}, {:.17g})); the run stops",
-        r,
-        b,
+        m_round,
         nx,
         ex,
         P(vs[0]).x(),
@@ -44,13 +43,8 @@ bool Growth2d::positively_oriented(const int r, const size_t b)
     return false;
 }
 
-bool Growth2d::take(
-    const size_t s,
-    TakeStats& st,
-    const TakeMode mode,
-    std::vector<size_t>& claimed_vs)
+bool Growth2d::take(const size_t s, const TakeMode mode, std::vector<size_t>& claimed_vs)
 {
-    const auto within = [&](const size_t v) { return !beyond(v); };
     // The permission for this operation: a simplex is forbidden if its tags forbid it, or if O may
     // not touch itself and the simplex is in O but not in Cl St_O(s); everything else is allowed.
     // Cl St_O(s) holds its faces: else the far ends of s's own edges of O would be forbidden, and s
@@ -82,13 +76,10 @@ bool Growth2d::take(
     const auto ds_e = [&](const size_t a, const size_t b) {
         return !forb_e(a, b) && !forb_v(a) && !forb_v(b);
     };
-    const SetDef Ds{
-        [&](const size_t v) { return !forb_v(v); },
-        ds_e,
-        [&](const size_t f) {
-            const auto vs = m_mesh.oriented_tri_vids(f);
-            return !forb_f(f) && ds_e(vs[0], vs[1]) && ds_e(vs[1], vs[2]) && ds_e(vs[0], vs[2]);
-        }};
+    const auto ds_f = [&](const size_t f) {
+        const auto vs = m_mesh.oriented_tri_vids(f);
+        return !forb_f(f) && ds_e(vs[0], vs[1]) && ds_e(vs[1], vs[2]) && ds_e(vs[0], vs[2]);
+    };
     // The pre-condition at s: every allowed simplex of St(s) has all its faces allowed; with the
     // guard l > 0, every breaking simplex of St(s) is smaller than l (a d-simplex's size: its
     // inscribed ball's diameter; a lower one is smaller when every d-simplex at it is). It serves
@@ -167,178 +158,48 @@ bool Growth2d::take(
         if (br.n > 0 && mode == TAKE_NO_SPLIT) return false;
         if (br.n > 0) {
             const Rational half(0.5);
-            m_dump_why = "gap";
             for (const size_t w : br.ws) split_mid(s, w, half);
             for (const auto& [a, b] : br.opp) split_mid(a, b, half);
-            ++st.passes;
-            st.split_e += br.ws.size() + br.opp.size();
         }
         if (mode == TAKE_GAP) return br.n > 0;
     }
     // One gap cut if the pre-condition still fails, then the operation if it holds.
-    const size_t left = breaking().n;
-    st.left += left;
-    if (mode == TAKE_RESTORED && left > 0) {
-        ++st.no_take;
-        return true;
-    }
-    // the cut rules at s (cut_star())
-    const size_t n = cut_star(s);
-    st.rule_cuts += n;
-    // Every new simplex takes the permission of the open simplex it lies in, so a cut leaves the
-    // pre-condition as it was at s.
-    const size_t after = n > 0 && left == 0 ? breaking().n : 0;
-    if (after > 0)
+    if (mode == TAKE_RESTORED && breaking().n > 0) return true;
+    // The cut rules at s. Every new simplex takes the permission of the open simplex it lies in, so
+    // a cut leaves the pre-condition as it was at s.
+    if (cut_star(s) && breaking().n > 0)
         log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: the cut rules at {} left {} breaking simplices not "
-            "smaller than l, where the pre-condition held before the cuts",
-            s,
-            after);
-    // The claim: every simplex of St(s) in D(s) and not in O, with every vertex at f <= delta, with
-    // its faces not in O; no join test. Without self-touch such a claim meets O only in Cl St_O(s)
-    // and is a cone from s, so O's topology cannot change.
-    std::set<std::vector<size_t>> C;
-    const auto in_OC = [&](const std::vector<size_t>& t) {
-        if (C.count(t)) return true;
-        if (t.size() == 1) return inO_v(t[0]);
-        if (t.size() == 2) return inO_e(t[0], t[1]);
-        return inO_f(fid_of(t[0], t[1], t[2]));
+            "EXPERIMENTAL_t_ops_grow: the cut rules at {} left a breaking simplex not smaller than "
+            "l, where the pre-condition held before the cuts",
+            s);
+    // The operation, in full or not at all. The claim: every triangle at s in D(s) and not in O
+    // with no beyond vertex, with its faces not in O. Purity: nothing below a triangle is claimed
+    // alone. Without self-touch such a claim meets O only in Cl St_O(s) and is a cone from s, so
+    // O's topology cannot change. The give-up, if s is beyond: every triangle at s in D(s) and in O
+    // but not in I, with the simplices of O at s and on Lk(s) that no triangle of O then contains.
+    const bool claim = !beyond(s);
+    std::vector<size_t> T;
+    for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(s)) {
+        const auto vs = m_mesh.oriented_tri_vids(f);
+        const bool changes =
+            claim
+                ? !inO_f(f) &&
+                      std::none_of(vs.begin(), vs.end(), [&](const size_t v) { return beyond(v); })
+                : inO_f(f) && m_mesh.m_face_extra[f].label != 1;
+        if (changes && ds_f(f)) T.push_back(f);
+    }
+    LabelState after;
+    if (T.empty() || !pre_condition(s, T, claim, self, after)) return true;
+    // The writes are exactly the tested state.
+    const auto write = [&](const LabelState& o, const bool on) {
+        for (const size_t f : on ? o.f_on : o.f_off) m_mesh.m_face_extra[f].label = on ? 2 : 0;
+        for (const LinkEdge& e : on ? o.e_on : o.e_off)
+            m_mesh.m_edge_extra[eid_of(e[0], e[1])].label = on ? 2 : 0;
+        for (const size_t v : on ? o.v_on : o.v_off) m_mesh.m_vertex_extra[v].label = on ? 2 : 0;
     };
-    const auto in_any = [&](const std::vector<size_t>& t) {
-        if (t.size() == 1) return inO_v(t[0]);
-        if (t.size() == 2) return inO_e(t[0], t[1]);
-        return inO_f(fid_of(t[0], t[1], t[2]));
-    };
-    const auto allowed_s = [&](const std::vector<size_t>& t) {
-        if (t.size() == 1) return allowed_vertex(t[0]);
-        if (t.size() == 2) return allowed_edge(t[0], t[1]);
-        return allowed_face(fid_of(t[0], t[1], t[2]));
-    };
-    const auto claim = [&](const std::vector<size_t>& sigma) {
-        C.insert(sigma);
-        std::vector<std::vector<size_t>> faces;
-        for (const size_t v : sigma) faces.push_back({v});
-        if (sigma.size() == 3) {
-            faces.push_back({sigma[0], sigma[1]});
-            faces.push_back({sigma[1], sigma[2]});
-            faces.push_back({sigma[0], sigma[2]});
-        }
-        for (const auto& f : faces) {
-            if (!in_OC(f) && allowed_s(f) && !in_any(f)) C.insert(f);
-        }
-    };
-    // A simplex of D(s) is claimed on its own only where its tracked feature has its dimension (a
-    // triangle, an edge of a curve); any other joins only as a face of a claimed one, and a vertex
-    // never alone (a point joins with the edge or triangle reaching it), so each claim is a cone
-    // from s. Why: else edges inside a region were claimed alone beside triangles left out of D(s).
-    std::vector<std::vector<size_t>> purity_dropped; // purity: curve edges not claimed
-    if (within(s)) {
-        std::vector<std::vector<size_t>> cand;
-        for (const size_t x : link(s)) {
-            if (!inO_e(s, x) && ds_e(s, x) && within(x) &&
-                m_tfs.dims[size_t(feature_e(s, x))] == 1) {
-                // Rule 1 (purity): nothing below a triangle is claimed alone
-                purity_dropped.push_back({std::min(s, x), std::max(s, x)});
-                continue;
-            }
-        }
-        std::vector<std::vector<size_t>> tris;
-        for (const size_t fid : std::vector<size_t>(m_mesh.get_one_ring_fids_for_vertex(s))) {
-            if (inO_f(fid) || !Ds.f(fid)) continue;
-            const auto vs = m_mesh.oriented_tri_vids(fid);
-            if (!(within(vs[0]) && within(vs[1]) && within(vs[2]))) continue;
-            std::vector<size_t> t{vs[0], vs[1], vs[2]};
-            std::sort(t.begin(), t.end());
-            tris.push_back(t);
-        }
-        std::sort(tris.begin(), tris.end());
-        cand.insert(cand.end(), tris.begin(), tris.end());
-        for (const auto& sigma : cand) claim(sigma);
-    }
-    // Purity, log only: of the dropped curve edges, those no claimed triangle brings in as a face,
-    // and the far vertex each would have brought in.
-    for (const auto& e : purity_dropped) {
-        if (C.count(e)) continue;
-        ++st.purity_drop_e;
-        const size_t x = e[0] == s ? e[1] : e[0];
-        const std::vector<size_t> xv{x};
-        if (!in_OC(xv) && allowed_s(xv) && !in_any(xv)) ++st.purity_drop_v;
-    }
-    // The manifold rule and the meeting set on the claim (links_ok()); C is exactly the tested
-    // state: the triangles made and their faces not in O. claimed: the triangles to claim;
-    // claimed_state: the tested state after.
-    std::vector<size_t> claimed;
-    LabelState claimed_state;
-    for (const auto& t : C)
-        if (t.size() == 3) claimed.push_back(fid_of(t[0], t[1], t[2]));
-    if (!claimed.empty()) {
-        if (!pre_condition(s, claimed, true, self, st, claimed_state))
-            dump_operation("claim-refused");
-        std::set<std::vector<size_t>> C2;
-        for (const size_t f : claimed_state.f_on) {
-            const auto vs = m_mesh.oriented_tri_vids(f);
-            std::vector<size_t> t{vs[0], vs[1], vs[2]};
-            std::sort(t.begin(), t.end());
-            C2.insert(t);
-        }
-        for (const LinkEdge& e : claimed_state.e_on) C2.insert({e[0], e[1]});
-        for (const size_t v : claimed_state.v_on) C2.insert({v});
-        C.swap(C2);
-    }
-    // Give up, if s is beyond and it is allowed and passes the manifold rule: every triangle of O
-    // at s that is not in I, after the cuts above, in full or not at all. The writes are exactly
-    // the tested state (state_after()): the triangles, and the simplices of O at s and on Lk(s)
-    // that no triangle of O then contains, leave O.
-    if (!within(s)) {
-        std::vector<size_t> gv;
-        for (const size_t fid : m_mesh.get_one_ring_fids_for_vertex(s))
-            if (inO_f(fid) && m_mesh.m_face_extra[fid].label != 1 && Ds.f(fid)) gv.push_back(fid);
-        if (gv.empty()) {
-            ++st.n_nothing;
-            return true;
-        }
-        LabelState gv_o;
-        if (!pre_condition(s, gv, false, self, st, gv_o)) {
-            dump_operation("give-up-refused");
-            ++st.n_nothing;
-            return true;
-        }
-        for (const size_t f : gv_o.f_off) m_mesh.m_face_extra[f].label = 0;
-        for (const LinkEdge& e : gv_o.e_off) m_mesh.m_edge_extra[eid_of(e[0], e[1])].label = 0;
-        for (const size_t v : gv_o.v_off) m_mesh.m_vertex_extra[v].label = 0;
-        ++st.releases;
-        dump_operation("give-up");
-        claimed_vs = link(s);
-        claimed_vs.push_back(s);
-        return true;
-    }
-    for (const auto& t : C) {
-        const bool inD = t.size() == 1   ? Ds.v(t[0])
-                         : t.size() == 2 ? ds_e(t[0], t[1])
-                                         : Ds.f(fid_of(t[0], t[1], t[2]));
-        if (!inD) ++st.outside_D;
-    }
-    if (C.empty()) {
-        ++st.n_nothing;
-        return true;
-    }
-    for (const auto& t : C) {
-        if (t.size() == 1) {
-            if (inO_v(t[0])) ++m_claimed_twice;
-            m_mesh.m_vertex_extra[t[0]].label = 2;
-        } else if (t.size() == 2) {
-            if (inO_e(t[0], t[1])) ++m_claimed_twice;
-            m_mesh.m_edge_extra[eid_of(t[0], t[1])].label = 2;
-        } else {
-            const size_t fid = fid_of(t[0], t[1], t[2]);
-            if (inO_f(fid)) ++m_claimed_twice;
-            m_mesh.m_face_extra[fid].label = 2;
-        }
-    }
-    ++st.n_claimed;
-    st.simplices += C.size();
-    dump_operation("claim");
-    for (const auto& t : C) claimed_vs.insert(claimed_vs.end(), t.begin(), t.end());
+    write(after, false);
+    write(after, true);
+    claimed_vs.push_back(s);
     return true;
 }
 

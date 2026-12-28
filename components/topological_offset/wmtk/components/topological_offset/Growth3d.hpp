@@ -6,9 +6,7 @@
 #include "TrackedFeatures.hpp"
 
 #include <array>
-#include <chrono>
 #include <deque>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -132,45 +130,6 @@ private:
     // instantiation).
     SlotPool<TetMesh::VertexConnectivity>& vertex_connectivity();
     SlotPool<TetMesh::TetrahedronConnectivity>& cell_connectivity();
-    // Topology of a set of simplices that need not be closed, by its order complex: components and
-    // Euler characteristic chi = sum of g(s), g(s) = 1 - sum of g over the proper faces of s in the
-    // set. In 3D these fix only b2 - b1, so for a closed set b2 is read too (Alexander duality: the
-    // components of the box minus the set that reach no boundary point outside it) and
-    // b1 = b0 + b2 - chi.
-    struct Topo
-    {
-        size_t b0 = 0;
-        int64_t chi = 0, b1 = -1, b2 = -1; // b1, b2 = -1: the set is not closed
-        bool operator==(const Topo& o) const
-        {
-            return b0 == o.b0 && chi == o.chi && b1 == o.b1 && b2 == o.b2;
-        }
-    };
-    // A take's counts. As 2D's.
-    struct TakeStats
-    {
-        size_t n_claimed = 0, n_nothing = 0, simplices = 0;
-        size_t passes = 0, split_e = 0;
-        size_t left = 0;
-        size_t cuts = 0, outside_D = 0;
-        size_t no_take = 0;
-        // give-ups made
-        size_t releases = 0;
-        size_t splits() const { return split_e + cuts; }
-        void add(const TakeStats& o)
-        {
-            n_claimed += o.n_claimed;
-            n_nothing += o.n_nothing;
-            simplices += o.simplices;
-            passes += o.passes;
-            split_e += o.split_e;
-            left += o.left;
-            cuts += o.cuts;
-            outside_D += o.outside_D;
-            no_take += o.no_take;
-            releases += o.releases;
-        }
-    };
     // O as the operation would leave it: an overlay of the changed labels on the current ones; the
     // pre-condition reads both, nothing is written before it decides, and the write applies the
     // tested overlay. An operation is made only if O stays pure, the manifold rule holds at every
@@ -183,23 +142,12 @@ private:
         std::map<E2, int> e; // sorted edge -> label
         std::map<size_t, int> v; // vertex -> label
     };
-    // The operation at s that claims or gives up the tets T, in full or not at all: why 0 made
-    // (after: the state after it), 1 refused by the manifold rule at s, 2 by the manifold rule at
-    // another vertex of C only, 3 by the meeting set. edge: the manifold rule refused at an edge
-    // with both ends in I_{<k} (why 2).
+    // The operation at s that claims or gives up the tets T, in full or not at all: whether the
+    // manifold rule and the meeting set allow it, and the state after it.
     struct PreConditionResult
     {
-        int why = 0;
-        bool edge = false;
-        std::array<long, 3> betti{{0, 0, 0}};
+        bool holds = false;
         LabelState after;
-    };
-    // A round's cut counts, for the log.
-    struct CutCounts
-    {
-        std::array<size_t, 6> split{}; // by rule
-        size_t tracked = 0, box = 0; // splits of tracked, bounding-box triangles
-        size_t pass_max = 0; // the largest number of passes of a take
     };
     // The rise's (hi) or the dip's (!hi) cut of edge e, t from e[0], none if the rule does not
     // apply. It depends on the ends' positions alone, so it is kept with their ids (vf()).
@@ -250,67 +198,18 @@ private:
     {
         SubKept o, i;
     };
-    struct RemeshStats
-    {
-        size_t splits = 0, collapses = 0, short_left = 0, swaps = 0, face_swaps = 0;
-        // The collapse pass's refusals by the loop's rules (the collapse hooks count them): O (a
-        // vertex of O on no edge of O; off O's substructure, of order 3 in it, or where it is not
-        // straight; a new front face off the tolerance; O's link condition), the same for I (c_i),
-        // the level set (b newly on the front off it), a new flat tet. The engine counts its own.
-        size_t c_o_alone = 0, c_off_o = 0, c_o_branch = 0, c_o_bend = 0, c_band = 0, c_o_link = 0,
-               c_i = 0, c_join = 0, c_flat = 0;
-        // The rule on the front (m_t_ops_grow_collapse_vertex), per try, as 2D's: collapses
-        // removing a front vertex along an edge of no front face at it (c_front), refused by (a),
-        // by (b), admitted by both; smoothing moves of a front vertex refused by the rule on f, by
-        // (a), by (b) (R3d).
-        size_t c_front = 0, c_env_a = 0, c_env_b = 0, c_env_ok = 0, d_env_f = 0, d_env_a = 0,
-               d_env_b = 0;
-        // Swap refusals by the swap hook: an edge off a tracked surface of stored order other than
-        // 0 or on the box, or between tracked triangles of unlike tags; in O's substructure (every
-        // front face is); in I's (s_i). The quality swaps also count the engine's refusals.
-        size_t s_tracked = 0, s_o = 0, s_i = 0;
-        size_t c_after = 0; // front vertices where the pre-condition fails after R3
-        // Tracked curve edges and surface faces, the wall left out, after the remeshing, and per
-        // feature those the engine's collapse test does not read (a curve edge with no engine tags,
-        // a surface face without stored tracking or an envelope).
-        size_t env_edges = 0, env_faces = 0;
-        std::map<int, size_t> env_untested;
-        // The worst AMIPS of the mesh (get_quality()) where R3 starts and after R3a, R3b and R3c
-        // (after R3d: remesh_state()), and the time of each of the three.
-        double q_start = 0, q_a = 0, q_b = 0, q_c = 0, t_a = 0, t_b = 0, t_c = 0;
-        // R3d, the smoothing pass, as 2D's: vertices moved, of them on the front, on a tracked
-        // curve or surface, tracked points; frozen (the vertices on dOmega); refused by the side
-        // rule; the engine's counts; front vertices off the level set by more than tol before and
-        // after.
-        size_t d_moved = 0, d_moved_front = 0, d_moved_feature = 0, d_moved_point = 0, d_wall = 0,
-               d_side = 0, d_accepted = 0, d_pre_inverted = 0, d_envelope = 0, d_inverted = 0,
-               d_quality = 0, d_off_before = 0, d_off_after = 0;
-        double t_smooth = 0;
-        // The vertices R3d's rounding sweep rounded, and the un-rounded left after it; anchored
-        // tracked points R3d gave a move.
-        size_t d_rounded = 0, ur_left = 0, d_ball = 0;
-    };
     using FrontTri = std::array<Vector3d, 3>;
-    struct ExitFront
+    // The front after the round's Growth, for the log: its vertices, those off the level set, and
+    // its edges and triangles past max_tol.
+    struct FrontCounts
     {
-        size_t edges = 0, faces = 0, verts = 0; // front simplices tested
-        size_t e_fail = 0, f_fail = 0, v_fail = 0; // failing
-        size_t v_beyond = 0; // log only: the front vertices that are beyond
-        // Log only: every front vertex that fails the front part of the exit test, by its clause:
-        // beyond (the v_beyond counted), or not beyond with a gap cut due (v_fail - v_beyond).
-        // Complete, in vertex order; the log line after the test prints them all.
-        std::vector<size_t> beyond_vs, due;
-        // The front vertices on dOmega; of them, failing; exempt, that is, inside and not failing;
-        // of the exempt, those with every tet at them in O. A pass says nothing of f at the exempt
-        // ones, so their number is reported.
-        size_t dom = 0, dom_fail = 0, dom_exempt = 0, dom_full = 0;
+        size_t vertices = 0, off = 0, past = 0;
     };
     using Queue = std::set<Key, QueueOrder>;
 
 
     // Growth3d.cpp
     static TopoOffsetTetMesh& checked(TopoOffsetTetMesh& mesh);
-    double elapsed();
     const Vector3d& P(const size_t v);
     double dist(const size_t v);
     grow_exact::InputComplex input_complex();
@@ -347,7 +246,7 @@ private:
     void grow();
     Key key(const size_t v);
     void note_pre(const size_t s);
-    void after_take(const size_t s, const size_t splits0);
+    void after_take(const size_t s);
     bool take_no_split(const size_t s);
     bool may_take(const size_t s);
     void drain_q1();
@@ -369,7 +268,6 @@ private:
     bool allowed_edge(const size_t a, const size_t b);
     bool allowed_vertex(const size_t v);
     bool claimed_forbidden(const size_t tid);
-    size_t forbidden_in_O();
     int label_t(const size_t t);
     int label_f(const F3& f);
     int label_e(const E2& e);
@@ -394,7 +292,6 @@ private:
         const bool is_claim,
         const bool self);
     void check_input();
-    void note_refusal(const int side, const size_t s, const PreConditionResult& w, const size_t n);
     bool edge_exists(const size_t a, const size_t b);
     bool large(const size_t tid);
 
@@ -410,7 +307,7 @@ private:
     bool cut_at_cell(const size_t t);
     std::pair<double, double> farthest_point(const std::array<size_t, 2>& e);
     size_t cut_edge(const E2& e, const int c);
-    size_t cut_triangle(const F3& f, const int c);
+    size_t cut_triangle(const F3& f);
     size_t cut_star(const size_t s, const std::function<bool(size_t)>& after, bool& ended);
     void start_cut_beside_forbidden();
     void cut_level_set_crossings();
@@ -418,13 +315,12 @@ private:
     void max_tol_cuts();
 
     // GrowthOperation3d.cpp
-    bool positively_oriented(const int r, const size_t b);
-    bool take(const size_t s, TakeStats& st, const TakeMode mode, std::vector<size_t>& claimed_vs);
+    bool positively_oriented();
+    bool take(const size_t s, const TakeMode mode, std::vector<size_t>& claimed_vs);
 
     // GrowthTrial3d.cpp
     std::set<E2> folds_among(const std::vector<E2>& es);
     std::vector<size_t> cells_around(const std::vector<size_t>& x);
-    bool skip_undone(const std::vector<size_t>& x);
     bool was_undone(const std::vector<size_t>& x);
     bool off_level_set(const size_t v);
     template <class To, class From>
@@ -461,28 +357,21 @@ private:
     std::vector<E2> edges_of_cells(const std::vector<T4>& ts);
     void remesh_begin();
     void remesh_end();
-    unsigned long split_long_edges();
-    bool o_rules_front(const size_t a, const size_t b, RemeshStats& rs);
-    bool rules_sub(const bool of_i, const size_t a, const size_t b, RemeshStats& rs);
-    bool rules_link(const bool of_i, const size_t a, const size_t b, RemeshStats& rs, Kept2& kept);
+    void refresh_quality();
+    void split_long_edges();
+    bool rules_sub(const bool of_i, const size_t a, const size_t b);
+    bool rules_link(const bool of_i, const size_t a, const size_t b, Kept2& kept);
     FrontTri front_tri(const F3& f, const size_t x, const Vector3d& px);
     std::vector<F3> front_faces_at(const size_t v);
     std::vector<FrontTri> front_at(const size_t v, const Vector3d& p);
     std::unique_ptr<Envelope> front_envelope(const std::vector<FrontTri>& g, const double eps);
     bool in_envelope(const Envelope* env, const std::vector<FrontTri>& g);
-    bool front_within(
-        const std::vector<FrontTri>& made,
-        const std::vector<FrontTri>& before,
-        size_t& n_a,
-        size_t& n_b);
-    bool front_collapse_ok(const size_t a, const size_t b, RemeshStats& rs);
-    void collapse_short_edges(RemeshStats& rs);
+    bool front_within(const std::vector<FrontTri>& made, const std::vector<FrontTri>& before);
+    bool front_collapse_ok(const size_t a, const size_t b);
+    void collapse_short_edges();
     bool edge_free(const size_t a, const size_t b);
-    void swap_edges(RemeshStats& rs);
-    int feature_dim_v(const size_t v);
-    void smooth_vertices(RemeshStats& rs);
-    double worst_amips();
-    void remesh_passes(RemeshStats& rs);
+    void swap_edges();
+    void smooth_vertices();
     void init_sizing();
     void remesh();
 
@@ -492,36 +381,15 @@ private:
     char gap_kind(const size_t t0);
     bool unreachable(const size_t v);
     bool breaks_c(const size_t v);
-    size_t front_breaking_C();
-    void envelope_reach(RemeshStats& rs);
-    ExitFront exit_front();
     void exit_test();
-    void exit_check();
-    void refine_sizing();
+    FrontCounts refine_sizing();
 
     // GrowthOutput3d.cpp
-    void dump_operation(const std::string& queue, const size_t op, const long s, const char* what);
-    std::pair<double, double> shortest_edges();
-    Topo topology(const std::function<bool(int)>& member);
-    std::string topo_fmt(const Topo& t);
-    std::string topo_str();
-    std::string counts_str();
-    void write_cells(
-        const std::string& path,
-        const std::vector<std::pair<std::vector<size_t>, std::array<int, 4>>>& cells);
-    void frame(const std::string& path, const bool whole);
-    void band_frame(const int round);
+    void write_frame(const std::string& path);
     std::vector<std::array<size_t, 4>> feature_counts();
-    std::string features_json(const std::vector<std::array<size_t, 4>>& c);
-    std::string remesh_state();
-    void log_folds(const size_t rnd, const char* when, const bool at_growth);
-    void log_round();
-    void log_end();
 
     // the mesh Growth works on, a friend
     TopoOffsetTetMesh& m_mesh;
-    // the run's start, for elapsed()
-    const std::chrono::steady_clock::time_point m_t_start;
     // delta, the offset distance
     const double m_delta;
     // f: the exact distance to I
@@ -562,10 +430,8 @@ private:
     std::set<size_t> m_trial_took{};
     // the vertex and tet capacities when the trial began: the ids from there on are new
     size_t m_trial_first_vertex = 0;
-    // the operation dump of the trial, written out if it is kept
-    std::string m_trial_dump{};
-    // the dump goes to trial_dump: a pass from I that may be undone
-    bool m_dump_to_trial = false;
+    // a pass from I is under way
+    bool m_from_input = false;
     // the cut tests' constants, exact
     grow_exact::CutParams m_cp{};
     // vf()'s entries; a deque, so growing it keeps the references vf() gave
@@ -597,35 +463,6 @@ private:
     std::function<int(const F3&)> m_ff_hook{};
     // the forbidden set W is not empty
     bool m_has_w{};
-    // The operation dump (WMTK_GROW_OP_DUMP set): <output>_operations.txt gets the mesh and O after
-    // every operation that changed something and every remeshing, as changes: "F round queue op s
-    // what" heads an event; "E why a b m" and "T a b c m" are its cuts, m the new vertex;
-    // "+ t a b c d label" a tet new or changed (0 off O, 1 in I, 2 the rest of O), "- t" one gone,
-    // "V v x y z t" a vertex new or moved, t = (f - delta) / tau. It changes nothing.
-    std::ofstream m_dump{};
-    // the round, the kind of the next edge cut ("cut", "gap"), and the cut lines of the event
-    int m_dump_round = 0;
-    std::string m_dump_why{};
-    std::string m_dump_cuts{};
-    // by tet: vertices, label; label -1: not in the mesh
-    std::vector<std::array<long, 5>> m_dump_cells{};
-    // by vertex: position and t
-    std::vector<std::array<double, 3>> m_dump_vertices{};
-    // DEBUG_output frames, small .vtu files: a round's has O's tets and the simplices of O on no
-    // tet of O; the start and end frames every tet and the faces, edges and vertices that are
-    // forbidden or of O on no tet of O. Point data f; cell data band (the label), forbidden, dim,
-    // band_id.
-    std::vector<std::string> m_band_frames{};
-    // frames are written, to the output path out
-    bool m_frames{};
-    std::string m_out{};
-    // forbidden simplices in O at the start, and the most after a round (the log)
-    size_t m_forbidden_start{};
-    size_t m_forbidden_max = 0;
-    // the round cap
-    int m_max_rounds{};
-    // the exit test passed
-    bool m_converged = false;
     // A check failed and the run stops: every tet positively oriented in its exact positions, read
     // at the vertices made since the last check (from oriented_from). A tet inverted only in its
     // rounded positions is no failure.
@@ -633,51 +470,24 @@ private:
     size_t m_oriented_from = 0;
     // the round, from 1
     int m_round = 0;
-    // claims of a simplex already in O (must stay 0)
-    size_t m_claimed_twice = 0;
-    // the take counts over the run
-    TakeStats m_run_st{};
-    // the last round's TakeStats::left
-    size_t m_left_last = 0;
-    // over the run, [0] claims, [1] give-ups: refused by the manifold rule at an edge with both
-    // ends in the lower-dimensional part of I
-    std::array<size_t, 2> m_refused_at_edge{};
-    // per round, [0] claims, [1] give-ups: refused by the manifold rule at s; at another vertex of
-    // the changed tets only; by the meeting set only
-    std::array<size_t, 2> m_refused_at_s{};
-    std::array<size_t, 2> m_refused_elsewhere{};
-    std::array<size_t, 2> m_refused_meeting{};
-    // refusal lines logged this round (the first 40)
-    size_t m_refusal_lines = 0;
-    // the remeshing operation under way, for the refusal counts: 1 collapse, 2 swap, 3 move, 0
-    // split
+    // the remeshing operation under way: 1 collapse, 2 swap, 3 move, 0 split
     int m_fd_phase = 0;
-    // the round's cut counts
-    CutCounts m_cut_counts{};
     // edge_cut()'s and triangle_rule()'s answers, by sorted vertices
     std::unordered_map<E2, EdgeCuts, SimplexHash> m_edge_cut_memo{};
     std::unordered_map<F3, TriangleRule, SimplexHash> m_triangle_rule_memo{};
     // cut_at_cell()'s answers, by tet
     std::vector<CellCutMemo> m_cell_cut_memo{};
-    // settle_mark, the exit test's tested points, and its level
-    std::string m_mark{};
-    int m_settle_level{};
     // the substructure orders of O and of I (sub_order())
     SubFn m_o_sub{};
     SubFn m_i_sub{};
-    // The hooks' state during an operation: the counts and kept answers of the pass or try under
-    // way (null elsewhere); hook_refused: a hook refused it; the collapse hook_a onto hook_b that
-    // the vertex hook let through (hook_pending), whose kept answers the accept path drops;
-    // flip_pending: a surface flip the swap hook let through, counted in n_flips.
-    RemeshStats* m_hook_rs = nullptr;
+    // The hooks' state during an operation: the kept answers of the collapse pass under way (null
+    // elsewhere); the collapse hook_a onto hook_b that the vertex hook let through (hook_pending),
+    // whose kept answers the accept path drops; the swap passes are under way.
     Kept2* m_hook_kept = nullptr;
-    bool m_hook_refused = false;
     bool m_hook_pending = false;
     size_t m_hook_a = 0;
     size_t m_hook_b = 0;
-    RemeshStats* m_swap_hook_rs = nullptr;
-    bool m_flip_pending = false;
-    size_t m_n_flips = 0;
+    bool m_swapping = false;
     // the operation's removed and made tets, by sorted vertices
     std::vector<T4> m_removed_cells{};
     std::vector<T4> m_made_cells{};
@@ -686,62 +496,27 @@ private:
     std::vector<T4> m_collapse_images{};
     // per tet of a gap, gap_kind(); cleared when the mesh or O changes
     std::unordered_map<size_t, char> m_gap_memo{};
-    // the remeshing has no claim test: a front vertex it leaves that would claim or cut is taken by
-    // the next round's growth. Refusals of a forbidden face, by fd_phase, per round
-    std::array<size_t, 4> m_forbidden_refused{};
     // The remeshing makes no fold: an operation after which the front has a fold that was not there
     // is refused. The fold edges now; a collapse a -> b carries a fold (a, x) to (b, x) and a split
     // the fold of the edge it halves. Why: the front had none when the remeshing started, 9 to 13
     // after.
     std::set<E2> m_folds_now{};
-    // fold edges made by splits, operations refused for a fold, and folds at the start (the log)
-    size_t m_fold_splits = 0;
-    size_t m_fold_refused = 0;
-    size_t m_folds_at_start = 0;
     // The rule on the front, in the remeshing alone, eps = l: every front face an operation makes
     // or moves lies within eps of F (the front at the start) and of the front at the removed or
     // moved vertex just before; a collapse removing a front vertex runs only along an edge of a
     // front face at it. The engine's exact envelope, a prism of half-width eps / sqrt(3), admits
     // every triangle within eps / sqrt(3) and none farther than eps. front_F: none if F is empty.
     std::unique_ptr<Envelope> m_front_F{};
-    // the fold edges after the round's growth (the log)
-    std::set<E2> m_folds_after_growth{};
-    // the round's start time
-    double m_t_round{};
-    // the round's remeshing counts
-    RemeshStats m_rs{};
-    // the exit test passed: the run stops after this round
-    bool m_round_stop{};
-    // seconds of the round's remeshing, growth and exit test
-    double m_t_r3{};
-    double m_time_grow{};
-    double m_time_exit{};
-    // the front vertices at the round's start
-    std::vector<size_t> m_F{};
-    // operations made in the round, the dump's operation number
-    size_t m_batches{};
-    // the round's take counts and the vertices of the last take's claimed simplices
-    TakeStats m_st{};
+    // the vertices of the last take's claimed simplices
     std::vector<size_t> m_claimed_vs{};
-    // takes from Q1, of them after a take from Q2, and takes from Q2; the vertices pushed to Q2 and
-    // of them those taken again from Q1 (the log)
-    size_t m_q1_takes{};
-    size_t m_q1_after_q2{};
-    size_t m_q2_takes{};
-    std::set<size_t> m_q2_pushed{};
-    std::set<size_t> m_q2_no_restore{};
     // Q1 and Q2, by Key
     Queue m_queue1;
     Queue m_queue2;
-    // per vertex taken from Q2: the gap cuts made, and the longest edge at it when first taken
-    std::map<size_t, std::pair<size_t, double>> m_gap_cuts_at{};
     // s and Lk(s) before the operation, and the vertex capacity then (after_take())
     std::vector<size_t> m_pre_ring{};
     size_t m_pre_vcap{};
     // vertices taken from Q1 in the round; more than 100 x the vertex capacity throws
     size_t m_q1_pops{};
-    // takes from Q2 that changed nothing
-    size_t m_n_nothing{};
     // this round starts from I
     bool m_first{};
     // the mesh and O before the trial
@@ -749,18 +524,8 @@ private:
     // the front vertices off the level set before the trial
     std::unordered_set<size_t> m_off_before{};
     size_t m_trial_first_cell{};
-    // trials kept, undone, and skipped (undone before, nothing changed around it), per sweep
-    size_t m_trials_kept{};
-    size_t m_trials_undone{};
-    size_t m_trials_skipped{};
-    // trials undone: for a vertex off the level set, for an edge or triangle as far past max_tol,
-    // for a vertex nearer than l, for a fold (the log)
-    size_t m_undone_past{};
     // per simplex whose cut was undone, by its vertices: the tets around it then
     std::map<std::vector<size_t>, std::vector<size_t>> m_undone_cuts{};
-    // the dump's state before the trial
-    std::vector<std::array<long, 5>> m_dump_cells_before{};
-    std::vector<std::array<double, 3>> m_dump_vertices_before{};
     // past_on_edge(), per edge, for the sweep
     std::map<E2, double> m_past_on_edge_memo{};
     // where on the edge the rise's farthest point is, per edge
@@ -772,15 +537,8 @@ private:
     double m_trial_vertex_off{};
     // the fold edges before the trial
     std::set<E2> m_folds_before{};
-    size_t m_undone_fold{};
-    size_t m_undone_deeper{};
-    size_t m_undone_short{};
-    // the exit test: G passed, tets above stop_energy, the worst AMIPS, the stall note, both passed
-    bool m_g_ok{};
-    size_t m_n_bad{};
-    double m_worst{};
-    std::string m_stall_note{};
-    bool m_eag_stop{};
+    // the exit test passed: the run stops after this round
+    bool m_exit = false;
 };
 
 } // namespace wmtk::components::topological_offset

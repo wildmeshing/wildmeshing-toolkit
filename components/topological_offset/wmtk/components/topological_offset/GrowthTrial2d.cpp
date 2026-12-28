@@ -80,12 +80,11 @@ std::vector<size_t> Growth2d::cells_around(const std::vector<size_t>& x)
     return a;
 }
 
-bool Growth2d::skip_undone(const std::vector<size_t>& x)
+// The cut of x was undone, and no triangle around it has changed since.
+bool Growth2d::was_undone(const std::vector<size_t>& x)
 {
     const auto it = m_undone_cuts.find(x);
-    if (it == m_undone_cuts.end() || it->second != cells_around(x)) return false;
-    ++m_trials_skipped;
-    return true;
+    return it != m_undone_cuts.end() && it->second == cells_around(x);
 }
 
 bool Growth2d::off_level_set(const size_t v)
@@ -206,10 +205,8 @@ void Growth2d::trial_begin(const std::vector<size_t>& fs, const double d)
 {
     m_trial_distance = d;
     m_trial_on = true;
-    m_trial_vertices.clear(), m_trial_dump.clear();
+    m_trial_vertices.clear();
     m_trial_first_vertex = m_mesh.vert_capacity(), m_trial_first_cell = m_mesh.tri_capacity();
-    if (m_dump.is_open())
-        m_dump_cells_before = m_dump_cells, m_dump_vertices_before = m_dump_vertices;
     for (const size_t f : fs)
         for (const size_t v : m_mesh.oriented_tri_vids(f)) m_trial_vertices.insert(v);
     m_cut_zone = m_trial_vertices;
@@ -233,7 +230,6 @@ bool Growth2d::trial_end(const bool gap, const bool undo)
     if (ok && m_trial_vertex >= 0 && !vertex_connectivity()[size_t(m_trial_vertex)].m_is_removed &&
         off_level_set(size_t(m_trial_vertex)) && !unreachable(size_t(m_trial_vertex)))
         ok = false;
-    m_undone_past += !ok && !undo;
     if (gap) ok = true;
     // the edge x was on the front before: in exactly one triangle of O
     const auto was = [&](const E2& x) {
@@ -254,19 +250,14 @@ bool Growth2d::trial_end(const bool gap, const bool undo)
         }
         for (const E2& e : es)
             if (ok && past_on_edge(e) >= m_trial_distance && !was(e)) ok = false;
-        m_undone_deeper += !ok;
-        if (ok) {
-            for (const E2& e : es)
-                if (ok && m_trial_vertex < 0 && e[0] < m_trial_first_vertex &&
-                    e[1] >= m_trial_first_vertex && (P(e[0]) - P(e[1])).norm() < m_l_term)
-                    ok = false;
-            m_undone_short += !ok;
-        }
+        for (const E2& e : es)
+            if (ok && m_trial_vertex < 0 && e[0] < m_trial_first_vertex &&
+                e[1] >= m_trial_first_vertex && (P(e[0]) - P(e[1])).norm() < m_l_term)
+                ok = false;
         if (ok) {
             const std::set<size_t> now = folds_of(live);
             ok =
                 std::includes(m_folds_before.begin(), m_folds_before.end(), now.begin(), now.end());
-            m_undone_fold += !ok;
             if (ok) {
                 for (const size_t v : live) m_folds_before.erase(v);
                 m_folds_before.insert(now.begin(), now.end());
@@ -296,7 +287,6 @@ bool Growth2d::trial_end(const bool gap, const bool undo)
     }
     const std::set<size_t> fs = ring(vs);
     if (ok) {
-        ++m_trials_kept;
         for (const size_t v : vs) {
             copy_vertex(v, false);
             if (m_off_before.count(v) &&
@@ -308,12 +298,8 @@ bool Growth2d::trial_end(const bool gap, const bool undo)
         m_off_before.insert(nearer.begin(), nearer.end());
         for (const size_t f : fs) copy_cell(f, false);
         for (size_t f = m_trial_first_cell; f < m_mesh.tri_capacity(); ++f) copy_cell(f, false);
-        if (m_dump.is_open()) {
-            m_dump << m_trial_dump;
-        }
         return true;
     }
-    ++m_trials_undone;
     m_gap_memo.clear(); // found on the trial's mesh
     for (const size_t v : vs)
         if (v < m_trial_first_vertex) copy_vertex(v, true);
@@ -330,15 +316,11 @@ bool Growth2d::trial_end(const bool gap, const bool undo)
         copy_cell(f, false);
     }
     m_queue1.clear(), m_queue2.clear();
-    if (m_dump.is_open())
-        m_dump_cells = m_dump_cells_before, m_dump_vertices = m_dump_vertices_before;
     return false;
 }
 
 void Growth2d::trials()
 {
-    const size_t n0 = m_off_before.size();
-    size_t tries = 0, kept = 0, gaps = 0, wide = 0;
     for (bool again = true; again && !m_stopped;) {
         again = false;
         std::vector<std::pair<double, size_t>> L;
@@ -351,9 +333,8 @@ void Growth2d::trials()
             for (int att = unr ? 1 : 0; att < 2 && !m_stopped && m_off_before.count(v); ++att) {
                 const std::vector<size_t> id(size_t(att) + 1,
                                              v); // {v}, {v, v}: its two tries
-                if (!unr && !skip_undone(id)) { // else: undone before, and no triangle
+                if (!unr && !was_undone(id)) { // else: undone before, and no triangle
                     // at it has changed since
-                    ++tries;
                     trial_begin(
                         m_mesh.get_one_ring_fids_for_vertex(v),
                         std::numeric_limits<double>::infinity());
@@ -367,7 +348,7 @@ void Growth2d::trials()
                     const bool ok = trial_end();
                     m_trial_vertex = -1;
                     if (ok) {
-                        again = true, ++kept, wide += size_t(att);
+                        again = true;
                         break;
                     }
                     for (const size_t w : m_trial_took) {
@@ -381,25 +362,12 @@ void Growth2d::trials()
                     std::numeric_limits<double>::infinity());
                 m_claimed_vs.clear();
                 note_pre(v);
-                m_dump_queue = "GAP", m_dump_op = m_batches + 1, m_dump_vertex = long(v);
-                const bool cut = take(v, m_st, TAKE_GAP, m_claimed_vs);
-                m_batches += cut;
+                const bool cut = take(v, TAKE_GAP, m_claimed_vs);
                 trial_end(true);
-                if (cut) again = true, ++gaps;
+                again = again || cut;
             }
         }
     }
-    logger().info(
-        "\t[grow] round {} KEEP_FIRST: front vertices off the level set {}, trials "
-        "{}, kept {} (with the others {}), gap cuts kept at a vertex {} times, "
-        "left {}",
-        m_round,
-        n0,
-        tries,
-        kept,
-        wide,
-        gaps,
-        m_off_before.size());
 }
 
 } // namespace wmtk::components::topological_offset

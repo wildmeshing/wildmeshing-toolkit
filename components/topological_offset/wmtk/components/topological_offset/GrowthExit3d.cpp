@@ -104,269 +104,46 @@ bool Growth3d::unreachable(const size_t v)
 
 bool Growth3d::breaks_c(const size_t v)
 {
-    TakeStats none;
-    std::vector<size_t> none_vs;
-    return on_front(v) && take(v, none, TAKE_CHECK, none_vs);
+    std::vector<size_t> none;
+    return on_front(v) && take(v, TAKE_CHECK, none);
 }
 
-// Front vertices where the pre-condition fails (the take's own test, TAKE_CHECK).
-size_t Growth3d::front_breaking_C()
-{
-    size_t n = 0;
-    for (const Tuple& t : m_mesh.get_vertices()) n += breaks_c(t.vid(m_mesh)) ? 1 : 0;
-    return n;
-}
-
-// The envelopes' reach after the remeshing: each tracked curve edge and surface face, the wall
-// left out, and whether the engine's collapse test reads it: a curve edge with the engine's tags
-// (its tube); a surface face with stored tracking (m_is_surface_fs) and an envelope. The stored
-// state is the engine's, set at load and carried by its operations.
-void Growth3d::envelope_reach(RemeshStats& rs)
-{
-    for (const E2& ab : all_edges()) {
-        const int fe = feature_e(ab[0], ab[1]);
-        if (m_tfs.dims[size_t(fe)] != 1) continue;
-        bool on_wall = false;
-        for (const F3& f : faces_at_edge(ab[0], ab[1])) on_wall = on_wall || wall_f(f);
-        if (on_wall) continue;
-        ++rs.env_edges;
-        if (!m_mesh.m_track_feature_edges ||
-            !m_mesh.m_feature_edge_attribute[eid_of(ab[0], ab[1])].is_tagged())
-            ++rs.env_untested[fe];
-    }
-    for (const F3& f : all_faces()) {
-        const int ff = feature_f(f);
-        if (m_tfs.dims[size_t(ff)] != 2 || wall_f(f)) continue;
-        ++rs.env_faces;
-        const FaceAttributes& at = m_mesh.m_face_attribute[fid_of(f)];
-        if (!at.m_is_surface_fs || !m_mesh.surface_envelope_for_face(f, at)) ++rs.env_untested[ff];
-    }
-}
-
-// The exit test's front clauses, for the log (G): every front vertex is within tau of the level
-// set, or inside with no gap cut due (a breaking simplex of St(v) not smaller than l,
-// breaks_c()); no tested point has f > delta + max_tol (settle_mark "edge": the midpoints of the
-// front edges, "face": the centroids of the front faces, those on dOmega among them).
-Growth3d::ExitFront Growth3d::exit_front()
-{
-    ExitFront x;
-    // f > delta + max_tol at the mean of the vertices of a front edge or face, exact.
-    const auto past_max_tol = [&](const std::vector<size_t>& vs) {
-        Vector3r m(Rational(0), Rational(0), Rational(0));
-        for (const size_t v : vs) {
-            const Vector3r p = m_mesh.m_vertex_attribute[v].pos();
-            for (int i = 0; i < 3; ++i) m[i] = m[i] + p[i];
-        }
-        for (int i = 0; i < 3; ++i) m[i] = m[i] / Rational(double(vs.size()));
-        return grow_exact::f_gt(m_I0.sq_dist(m), m_cp.delta + m_cp.max_tol);
-    };
-    const auto front_at = [&](const std::vector<size_t>& ts) {
-        for (const size_t t : ts)
-            if (!inO_t(t)) return true;
-        return false;
-    };
-    for (const E2& e : (m_settle_level == 1 ? all_edges() : std::vector<E2>{})) {
-        if (!inO_e(e[0], e[1])) continue;
-        const std::vector<F3> fs = faces_at_edge(e[0], e[1]);
-        if (!front_at(tids_at_edge(e[0], e[1])) &&
-            std::none_of(fs.begin(), fs.end(), [this](const F3& f) { return wall_f(f); }))
-            continue;
-        ++x.edges;
-        x.e_fail += past_max_tol({e[0], e[1]});
-    }
-    for (const F3& f : (m_settle_level == 2 ? all_faces() : std::vector<F3>{})) {
-        if (!inO_f(f) || !(front_at(tids_at_face(f)) || wall_f(f))) continue;
-        ++x.faces;
-        x.f_fail += past_max_tol({f[0], f[1], f[2]});
-    }
-    for (const Tuple& t : m_mesh.get_vertices()) {
-        const size_t v = t.vid(m_mesh);
-        if (!on_front(v)) continue;
-        ++x.verts;
-        const bool out = beyond(v) && !fixed_input_vertex(v);
-        const bool fails = out || (!fixed_input_vertex(v) && breaks_c(v));
-        x.v_beyond += out;
-        x.v_fail += fails;
-        if (out) x.beyond_vs.push_back(v);
-        if (fails && !out) x.due.push_back(v);
-        if (!m_mesh.vertex_is_on_domain_boundary(v)) continue;
-        ++x.dom;
-        x.dom_fail += fails;
-        if (fails || vf(v).side != grow_exact::Side::Inside) continue;
-        ++x.dom_exempt;
-        x.dom_full += !front_at(tids_at(v));
-    }
-    return x;
-}
-
-// The exit test's part after the Growth phase: G, and the quality there (log only,
-// and the stall refinement's input).
+// The exit test, on the state after Growth: no tet has an AMIPS above stop_energy, and every front
+// vertex is on the level set or has no gap cut due. Where the worst AMIPS has stalled, the sizing
+// is lowered around it (the engine's stall refinement). refine_sizing() can still say no.
 void Growth3d::exit_test()
 {
-    m_g_ok = false; // G: the conditions on Growth's work passed
-    m_n_bad = 0;
-    m_worst = 0;
-    m_stall_note = "not read";
-    m_time_grow = elapsed() - m_t_round;
-    { // Log only: this round's cut rules (CutCounts)
-        logger().info(
-            "\t[grow] CUTS1 round {}: tau {:.6g}, tau' {:.6g}, max_tol {:.6g}; cuts of "
-            "edges root {}, rise {}, dip {}, of triangles rise {}, dip {}, of the "
-            "triangles tracked {}, on the bounding box {}; most passes of a take {}",
-            m_round,
-            m_tol,
-            m_mesh.m_offset_params.t_ops_grow_tau_prime,
-            m_mesh.m_offset_params.t_ops_grow_max_tol,
-            m_cut_counts.split[1],
-            m_cut_counts.split[2],
-            m_cut_counts.split[3],
-            m_cut_counts.split[4],
-            m_cut_counts.split[5],
-            m_cut_counts.tracked,
-            m_cut_counts.box,
-            m_cut_counts.pass_max);
-        m_cut_counts = CutCounts{};
-    }
-    exit_check();
-    m_time_exit = elapsed() - m_t_round - m_time_grow;
-    if (m_frames) m_mesh.write_debug_frame(fmt::format("r{}G_growth", m_round));
-    // The exit test, read here only. Clause 1: every front vertex v is on the level set or no gap
-    // cut is due at it (breaks_c(v)). Clause 2: no cell above stop_energy, on the same state
-    // (n_bad, exit_check()). If both pass (and refine_sizing() agrees), the run stops and this
-    // state is the output, with no remeshing. The log lists the front vertices that fail clause 1,
-    // and those off the level set that pass.
-    m_eag_stop = false;
-    if (!m_stopped) {
-        std::string l_fail, l_pre;
-        size_t n_fail = 0, n_pre = 0;
-        for (const Tuple& t : m_mesh.get_vertices()) {
-            const size_t v = t.vid(m_mesh);
-            if (!on_front(v)) continue;
-            const auto sd = vf(v).side;
-            if (sd == grow_exact::Side::OnLevelSet || fixed_input_vertex(v)) continue;
-            const std::string item = fmt::format(
-                " [v{} at {:.17g} {:.17g} {:.17g}: {}]",
-                v,
-                m_mesh.m_vertex_attribute[v].m_posf[0],
-                m_mesh.m_vertex_attribute[v].m_posf[1],
-                m_mesh.m_vertex_attribute[v].m_posf[2],
-                sd == grow_exact::Side::Inside ? "inside" : "beyond");
-            if (!breaks_c(v)) {
-                ++n_pre;
-                l_pre += item;
-            } else {
-                ++n_fail;
-                l_fail += item;
-            }
-        }
-        m_eag_stop = n_fail == 0 && m_n_bad == 0;
-        logger().info(
-            "\t[grow] round {} exit test after Growth, clause 1, front vertices that fail "
-            "({}) {}:{}",
-            m_round,
-            "not on the level set, a gap cut is due",
-            n_fail,
-            l_fail);
-        logger().info(
-            "\t[grow] round {} exit test after Growth, clause 1, front vertices not on the "
-            "level set that pass ({}) {}:{}",
-            m_round,
-            "no gap cut is due",
-            n_pre,
-            l_pre);
-        logger().info(
-            "\t[grow] round {} exit test after Growth, clause 2 (no cell above stop_energy "
-            "{}): {} (cells above {}); exit {}",
-            m_round,
-            m_mesh.m_params.stop_energy,
-            m_n_bad == 0 ? "pass" : "fail",
-            m_n_bad,
-            m_eag_stop ? "yes" : "no");
-    }
-}
-
-void Growth3d::exit_check()
-{
+    m_exit = false;
     if (m_stopped) return;
+    size_t n_bad = 0;
+    double worst = 0;
     for (const size_t tid : all_tids()) {
         const double q = std::cbrt(m_mesh.get_quality(m_mesh.oriented_tet_vids(tid)));
-        m_worst = std::max(m_worst, q);
-        m_n_bad += q > m_mesh.m_params.stop_energy;
+        worst = std::max(worst, q);
+        n_bad += q > m_mesh.m_params.stop_energy;
     }
-    if (m_n_bad > 0) {
-        m_stall_note = "cooldown";
+    if (n_bad > 0) {
         if (m_stall_cooldown > 0) {
             --m_stall_cooldown;
-        } else if (m_stall_worst > 0. && m_mesh.optimization_stalled(m_stall_worst, m_worst)) {
+        } else if (m_stall_worst > 0. && m_mesh.optimization_stalled(m_stall_worst, worst)) {
             for (const size_t tid : all_tids())
                 m_mesh.m_tet_attribute[tid].m_quality =
                     m_mesh.get_quality(m_mesh.oriented_tet_vids(tid));
-            const size_t r = m_mesh.refine_sizing_around_worst(m_worst);
+            m_mesh.refine_sizing_around_worst(worst);
             m_stall_cooldown = m_mesh.m_params.stuck_refine_cooldown;
-            m_stall_note = fmt::format(
-                "worst stalled (before {:.4g}): sizing lowered at {} vertices, {} "
-                "longest edges queued for the next R3a",
-                m_stall_worst,
-                r,
-                m_mesh.m_force_split_edges.size());
-        } else {
-            m_stall_note = m_stall_worst > 0. ? "not stalled" : "no earlier value";
         }
-        m_stall_worst = m_worst;
+        m_stall_worst = worst;
+        return;
     }
-    {
-        const double t0 = elapsed();
-        const ExitFront x = exit_front();
-        m_g_ok = x.e_fail == 0 && x.f_fail == 0 && x.v_fail == 0;
-        logger().info(
-            "\t[grow] round {} exit check, front (settle_mark \"{}\"): edges {} "
-            "failing "
-            "{}, faces {} failing {}, vertices {} failing {}, of them beyond {}; "
-            "{:.3f} "
-            "s",
-            m_round,
-            m_mark,
-            x.edges,
-            x.e_fail,
-            x.faces,
-            x.f_fail,
-            x.verts,
-            x.v_fail,
-            x.v_beyond,
-            elapsed() - t0);
-        logger().info(
-            "\t[grow] round {} exit check, front vertices on the boundary of the "
-            "domain {}: failing {}, exempt (inside, no gap cut due) {}, of them with "
-            "every tet at them in O {}",
-            m_round,
-            x.dom,
-            x.dom_fail,
-            x.dom_exempt,
-            x.dom_full);
-        // Log only: every front vertex that fails the front part of the exit test,
-        // one line per clause, each vertex with its id and position (double).
-        for (const bool by_beyond : {true, false}) {
-            const std::vector<size_t>& vs = by_beyond ? x.beyond_vs : x.due;
-            std::string list;
-            for (const size_t v : vs)
-                list += fmt::format(
-                    " [v{} at {:.17g} {:.17g} {:.17g}]",
-                    v,
-                    m_mesh.m_vertex_attribute[v].m_posf[0],
-                    m_mesh.m_vertex_attribute[v].m_posf[1],
-                    m_mesh.m_vertex_attribute[v].m_posf[2]);
-            logger().info(
-                "\t[grow] round {} exit check, front vertices that fail, clause \"{}\" "
-                "{}:{}",
-                m_round,
-                by_beyond ? "beyond" : "a gap cut is due",
-                vs.size(),
-                list);
-        }
+    m_exit = true;
+    for (const Tuple& t : m_mesh.get_vertices()) {
+        const size_t v = t.vid(m_mesh);
+        if (vf(v).side != grow_exact::Side::OnLevelSet && !fixed_input_vertex(v) && breaks_c(v))
+            m_exit = false;
     }
 }
 
-void Growth3d::refine_sizing()
+Growth3d::FrontCounts Growth3d::refine_sizing()
 {
     m_gap_memo.clear();
     const double s_floor = std::max(
@@ -384,21 +161,24 @@ void Growth3d::refine_sizing()
         if (edge_cut(e, true) || edge_cut(e, false)) past.push_back(tids_at_edge(e[0], e[1]));
     for (const F3& f : ff)
         if (triangle_rule(f).rule > 1) past.push_back(tids_at_face(f));
-    size_t n_past = past.size(), n_floor = 0;
+    FrontCounts n;
+    n.past = past.size();
     for (const Tuple& vt : m_mesh.get_vertices()) { // and at each front vertex off the level set
         const size_t v = vt.vid(m_mesh);
-        if (!on_front(v) || vf(v).side == grow_exact::Side::OnLevelSet || fixed_input_vertex(v))
-            continue;
+        if (!on_front(v)) continue;
+        ++n.vertices;
+        if (vf(v).side == grow_exact::Side::OnLevelSet || fixed_input_vertex(v)) continue;
         if (unreachable(v) && !breaks_c(v)) continue;
         const std::vector<size_t> ts = tids_at(v);
         if (std::any_of(ts.begin(), ts.end(), [&](const size_t t) { return !inO_t(t); }))
             past.push_back(ts);
     }
+    n.off = past.size() - n.past;
     if (!m_redo_vs.empty()) { // only at the vertices the pass from I left
-        past.clear(), n_past = 0;
+        past.clear();
         for (const size_t v : m_redo_vs) past.push_back(tids_at(v));
     }
-    const size_t n_left = past.size() - n_past;
+    size_t n_floor = 0;
     std::set<size_t> lower;
     for (const auto& ts : past) {
         bool can = false;
@@ -408,11 +188,9 @@ void Growth3d::refine_sizing()
                     can = true, lower.insert(v);
         n_floor += !can;
     }
-    double s_min = 1;
     for (const size_t v : lower) {
         double& sc = m_mesh.m_vertex_attribute[v].m_sizing_scalar;
         sc = std::max(0.5 * sc, s_floor);
-        s_min = std::min(s_min, sc);
     }
     // gradation_smooth_sizing() without its stop at 1
     std::deque<size_t> q(lower.begin(), lower.end());
@@ -425,19 +203,8 @@ void Growth3d::refine_sizing()
         q.pop_front();
     }
 
-    if (past.size() > n_floor) m_eag_stop = false;
-    if (!m_redo_vs.empty()) m_eag_stop = false;
-    logger().info(
-        "\t[grow] round {} KEEP_SIZE: front edges and triangles past max_tol {}, front "
-        "vertices off the level set {}, at the floor {}; sizing halved at {} vertices, "
-        "smallest target length {:.4g} tau; exit {}",
-        m_round,
-        n_past,
-        n_left,
-        n_floor,
-        lower.size(),
-        s_min * m_mesh.m_params.l / m_tol,
-        m_eag_stop ? "yes" : "no");
+    if (past.size() > n_floor || !m_redo_vs.empty()) m_exit = false;
+    return n;
 }
 
 } // namespace wmtk::components::topological_offset

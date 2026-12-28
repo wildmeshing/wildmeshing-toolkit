@@ -375,7 +375,7 @@ bool Growth3d::allowed_vertex(const size_t v)
 // Forbidding governs claims only: an operation claims only simplices of D(s), every face
 // allowed; I may hold forbidden simplices. Whether claimed tet tid (label 2) has a face, a vertex
 // included, that the tags forbid (allowed_*(), not the self-touch clause, which is relative to
-// s). The remeshing keeps the same rule (the (C) check), and the round's log counts these tets.
+// s). The remeshing keeps the same rule (the (C) check).
 bool Growth3d::claimed_forbidden(const size_t tid)
 {
     if (m_mesh.m_tet_attribute[tid].label != 2) return false;
@@ -391,15 +391,6 @@ bool Growth3d::claimed_forbidden(const size_t tid)
         if (!allowed_vertex(v)) return true;
     }
     return false;
-}
-
-// The cuts are made in passes per offset growth operation (cut_star()), an order that is fair,
-// so the cuts end.
-size_t Growth3d::forbidden_in_O()
-{
-    size_t n = 0;
-    for (const size_t tid : all_tids()) n += claimed_forbidden(tid) ? 1 : 0;
-    return n;
 }
 
 int Growth3d::label_t(const size_t t)
@@ -705,18 +696,12 @@ Growth3d::PreConditionResult Growth3d::pre_condition(
     // The manifold rule reads only the state after the operation, so it is the same for claims and
     // give-ups; the meeting set is taken in the smaller state.
     const LabelState& Av = r.after;
-    if (!links_ok(s, Av)) {
-        r.why = 1;
-        return r;
-    }
+    if (!links_ok(s, Av)) return r;
     std::set<size_t> vs;
     for (const size_t t : T)
         for (const size_t x : sorted_tet(t)) vs.insert(x);
     for (const size_t x : vs)
-        if (x != s && !links_ok(x, Av)) {
-            r.why = 2;
-            return r;
-        }
+        if (x != s && !links_ok(x, Av)) return r;
     // the edges of C with both ends in I_{<k}, themselves not in it
     std::set<size_t> lo;
     for (const size_t x : vs)
@@ -725,98 +710,31 @@ Growth3d::PreConditionResult Growth3d::pre_condition(
     for (const size_t t : T)
         for (const E2& e : edges_of_tet(sorted_tet(t)))
             if (lo.count(e[0]) && lo.count(e[1]) && !low_e(e)) es.insert(e);
-    for (const E2& e : es) {
-        if (edge_link_ok(e, Av)) continue;
-        r.why = 2;
-        r.edge = true;
-        return r;
-    }
-    if (!self) {
-        r.betti = meeting_betti(T, is_claim ? LabelState{} : Av);
-        if (!(r.betti[0] == 1 && r.betti[1] == 0 && r.betti[2] == 0)) r.why = 3;
-    }
+    for (const E2& e : es)
+        if (!edge_link_ok(e, Av)) return r;
+    r.holds =
+        self || meeting_betti(T, is_claim ? LabelState{} : Av) == std::array<long, 3>{{1, 0, 0}};
     return r;
 }
 
-// Log only: the inputs where I is not tets with their faces and points, counted on the labels
-// at the start (O = I): faces and edges of label 1 in no tet of label 1; vertices of label 1 in no
-// tet of label 1; vertices of label 1 where the manifold rule fails. The rules decide as written.
+// The outside of the domain is forbidden, and the rules at a vertex of I_{<k} are stated for a
+// vertex off dOmega only: the run stops where I_{<k} has a vertex on dOmega.
 void Growth3d::check_input()
 {
-    {
-        size_t nf = 0, ne = 0, nv_pt = 0, nv_low = 0, nv_bad = 0, nv1 = 0;
-        const auto any1 = [&](const std::vector<size_t>& ts) {
-            for (const size_t u : ts)
-                if (m_mesh.m_tet_attribute[u].label == 1) return true;
-            return false;
-        };
-        for (const F3& f : all_faces())
-            if (m_mesh.m_face_extra[fid_of(f)].label == 1 && !any1(tids_at_face(f))) ++nf;
-        for (const auto& [a, b] : all_edges())
-            if (m_mesh.m_edge_attribute[eid_of(a, b)].label == 1 && !any1(tids_at_edge(a, b))) ++ne;
-        for (const Tuple& tv : m_mesh.get_vertices()) {
-            const size_t v = tv.vid(m_mesh);
-            if (m_mesh.m_vertex_extra[v].label != 1) continue;
-            ++nv1;
-            // The outside of the domain is forbidden, and the rules at a vertex of I_{<k} are
-            // stated for a vertex off dOmega only: the run stops where I_{<k} has a vertex on
-            // dOmega.
-            if (m_mesh.vertex_is_on_domain_boundary(v) && low_v(v))
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: vertex {} at ({:.6g}, {:.6g}, {:.6g}), of an edge or "
-                    "a triangle of the input complex that is in none of its tetrahedra, lies on "
-                    "the boundary of the domain; the outside of the domain is forbidden, and the "
-                    "rules are not stated there",
-                    v,
-                    P(v)[0],
-                    P(v)[1],
-                    P(v)[2]);
-            if (!any1(tids_at(v))) {
-                bool low = false;
-                for (const size_t y : m_mesh.get_one_ring_vids_for_vertex(v))
-                    low = low || m_mesh.m_edge_attribute[eid_of(v, y)].label != 0;
-                ++(low ? nv_low : nv_pt);
-            }
-            if (!links_ok(v, LabelState{})) ++nv_bad;
-        }
-        logger().info(
-            "\t[grow] LINKS setup (start of Growth): vertices of label 1 {}; outside section 4.1's "
-            "premise: faces of label 1 in no tet of label 1 {}, edges {}, vertices of label 1 in "
-            "no tet of label 1 with a labelled edge {}; points of I {}; vertices of label 1 where "
-            "the manifold rule (links) fails {}",
-            nv1,
-            nf,
-            ne,
-            nv_low,
-            nv_pt,
-            nv_bad);
+    for (const Tuple& tv : m_mesh.get_vertices()) {
+        const size_t v = tv.vid(m_mesh);
+        if (m_mesh.m_vertex_extra[v].label == 1 && m_mesh.vertex_is_on_domain_boundary(v) &&
+            low_v(v))
+            log_and_throw_error(
+                "EXPERIMENTAL_t_ops_grow: vertex {} at ({:.6g}, {:.6g}, {:.6g}), of an edge or "
+                "a triangle of the input complex that is in none of its tetrahedra, lies on "
+                "the boundary of the domain; the outside of the domain is forbidden, and the "
+                "rules are not stated there",
+                v,
+                P(v)[0],
+                P(v)[1],
+                P(v)[2]);
     }
-}
-
-// Log only: count an operation's refusal (side 0 claim, 1 give-up)
-void Growth3d::note_refusal(
-    const int side,
-    const size_t s,
-    const PreConditionResult& w,
-    const size_t n)
-{
-    if (w.why == 0) return;
-    (w.why == 1 ? m_refused_at_s
-                : (w.why == 2 ? m_refused_elsewhere : m_refused_meeting))[size_t(side)]++;
-    m_refused_at_edge[size_t(side)] += w.edge;
-    if (m_refusal_lines++ < 40)
-        logger().info(
-            "\t[grow] LINKS {} at {} of {} tets refused by {}; Betti of the meeting set {} {} "
-            "{}",
-            side == 0 ? "claim" : "give-up",
-            s,
-            n,
-            w.why == 1
-                ? "the manifold rule (links) at s"
-                : (w.why == 2 ? "the manifold rule (links) at another vertex" : "the meeting set"),
-            w.betti[0],
-            w.betti[1],
-            w.betti[2]);
 }
 
 bool Growth3d::edge_exists(const size_t a, const size_t b)

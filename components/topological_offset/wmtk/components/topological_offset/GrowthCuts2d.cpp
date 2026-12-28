@@ -34,7 +34,6 @@ void Growth2d::split_mid(const size_t a, const size_t b, const Rational& from_a)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
     }
     m_mesh.m_edge_split_mode = EdgeSplitMode::Midpoint;
-    dump_operation(fmt::format("cut {} {} {} {} {:.9g}", m_dump_why, a, b, m, from_a.to_double()));
 }
 
 std::optional<grow_exact::Cut> Growth2d::root_cut_at_contact(const VtxF& a, const VtxF& b)
@@ -110,11 +109,6 @@ void Growth2d::cut_edge(const std::array<size_t, 2>& e, const Rational* t_at)
             "EXPERIMENTAL_t_ops_grow: the cut of edge ({}, {}), to which no rule applies",
             e[0],
             e[1]);
-    ++m_cut_counts.cut[size_t(t.rule - 1)];
-    if (m_tfs.dims[size_t(feature_e(e[0], e[1]))] == 1) {
-        ++m_cut_counts.tracked;
-        m_cut_counts.wall += m_mesh.get_incident_fids_for_edge(e[0], e[1]).size() == 1;
-    }
     const VtxF &a = vf(e[0]), &b = vf(e[1]);
     const bool given = t.rule > 1 || t.contact; // the test gave the point
     Rational top = given ? t.cut.t : Rational(0);
@@ -137,18 +131,15 @@ void Growth2d::cut_edge(const std::array<size_t, 2>& e, const Rational* t_at)
                                           m_cp,
                                           true)
                                           ->t;
-    m_dump_why = t.rule == 1 ? "root" : t.rule == 2 ? "rise" : "dip";
     split_mid(e[0], e[1], from_a);
 }
 
-// The cuts of the offset growth operation at s; returns the cuts made. It cuts the edges of the
+// The cuts of the offset growth operation at s; whether it made any. It cuts the edges of the
 // triangles at s and at the vertices its cuts made, in O or not, by the cut rules, in passes:
 // each lists at its start the edges to which a rule applies and cuts each still in the mesh
 // (unchanged, so the rule still applies); until no rule applies.
-size_t Growth2d::cut_star(const size_t s)
+bool Growth2d::cut_star(const size_t s)
 {
-    ++m_cut_counts.calls;
-    size_t n = 0;
     for (int pass = 1;; ++pass) {
         std::set<std::array<size_t, 2>> faces;
         for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(s)) {
@@ -161,38 +152,35 @@ size_t Growth2d::cut_star(const size_t s)
             const int r_ = edge_rule(e).rule;
             if (r_ == 1 || r_ == 2) listed.push_back(e);
         }
-        if (listed.empty()) break;
-        size_t made = 0;
+        if (listed.empty()) return pass > 1;
+        bool made = false;
         for (const auto& e : listed) {
             if (!m_mesh.tuple_from_vertex(e[0]).is_valid(m_mesh) ||
                 !m_mesh.tuple_from_vertex(e[1]).is_valid(m_mesh) ||
                 !m_mesh.try_tuple_from_edge(e).has_value())
                 continue;
             cut_edge(e);
-            ++made;
+            made = true;
         }
-        n += made;
-        if (made == 0) // a listed edge is cut unless a cut before it in the pass split it
+        if (!made) // a listed edge is cut unless a cut before it in the pass split it
             log_and_throw_error(
                 "EXPERIMENTAL_t_ops_grow: the cut at {}: a pass listed edges and cut none",
                 s);
         if (pass >= 1000)
             log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: the step at {} made a cut in "
+                "EXPERIMENTAL_t_ops_grow: the operation at {} made a cut in "
                 "each of 1000 passes (a cycle)",
                 s);
     }
-    return n;
 }
 
 void Growth2d::start_cut()
 {
-    size_t n_e = 0, n_c = 0;
+    bool cut = false;
     std::vector<E2> es;
     for (const auto& [a, b] : all_edges()) es.push_back(ekey(a, b));
     std::sort(es.begin(), es.end());
     for (const E2& e : es) {
-        ++n_e;
         if (inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1])) continue;
         const double len = m_I0.lipschitz() * (P(e[0]) - P(e[1])).norm();
         if (0.5 * (dist(e[0]) + dist(e[1]) + len) < m_delta) continue; // f <= that on e
@@ -206,12 +194,11 @@ void Growth2d::start_cut()
             if (!(Rational(0) < x && x < Rational(1)) ||
                 !grow_exact::f_gt(m_I0.sq_dist(q), m_cp.delta + m_cp.tau))
                 continue;
-            m_dump_why = "start", split_mid(e[0], e[1], x), ++n_c;
+            split_mid(e[0], e[1], x), cut = true;
             break;
         }
     }
-    logger().info("\t[grow] round {} START_CUT: edges {}, cut {}", m_round, n_e, n_c);
-    if (n_c > 0) copy_all(), read_folds();
+    if (cut) copy_all(), read_folds();
 }
 
 // As 3D's.
@@ -220,7 +207,7 @@ void Growth2d::start_cut_beside_forbidden()
     std::vector<E2> es;
     for (const auto& [a, b] : all_edges()) es.push_back(ekey(a, b));
     std::sort(es.begin(), es.end());
-    size_t n_c = 0;
+    bool cut = false;
     for (const E2& e : es) {
         if (inO_e(e[0], e[1]) || !beyond(e[0]) || !beyond(e[1])) continue;
         const auto x = grow_exact::forbidden_dip_on_edge(
@@ -228,14 +215,9 @@ void Growth2d::start_cut_beside_forbidden()
             grow_exact::lift(vf(e[0]).p),
             grow_exact::lift(vf(e[1]).p),
             m_cp);
-        if (x) m_dump_why = "start", split_mid(e[0], e[1], x->t), ++n_c;
+        if (x) split_mid(e[0], e[1], x->t), cut = true;
     }
-    logger().info(
-        "\t[grow] round {} start cut beside the forbidden set: edges {}, cut {}",
-        m_round,
-        es.size(),
-        n_c);
-    if (n_c > 0) copy_all(), read_folds();
+    if (cut) copy_all(), read_folds();
 }
 
 // As 3D's.
@@ -255,7 +237,7 @@ void Growth2d::cut_level_set_crossings()
                 m_I0.crossing({{at3(P(t[0])), at3(P(t[1])), at3(P(t[2]))}}, m_delta, 1e-3 * m_tol))
             xs.push_back((*w)[0] * P(t[0]) + (*w)[1] * P(t[1]) + (*w)[2] * P(t[2]));
     }
-    size_t n_c = 0;
+    bool cut = false;
     for (const Vector2d& x : xs) { // the triangle that holds x now
         double best = -1e300;
         std::array<size_t, 3> t{};
@@ -273,7 +255,6 @@ void Growth2d::cut_level_set_crossings()
             continue;
         const auto edge = [&](const int i,
                               const double s) { // t[i + 1] + s (t[i + 2] - ..)
-            m_dump_why = "cross";
             split_mid(t[size_t(i + 1) % 3], t[size_t(i + 2) % 3], Rational(s));
         };
         int k = 0; // the corner whose line through x meets its opposite edge
@@ -290,27 +271,19 @@ void Growth2d::cut_level_set_crossings()
             const double y = w[(i + 2) % 3] / (w[(i + 1) % 3] + w[(i + 2) % 3]);
             if (std::abs(y - .5) < skew) skew = std::abs(y - .5), k = i;
         }
-        ++n_c;
+        cut = true;
         if (on) continue;
         const size_t m = m_mesh.vert_capacity();
         edge(k, w[(k + 2) % 3] / (w[(k + 1) % 3] + w[(k + 2) % 3]));
-        m_dump_why = "cross";
         split_mid(t[size_t(k)], m, Rational(1 - w[k]));
     }
-    logger().info(
-        "\t[grow] round {} crossing of the two level sets: triangles crossed {}, "
-        "vertices made {}",
-        m_round,
-        xs.size(),
-        n_c);
-    if (n_c > 0) copy_all(), read_folds();
+    if (cut) copy_all(), read_folds();
 }
 
 void Growth2d::max_tol_cuts()
 {
     size_t past_before = std::numeric_limits<size_t>::max(); // past max_tol after the sweep before
-    for (int sw_k = 1; !m_stopped && m_redo_vs.empty(); ++sw_k) {
-        const size_t kept_before = m_trials_kept, undone_before = m_trials_undone;
+    for (int sweep = 1; !m_stopped && m_redo_vs.empty(); ++sweep) {
         std::set<std::array<size_t, 2>> sw_es;
         for (const Tuple& vt : m_mesh.get_vertices()) {
             const size_t v = vt.vid(m_mesh);
@@ -330,8 +303,7 @@ void Growth2d::max_tol_cuts()
             const double a = past_on_edge(x), b = past_on_edge(y);
             return a != b ? a > b : x < y;
         });
-        size_t sw_n[2] = {0, 0}, sw_q = 0, sw_ops = 0;
-        const int pass_before = m_dump_pass;
+        bool kept = false;
         for (size_t k = 0; k < sw_L.size() && !m_stopped; ++k) {
             const auto& e = sw_L[k];
             if (!m_mesh.tuple_from_vertex(e[0]).is_valid(m_mesh) ||
@@ -345,7 +317,7 @@ void Growth2d::max_tol_cuts()
                 for (const size_t v : m_mesh.oriented_tri_vids(f))
                     due = due || (on_front(v) && may_take(v));
             if (!due) continue;
-            if (skip_undone({e[0], e[1]})) continue;
+            if (was_undone({e[0], e[1]})) continue;
             Rational tt = t.cut.t;
             if (t.rule == 2) { // the rise next to the largest f, as 3D's
                 past_on_edge(e);
@@ -357,74 +329,23 @@ void Growth2d::max_tol_cuts()
                         tt = y;
                 }
             }
-            m_dump_queue = "SWEEP", m_dump_pass = int(k + 1), m_dump_op = sw_L.size(),
-            m_dump_vertex = -1;
-            const int sw_c = t.rule - 2;
             trial_begin(m_mesh.get_incident_fids_for_edge(e[0], e[1]), past_on_edge(e));
             const size_t m = m_mesh.vert_capacity();
             cut_edge(e, &tt);
-            ++sw_n[sw_c];
-            if (on_front(m)) sw_q += m_queue1.insert(key(m)).second;
-            const size_t b0 = m_batches; // Growth at the cut just made
+            if (on_front(m)) m_queue1.insert(key(m)); // Growth at the cut just made
             swp_passes();
-            sw_ops += m_batches - b0;
-            if (trial_end()) continue;
-            --sw_n[sw_c];
+            if (trial_end()) {
+                kept = true;
+                continue;
+            }
             m_undone_cuts[{e[0], e[1]}] = cells_around({e[0], e[1]});
         }
-        m_dump_pass = pass_before;
-        logger().info(
-            "\t[grow] round {} MT_SWEEP: edges tested {}, listed {}, rise cuts {}, dip "
-            "cuts {}, "
-            "vertices queued {}, operations in the extra passes {}",
-            m_round,
-            sw_es.size(),
-            sw_L.size(),
-            sw_n[0],
-            sw_n[1],
-            sw_q,
-            sw_ops);
-        logger().info(
-            "\t[grow] round {} MT_SWEEP3: sweep {}, edges tested {}, rise cuts {}, "
-            "dip cuts {}, "
-            "vertices queued {}, operations in the extra passes {}",
-            m_round,
-            sw_k,
-            sw_es.size(),
-            sw_n[0],
-            sw_n[1],
-            sw_q,
-            sw_ops);
-        // the front edges still past max_tol, the farthest, in tau
-        size_t p_e = 0;
-        double far = 0;
+        size_t past = 0; // the front edges still past max_tol
         for (const auto& [a, b] : all_edges())
-            if (front_edge(a, b))
-                if (const double d = past_on_edge(ekey(a, b)); d > 0)
-                    ++p_e, far = std::max(far, d / m_tol);
-        logger().info(
-            "\t[grow] round {} KEEP_CUT: sweep {}, kept {}, undone tries {} (front "
-            "vertices left {}, not nearer {}, shorter than l {}, fold {}), not "
-            "tried again {}, waiting 0; front edges past max_tol {}, front "
-            "triangles 0, farthest {:.3g} tol; front vertices off the level set "
-            "{}",
-            m_round,
-            sw_k,
-            m_trials_kept - kept_before,
-            m_trials_undone - undone_before,
-            std::exchange(m_undone_past, 0),
-            std::exchange(m_undone_deeper, 0),
-            std::exchange(m_undone_short, 0),
-            std::exchange(m_undone_fold, 0),
-            std::exchange(m_trials_skipped, 0),
-            p_e,
-            far,
-            m_off_before.size());
-        if (p_e >= std::exchange(past_before, p_e)) break;
-
-        if (m_stopped || sw_n[0] + sw_n[1] == 0) break;
-        if (sw_k >= 100) {
-            logger().info("\t[grow] round {} MT_SWEEP_GUARD: 100 sweeps, stop repeating", m_round);
+            past += front_edge(a, b) && past_on_edge(ekey(a, b)) > 0;
+        if (past >= std::exchange(past_before, past) || !kept) break;
+        if (sweep >= 100) {
+            logger().warn("\t[grow] round {}: 100 sweeps of max_tol cuts, no more", m_round);
             break;
         }
     }

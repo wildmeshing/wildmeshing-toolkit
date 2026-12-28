@@ -50,8 +50,6 @@ void Growth3d::split_face_c(const F3& f3)
 // point, un-rounded. So a piece lies in the simplex it is a piece of up to that rounding.
 void Growth3d::split_mid(const size_t a, const size_t b, const Rational& from_a)
 {
-    if (m_dump.is_open())
-        m_dump_cuts += fmt::format("E {} {} {} {}\n", m_dump_why, a, b, m_mesh.vert_capacity());
     const Tuple t = m_mesh.tuple_from_edge({{a, b}});
     // A vertex that a split makes takes an id larger than every other vertex's: m is the first id
     // never used; a split that gave another throws.
@@ -186,26 +184,15 @@ size_t Growth3d::cut_edge(const E2& e, const int c)
             grow_exact::f_ge(m_I0.sq_dist(q), m_cp.delta + m_cp.max_tol))
             from_a = y;
     }
-    ++m_cut_counts.split[size_t(c)];
     const size_t m = m_mesh.vert_capacity();
     split_mid(e[0], e[1], from_a);
     return m;
 }
 
-size_t Growth3d::cut_triangle(const F3& f, const int c)
+size_t Growth3d::cut_triangle(const F3& f)
 {
     const Vector3r q = triangle_rule(f).point;
-    ++m_cut_counts.split[size_t(c)];
-    if (m_tfs.dims[size_t(feature_f(f))] != 3) ++m_cut_counts.tracked;
-    if (!wmtk::set_intersection(
-             wmtk::set_intersection(
-                 m_mesh.m_vertex_attribute[f[0]].on_bbox_faces,
-                 m_mesh.m_vertex_attribute[f[1]].on_bbox_faces),
-             m_mesh.m_vertex_attribute[f[2]].on_bbox_faces)
-             .empty())
-        ++m_cut_counts.box;
     const size_t m = m_mesh.vert_capacity();
-    if (m_dump.is_open()) m_dump_cuts += fmt::format("T {} {} {} {}\n", f[0], f[1], f[2], m);
     split_face_c(f);
     m_mesh.place_split_vertex(
         m,
@@ -253,7 +240,7 @@ size_t Growth3d::cut_star(const size_t s, const std::function<bool(size_t)>& aft
         }
         for (const auto& [f, c] : lf) {
             if (tids_at_face(f).empty()) continue;
-            if (done(cut_triangle(f, c))) return made;
+            if (done(cut_triangle(f))) return made;
         }
         if (pass >= 1000)
             log_and_throw_error(
@@ -270,7 +257,7 @@ void Growth3d::start_cut()
         for (const E2& e : edges_of_tet(sorted_tet(t))) es.push_back(e);
     std::sort(es.begin(), es.end());
     es.erase(std::unique(es.begin(), es.end()), es.end());
-    size_t n_c = 0;
+    bool cut = false;
     for (const E2& e : es) {
         if (inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1])) continue;
         const double len = m_I0.lipschitz() * (P(e[0]) - P(e[1])).norm();
@@ -284,12 +271,11 @@ void Growth3d::start_cut()
             if (!(Rational(0) < x && x < Rational(1)) ||
                 !grow_exact::f_gt(m_I0.sq_dist(q), m_cp.delta + m_cp.tau))
                 continue;
-            split_mid(e[0], e[1], x), ++n_c;
+            split_mid(e[0], e[1], x), cut = true;
             break;
         }
     }
-    logger().info("\t[grow] round {} START_CUT: edges {}, cut {}", m_round, es.size(), n_c);
-    if (n_c > 0) copy_all(), read_folds();
+    if (cut) copy_all(), read_folds();
 }
 
 // The start cut's mirror image beside the forbidden set W: before a pass from
@@ -305,18 +291,13 @@ void Growth3d::start_cut_beside_forbidden()
         for (const E2& e : edges_of_tet(sorted_tet(t))) es.push_back(e);
     std::sort(es.begin(), es.end());
     es.erase(std::unique(es.begin(), es.end()), es.end());
-    size_t n_c = 0;
+    bool cut = false;
     for (const E2& e : es) {
         if (inO_e(e[0], e[1]) || !beyond(e[0]) || !beyond(e[1])) continue;
         const auto x = grow_exact::forbidden_dip_on_edge(m_I0, vf(e[0]).p, vf(e[1]).p, m_cp);
-        if (x) split_mid(e[0], e[1], x->t), ++n_c;
+        if (x) split_mid(e[0], e[1], x->t), cut = true;
     }
-    logger().info(
-        "\t[grow] round {} start cut beside the forbidden set: edges {}, cut {}",
-        m_round,
-        es.size(),
-        n_c);
-    if (n_c > 0) copy_all(), read_folds();
+    if (cut) copy_all(), read_folds();
 }
 
 // The crossing of the two level sets: before a pass from I, each triangle outside O
@@ -335,7 +316,7 @@ void Growth3d::cut_level_set_crossings()
             for (const F3& f : faces_of(sorted_tet(t))) fs.push_back(f);
     std::sort(fs.begin(), fs.end());
     fs.erase(std::unique(fs.begin(), fs.end()), fs.end());
-    size_t n_x = 0, n_c = 0;
+    bool cut = false;
     std::vector<char> on_x(m_mesh.vert_capacity(), 0); // the vertices on that curve
     for (const Tuple& v : m_mesh.get_vertices())
         on_x[v.vid(m_mesh)] = m_I0.on_crossing(P(v.vid(m_mesh)), m_delta, near);
@@ -344,12 +325,11 @@ void Growth3d::cut_level_set_crossings()
         if (on_x[f[0]] || on_x[f[1]] || on_x[f[2]]) continue;
         const auto w = m_I0.crossing({{P(f[0]), P(f[1]), P(f[2])}}, m_delta, 1e-3 * m_tol);
         if (!w) continue;
-        ++n_x;
         const Vector3d x = (*w)[0] * P(f[0]) + (*w)[1] * P(f[1]) + (*w)[2] * P(f[2]);
         bool on = false;
         for (int i = 0; i < 3; ++i) on = on || (x - P(f[size_t(i)])).norm() < near;
         if (on) continue;
-        ++n_c;
+        cut = true;
         for (const E2& e : edges_of_face(f)) {
             const Vector3d a = P(e[0]), u = P(e[1]) - a;
             const double s = (x - a).dot(u) / u.squaredNorm();
@@ -360,27 +340,19 @@ void Growth3d::cut_level_set_crossings()
         const Vector3r &a = vf(f[0]).p, &b = vf(f[1]).p, &c = vf(f[2]).p;
         const Vector3r q = a + (b - a) * Rational((*w)[1]) + (c - a) * Rational((*w)[2]);
         const size_t m = m_mesh.vert_capacity();
-        if (m_dump.is_open()) m_dump_cuts += fmt::format("T {} {} {} {}\n", f[0], f[1], f[2], m);
         split_face_c(f);
         m_mesh.place_split_vertex(
             m,
             q,
             m_mesh.get_one_ring_tets_for_vertex(m_mesh.tuple_from_vertex(m)));
     }
-    logger().info(
-        "\t[grow] round {} crossing of the two level sets: triangles crossed {}, "
-        "vertices made {}",
-        m_round,
-        n_x,
-        n_c);
-    if (n_c > 0) copy_all(), read_folds();
+    if (cut) copy_all(), read_folds();
 }
 
 void Growth3d::max_tol_cuts()
 {
     size_t past_before = std::numeric_limits<size_t>::max(); // past max_tol after the sweep before
-    for (int sw_k = 1; !m_stopped && m_redo_vs.empty(); ++sw_k) {
-        const size_t kept_before = m_trials_kept, undone_before = m_trials_undone;
+    for (int sweep = 1; !m_stopped && m_redo_vs.empty(); ++sweep) {
         std::vector<E2> es;
         std::vector<F3> fs;
         for (const Tuple& vt : m_mesh.get_vertices()) {
@@ -407,8 +379,7 @@ void Growth3d::max_tol_cuts()
             if (const int c = edge_rule(e); c > 1) le.emplace_back(e, c);
         for (const F3& g : fs)
             if (const int c = triangle_rule(g).rule; c > 1) lf.emplace_back(g, c);
-        std::vector<size_t> made;
-        size_t n_rise = 0, n_dip = 0, n_put = 0, ops1 = 0;
+        bool kept = false;
         const auto due = [&](const std::vector<size_t>& ts) {
             for (const size_t t : ts)
                 for (const size_t v : m_mesh.oriented_tet_vids(t))
@@ -416,14 +387,10 @@ void Growth3d::max_tol_cuts()
             return false;
         };
         const auto finish = [&](const size_t m) { // Growth at the cut just made
-            ++m_batches;
-            m_stopped = !positively_oriented(m_round, m_batches);
-            dump_operation("SWEEP", size_t(sw_k), long(n_rise), fmt::format("{}", n_dip).c_str());
+            m_stopped = !positively_oriented();
             if (m_stopped) return;
-            if (on_front(m)) n_put += m_queue1.insert(key(m)).second;
-            const size_t b0 = m_batches;
+            if (on_front(m)) m_queue1.insert(key(m));
             swp_passes();
-            ops1 += m_batches - b0;
         };
         const auto len = [this](const E2& e) { return past_on_edge(e); };
         std::sort(le.begin(), le.end(), [&](const auto& x, const auto& y) {
@@ -441,16 +408,12 @@ void Growth3d::max_tol_cuts()
             }
             return false;
         };
-        size_t n_wait = 0;
         for (const auto& [e, c] : le) {
             if (m_stopped) break;
             if (!edge_exists(e[0], e[1])) continue;
-            if (waits(e)) {
-                ++n_wait;
-                continue;
-            }
+            if (waits(e)) continue;
             if (!due(tids_at_edge(e[0], e[1]))) continue;
-            if (skip_undone({e[0], e[1]})) continue;
+            if (was_undone({e[0], e[1]})) continue;
             const VtxF a = vf(e[0]), b = vf(e[1]);
             Rational x = edge_cut(e, c == 2)->t;
             if (c == 2) { // the rise next to the largest f: past_on_edge()'s point,
@@ -466,79 +429,43 @@ void Growth3d::max_tol_cuts()
                         x = y;
                 }
             }
-            ++m_cut_counts.split[size_t(c)];
             trial_begin(tids_at_edge(e[0], e[1]), past_on_edge(e));
             const size_t m = m_mesh.vert_capacity();
             split_mid(e[0], e[1], x);
-            made.push_back(m);
-            ++(c == 2 ? n_rise : n_dip);
             finish(m);
-            if (trial_end()) continue;
-            made.pop_back(), --(c == 2 ? n_rise : n_dip);
+            if (trial_end()) {
+                kept = true;
+                continue;
+            }
             m_undone_cuts[{e[0], e[1]}] = cells_around({e[0], e[1]});
         }
         for (const auto& [g, c] : lf) {
             if (m_stopped) break;
             if (tids_at_face(g).empty()) continue;
             if (!due(tids_at_face(g))) continue;
-            if (skip_undone({g[0], g[1], g[2]})) continue;
+            if (was_undone({g[0], g[1], g[2]})) continue;
             trial_begin(tids_at_face(g), past_on_triangle(g));
-            made.push_back(cut_triangle(g, c));
-            ++(c == 4 ? n_rise : n_dip);
-            finish(made.back());
-            if (trial_end()) continue;
-            made.pop_back(), --(c == 4 ? n_rise : n_dip);
+            finish(cut_triangle(g));
+            if (trial_end()) {
+                kept = true;
+                continue;
+            }
             m_undone_cuts[{g[0], g[1], g[2]}] = cells_around({g[0], g[1], g[2]});
         }
-        logger().info(
-            "\t[grow] round {} MT_SWEEP3: sweep {}, rise cuts {}, dip cuts {}, "
-            "vertices queued {}, "
-            "operations after it {}",
-            m_round,
-            sw_k,
-            n_rise,
-            n_dip,
-            n_put,
-            ops1);
-        // the front edges and triangles still past max_tol, the farthest, in tau
-        size_t p_e = 0, p_f = 0;
-        double far = 0;
+        // the front edges and triangles still past max_tol
+        size_t past = 0;
         std::set<E2> fe;
         std::set<F3> ff;
         for (const Tuple& vt : m_mesh.get_vertices())
             for (const F3& f : front_faces_at(vt.vid(m_mesh))) ff.insert(f);
         for (const F3& f : ff) {
-            if (triangle_rule(f).rule > 1) ++p_f, far = std::max(far, past_on_triangle(f) / m_tol);
+            past += triangle_rule(f).rule > 1;
             for (const E2& e : edges_of_face(f)) fe.insert(e);
         }
-        for (const E2& e : fe)
-            if (const double d = past_on_edge(e); d > 0) ++p_e, far = std::max(far, d / m_tol);
-        logger().info(
-            "\t[grow] round {} KEEP_CUT: sweep {}, kept {}, "
-            "undone tries {} (front vertices left {}, not nearer {}, shorter than "
-            "l {}, fold {}), not tried again {}, waiting {}; front edges past "
-            "max_tol {}, "
-            "front triangles {}, farthest {:.3g} tol; front vertices off the level "
-            "set {}",
-            m_round,
-            sw_k,
-            m_trials_kept - kept_before,
-            m_trials_undone - undone_before,
-            std::exchange(m_undone_past, 0),
-            std::exchange(m_undone_deeper, 0),
-            std::exchange(m_undone_short, 0),
-            std::exchange(m_undone_fold, 0),
-            std::exchange(m_trials_skipped, 0),
-            n_wait,
-            p_e,
-            p_f,
-            far,
-            m_off_before.size());
-        if (p_e + p_f >= std::exchange(past_before, p_e + p_f)) break;
-
-        if (made.empty()) break;
-        if (sw_k >= 100) {
-            logger().info("\t[grow] round {} MT_SWEEP_GUARD: 100 sweeps, stop repeating", m_round);
+        for (const E2& e : fe) past += past_on_edge(e) > 0;
+        if (past >= std::exchange(past_before, past) || !kept) break;
+        if (sweep >= 100) {
+            logger().warn("\t[grow] round {}: 100 sweeps of max_tol cuts, no more", m_round);
             break;
         }
     }

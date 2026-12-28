@@ -1,6 +1,9 @@
 #include "GrowthShared.hpp"
 
+#include <paraviewo/VTUWriter.hpp>
 #include <wmtk/utils/Logger.hpp>
+
+#include <fstream>
 
 namespace wmtk::components::topological_offset {
 
@@ -87,6 +90,52 @@ int read_settle_level(const Parameters& p)
             "\"vertex_edge\", is the offset loop's)",
             mark);
     return settle_level;
+}
+
+void write_growth_frame(
+    const std::string& path,
+    const Eigen::MatrixXd& V,
+    const Eigen::VectorXd& f,
+    const std::vector<FrameCell>& cells)
+{
+    using paraviewo::CellType;
+    const std::array<CellType, 4> types{
+        {CellType::Vertex, CellType::Line, CellType::Triangle, CellType::Tetrahedron}};
+    std::vector<paraviewo::CellElement> elements;
+    Eigen::MatrixXd data(cells.size(), 4);
+    for (size_t i = 0; i < cells.size(); ++i) {
+        const FrameCell& c = cells[i];
+        const size_t dim = c.vertices.size() - 1;
+        elements.push_back({c.vertices, types[dim]});
+        data.row(i) << c.label, c.forbidden, dim, c.feature;
+    }
+    paraviewo::VTUWriter writer;
+    writer.add_field("f", f);
+    writer.add_cell_field("band", data.col(0));
+    writer.add_cell_field("forbidden", data.col(1));
+    writer.add_cell_field("dim", data.col(2));
+    writer.add_cell_field("feature", data.col(3));
+    writer.write_mesh(path, V, elements);
+}
+
+void write_features(
+    const std::string& path,
+    const TrackedFeatures& tf,
+    const std::vector<char>& forbidden,
+    const std::vector<std::array<size_t, 4>>& counts)
+{
+    nlohmann::json features = nlohmann::json::array();
+    for (size_t i = 0; i < tf.names.size(); ++i)
+        features.push_back(
+            {{"id", i},
+             {"name", tf.names[i]},
+             {"dim", tf.dims[i]},
+             {"vertices", counts[i][0]},
+             {"edges", counts[i][1]},
+             {"faces", counts[i][2]},
+             {"tets", counts[i][3]},
+             {"forbidden", {int(forbidden[i])}}});
+    std::ofstream(path) << features.dump(1) << "\n";
 }
 
 } // namespace wmtk::components::topological_offset

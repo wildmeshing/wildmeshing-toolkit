@@ -2,6 +2,7 @@
 
 #include "Parameters.h"
 #include "TOpsGrowExact.hpp"
+#include "TrackedFeatures.hpp"
 
 #include <array>
 #include <cstddef>
@@ -10,6 +11,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace wmtk::components::topological_offset {
 
@@ -63,5 +65,28 @@ void read_allow_contact(
 double read_termination_len(const Parameters& p);
 // settle_mark: 0 "vertex", 1 "edge", 2 "face"; throws on anything else.
 int read_settle_level(const Parameters& p);
+
+// A cell of a frame of Growth, by the rows of its vertices: its label (1 in I, 2 in the rest of O,
+// 0 off O), whether the tags forbid it, and its tracked feature.
+struct FrameCell
+{
+    std::vector<int> vertices;
+    int label;
+    bool forbidden;
+    int feature;
+};
+// Writes the frame: point data f; cell data band (the label), forbidden, dim, feature.
+void write_growth_frame(
+    const std::string& path,
+    const Eigen::MatrixXd& V,
+    const Eigen::VectorXd& f,
+    const std::vector<FrameCell>& cells);
+// The tracked features, by their number (the frames' feature), as json: name, dimension, numbers of
+// vertices, edges, faces and tets, and whether the feature is forbidden.
+void write_features(
+    const std::string& path,
+    const TrackedFeatures& tf,
+    const std::vector<char>& forbidden,
+    const std::vector<std::array<size_t, 4>>& counts);
 
 } // namespace wmtk::components::topological_offset

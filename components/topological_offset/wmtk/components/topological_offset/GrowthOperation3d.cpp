@@ -13,7 +13,7 @@
 
 namespace wmtk::components::topological_offset {
 
-bool Growth3d::positively_oriented(const int r, const size_t b)
+bool Growth3d::positively_oriented()
 {
     std::set<size_t> tids;
     for (size_t v = m_oriented_from; v < m_mesh.vert_capacity(); ++v) {
@@ -29,11 +29,10 @@ bool Growth3d::positively_oriented(const int r, const size_t b)
     if (nx == 0) return true;
     const T4 vs = m_mesh.oriented_tet_vids(ex);
     logger().error(
-        "\t[grow] round {} batch {}: tets not positively oriented: {} (e.g. tet {}: vertices "
+        "\t[grow] round {}: tets not positively oriented: {} (e.g. tet {}: vertices "
         "{}, "
         "{}, {}, {}); the run stops",
-        r,
-        b,
+        m_round,
         nx,
         ex,
         vs[0],
@@ -43,11 +42,7 @@ bool Growth3d::positively_oriented(const int r, const size_t b)
     return false;
 }
 
-bool Growth3d::take(
-    const size_t s,
-    TakeStats& st,
-    const TakeMode mode,
-    std::vector<size_t>& claimed_vs)
+bool Growth3d::take(const size_t s, const TakeMode mode, std::vector<size_t>& claimed_vs)
 {
     const auto within = [&](const size_t v) { return !beyond(v); };
     // The permission for this operation: a simplex is forbidden if its tags forbid it, or if O may
@@ -260,22 +255,14 @@ bool Growth3d::take(
         if (br.n > 0 && mode == TAKE_NO_SPLIT) return false;
         if (br.n > 0) {
             const Rational half(0.5);
-            m_dump_why = "gap";
             for (const size_t w : br.ws) split_mid(s, w, half);
             for (const auto& [a, b] : br.opp) split_mid(a, b, half);
-            m_dump_why = "cut";
-            ++st.passes;
-            st.split_e += br.ws.size() + br.opp.size();
         }
         if (mode == TAKE_GAP) return br.n > 0;
     }
     // One gap cut if the pre-condition still fails, then the operation if it holds.
     const size_t left = breaking().n;
-    st.left += left;
-    if (mode == TAKE_RESTORED && left > 0) {
-        ++st.no_take;
-        return true;
-    }
+    if (mode == TAKE_RESTORED && left > 0) return true;
     // The claim's vertex test.
     const auto claim_v = [&](const size_t v) { return within(v); };
     // The claim: every simplex of St(s) in D(s) and not in O, with every vertex at f <= delta, with
@@ -292,12 +279,6 @@ bool Growth3d::take(
         if (t.size() == 2) return allowed_edge(t[0], t[1]);
         if (t.size() == 3) return allowed_face({{t[0], t[1], t[2]}});
         return allowed_tet(tid_of({{t[0], t[1], t[2], t[3]}}));
-    };
-    const auto in_D = [&](const std::vector<size_t>& t) {
-        if (t.size() == 1) return !forb_v(t[0]);
-        if (t.size() == 2) return ds_e(t[0], t[1]);
-        if (t.size() == 3) return ds_f({{t[0], t[1], t[2]}});
-        return ds_t(tid_of({{t[0], t[1], t[2], t[3]}}));
     };
     const auto claim = [&](const std::vector<size_t>& sigma) {
         C.insert(sigma);
@@ -334,14 +315,12 @@ bool Growth3d::take(
             // every vertex that existed before it, so a cut keeps the pre-condition at s where it
             // was true before: one that breaks it throws.
             {
-                m_cut_counts.pass_max = std::max(m_cut_counts.pass_max, pass);
                 if (pass > 1000)
                     log_and_throw_error(
                         "EXPERIMENTAL_t_ops_grow: the take at {} made a "
                         "cut in each of 1000 passes (a cycle)",
                         s);
                 const auto after = [&](const size_t m) {
-                    ++st.cuts;
                     if (left > 0) return false;
                     const auto ring = m_mesh.get_one_ring_vids_for_vertex(m);
                     if (std::find(ring.begin(), ring.end(), s) == ring.end()) return false;
@@ -373,8 +352,7 @@ bool Growth3d::take(
         if (t.size() == 4) Pt.push_back(tid_of({{t[0], t[1], t[2], t[3]}}));
     if (!Pt.empty()) {
         const PreConditionResult r = pre_condition(s, Pt, true, self);
-        note_refusal(0, s, r, Pt.size());
-        if (r.why != 0) C.clear();
+        if (!r.holds) C.clear();
     }
     // Give up, if s is beyond and it is allowed and passes the manifold rule: every tet of O at s
     // that is not in I, after the cuts above, in full or not at all. The writes are exactly the
@@ -386,51 +364,32 @@ bool Growth3d::take(
             if (inO_t(tid) && m_mesh.m_tet_attribute[tid].label != 1 && ds_t(tid))
                 gv.push_back(tid);
         PreConditionResult gr;
-        if (!gv.empty()) {
-            gr = pre_condition(s, gv, false, self);
-            note_refusal(1, s, gr, gv.size());
-        }
-        if (gv.empty() || gr.why != 0) {
-            ++st.n_nothing;
-            return true;
-        }
+        if (!gv.empty()) gr = pre_condition(s, gv, false, self);
+        if (!gr.holds) return true;
         for (const auto& [tid, l] : gr.after.t) m_mesh.m_tet_attribute[tid].label = l;
         for (const auto& [f, l] : gr.after.f) m_mesh.m_face_extra[fid_of(f)].label = l;
         for (const auto& [e, l] : gr.after.e) m_mesh.m_edge_attribute[eid_of(e[0], e[1])].label = l;
         for (const auto& [v, l] : gr.after.v) m_mesh.m_vertex_extra[v].label = l;
-        ++st.releases;
         claimed_vs = link(s);
         claimed_vs.push_back(s);
         return true;
     }
-    for (const auto& t : C) {
-        if (!in_D(t)) ++st.outside_D;
-    }
-    if (C.empty()) {
-        ++st.n_nothing;
-        return true;
-    }
+    if (C.empty()) return true;
     for (const auto& t : C) {
         if (t.size() == 1) {
-            if (inO_v(t[0])) ++m_claimed_twice;
             m_mesh.m_vertex_extra[t[0]].label = 2;
             m_mesh.m_vertex_extra[t[0]].m_is_on_input = false; // label 1 iff on I (close_labels())
         } else if (t.size() == 2) {
-            if (inO_e(t[0], t[1])) ++m_claimed_twice;
             m_mesh.m_edge_attribute[eid_of(t[0], t[1])].label = 2;
         } else if (t.size() == 3) {
             const F3 f{{t[0], t[1], t[2]}};
-            if (inO_f(f)) ++m_claimed_twice;
             m_mesh.m_face_extra[fid_of(f)].label = 2;
         } else {
             const T4 q{{t[0], t[1], t[2], t[3]}};
             const size_t tid = tid_of(q);
-            if (inO_t(tid)) ++m_claimed_twice;
             m_mesh.m_tet_attribute[tid].label = 2;
         }
     }
-    ++st.n_claimed;
-    st.simplices += C.size();
     for (const auto& t : C) claimed_vs.insert(claimed_vs.end(), t.begin(), t.end());
     return true;
 }
