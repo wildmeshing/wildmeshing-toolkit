@@ -16,7 +16,6 @@
 #include <set>
 #include <string>
 #include <type_traits>
-#include <unordered_map>
 
 #include <wmtk/TetMesh.h>
 #include <wmtk/TetOptimizerMesh.h>
@@ -177,8 +176,6 @@ public:
  * tetwild and simwild. Which class-0 faces an envelope holds is face_is_held()'s; only the
  * offset surface is driven toward target_distance.
  */
-class Growth3d;
-
 class TopoOffsetTetMesh : public wmtk::TetOptimizerMesh
 {
 public: // mode for splitting in marching tets
@@ -2366,10 +2363,7 @@ public:
     /// After the base accepted: the repulsion rounds' embedding check (repulsion_embedding_kept())
     /// and the region sides' excess (region_excess()).
     bool collapse_edge_after(const Tuple& t) override;
-    /// The state collapse_after_vertex() reads, which collapse_edge_before() takes last: the
-    /// merged faces' extras, the edge labels, the flattest cell, the edge's link. As
-    /// 2D's.
-    void collapse_bookkeeping_before_vertex(size_t v1_id, size_t v2_id) override;
+    bool collapse_before_vertex(size_t v1, size_t v2, double edge_length) override;
     /// The collapse's energy rule (see tet_energy() and the definition).
     bool collapse_after_connectivity(
         size_t v1,
@@ -3529,7 +3523,7 @@ public:
     /// around it, in place of the march, label growth and the optimization (Growth3d.hpp). The labels
     /// say what is in O: 1 on the input, 2 on the rest of O, 0 off O.
     void t_ops_grow();
-    friend class Growth3d;
+    friend class Growth3d; // it calls the engine's protected functions
     /// The place of a split made by Growth (EdgeSplitMode::TSplit): at `fraction` of the edge from
     /// its end `from`, exactly. new_vertex is the vertex the split made.
     struct TSplitPlacement

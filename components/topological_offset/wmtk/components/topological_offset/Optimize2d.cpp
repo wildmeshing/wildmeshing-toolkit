@@ -4,7 +4,6 @@
 #include "LabelChangeTest.hpp"
 #include "TopoOffsetTriMesh.h"
 
-#include <wmtk/optimization/AMIPSEnergy.hpp>
 #include <wmtk/utils/Logger.hpp>
 #include <wmtk/utils/SizingField.hpp>
 #include <wmtk/utils/predicates.hpp>
@@ -108,87 +107,6 @@ private:
     std::shared_ptr<polysolve::nonlinear::Problem> m_inner;
     std::vector<Segment> m_segs;
 };
-
-/// The crossing step's patch (smooth_after(), whose comment states the rule): the segments (V, E)
-/// meeting the box [lo, hi] and joined through shared corners to the one under the foot (the one
-/// nearest it), laid out by arc length from one end if they form a simple path. Returns 0 and the
-/// layout (segs, the foot's arc length u_foot), or why there is none: 1 no segment under the foot,
-/// 2 a patch that is not a simple path, 3 a degenerate segment (m_crossing_chart_why's indices).
-int curve_chart_patch(
-    const std::vector<Eigen::Vector2d>& V,
-    const std::vector<Eigen::Vector2i>& E,
-    const Eigen::Vector2d& foot,
-    const Eigen::Vector2d& lo,
-    const Eigen::Vector2d& hi,
-    std::vector<ChartProblem1D::Segment>& segs,
-    double& u_foot)
-{
-    using Vector2d = Eigen::Vector2d;
-    const auto corner = [&](const size_t i, const int k) -> const Vector2d& {
-        return V[size_t(E[i][k])];
-    };
-    // the segments meeting the one-ring's box, and among them the one nearest the foot
-    std::vector<size_t> near_segs; // not `near`: <windows.h> defines it empty
-    size_t under = 0;
-    double under_d = std::numeric_limits<double>::infinity();
-    for (size_t i = 0; i < E.size(); ++i) {
-        const Vector2d &a = corner(i, 0), &b = corner(i, 1);
-        if (!((a.cwiseMin(b).array() <= hi.array()).all() &&
-              (a.cwiseMax(b).array() >= lo.array()).all()))
-            continue;
-        near_segs.push_back(i);
-        const Vector2d ab = b - a;
-        const double L2 = ab.squaredNorm();
-        if (!(L2 > 0.)) continue;
-        const double s = std::clamp((foot - a).dot(ab) / L2, 0., 1.);
-        const double dd = (a + s * ab - foot).norm();
-        if (dd < under_d) {
-            under_d = dd;
-            under = i;
-        }
-    }
-    if (!std::isfinite(under_d)) return 1;
-    // the patch: the segments of `near_segs` joined to the one under the vertex
-    std::map<int, std::vector<size_t>> at;
-    for (const size_t i : near_segs)
-        for (int k = 0; k < 2; ++k) at[E[i][k]].push_back(i);
-    std::vector<size_t> patch{under};
-    std::set<size_t> in_patch{under};
-    for (size_t h = 0; h < patch.size(); ++h)
-        for (int k = 0; k < 2; ++k)
-            for (const size_t g : at[E[patch[h]][k]])
-                if (in_patch.insert(g).second) patch.push_back(g);
-    // a simple path: every corner on at most two of its segments, one corner more
-    // than segments (a loop has as many)
-    std::map<int, std::vector<size_t>> deg;
-    for (const size_t i : patch)
-        for (int k = 0; k < 2; ++k) deg[E[i][k]].push_back(i);
-    int start = -1;
-    for (const auto& [c, ss] : deg) {
-        if (ss.size() > 2) return 2;
-        if (ss.size() == 1 && start < 0) start = c;
-    }
-    if (deg.size() != patch.size() + 1 || start < 0) return 2;
-    // laid out by arc length from one end
-    int cur = start;
-    size_t prev = std::numeric_limits<size_t>::max();
-    double u = 0.;
-    for (size_t n = 0; n < patch.size(); ++n) {
-        const std::vector<size_t>& ss = deg[cur];
-        const size_t sid = (ss.size() == 1 || ss[0] != prev) ? ss[0] : ss[1];
-        const int nxt = E[sid][0] == cur ? E[sid][1] : E[sid][0];
-        const Vector2d& a = V[size_t(cur)];
-        const Vector2d& b = V[size_t(nxt)];
-        const double L = (b - a).norm();
-        if (!(L > 0.)) return 3;
-        segs.push_back({u, u + L, a, (b - a) / L});
-        if (sid == under) u_foot = u + std::clamp((foot - a).dot(b - a) / (L * L), 0., 1.) * L;
-        u += L;
-        prev = sid;
-        cur = nxt;
-    }
-    return 0;
-}
 
 } // namespace
 
@@ -538,13 +456,83 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
     if (!TriOptimizerMesh::collapse_edge_before(t)) {
         return false;
     }
-    const auto& cc = collapse_cache.local();
-    const size_t v1_id = cc.v1_id, v2_id = cc.v2_id;
-    // The component's rules, then the state its after-hooks read, after every rule of the base
-    // and not in collapse_before_vertex(), which the base asks before its cheap rules, as 3D's
-    // (TopoOffsetTetMesh::collapse_edge_before() says why the order changes no answer).
-    // Growth's own rules first.
+    const size_t v1_id = collapse_cache.local().v1_id, v2_id = collapse_cache.local().v2_id;
     if (m_t_ops_grow_collapse_vertex && !m_t_ops_grow_collapse_vertex(v1_id, v2_id)) return false;
+    // the region sides' excess at the two ends before (collapse_edge_after()), as 3D
+    {
+        const auto& cc = collapse_cache.local();
+        m_collapse_region_pre.local() = std::max(
+            region_excess(cc.v1_id, m_vertex_attribute[cc.v1_id].m_posf),
+            region_excess(cc.v2_id, m_vertex_attribute[cc.v2_id].m_posf));
+    }
+    // Applied unconditionally, where the base asks only when both endpoints already sit on a
+    // tracked simplex: the offset region is a thin band, so a collapse with one endpoint in the
+    // interior can still pinch its two sides together while every tracked surface survives.
+    if (!substructure_link_condition(t)) {
+        return false;
+    }
+    // Growth's link condition on O, last: the expensive check.
+    if (m_t_ops_grow_collapse_last && !m_t_ops_grow_collapse_last(v1_id, v2_id)) return false;
+    // What the after-hooks read, for the tries that every rule let pass, as in 3D.
+    //
+    // The energy rule's before-half (see CollapseVolume): the sum of tri_energy() over v1's ring,
+    // the faces the collapse changes, and v2's other faces, which it does not. Not under TriWild's
+    // rules (m_op_rules), where the engine's collapse_quality_allowed() decides. As in 3D.
+    if (!triwild_rules()) {
+        std::vector<size_t> ring1 = get_one_ring_fids_for_vertex(v1_id);
+        CollapseVolume& cv = m_collapse_volume.local();
+        // Without the band term when it cancels (tri_energy(), BAND TERM THAT CANCELS): the new
+        // faces are ring1's faces without v2, in their own slots with their own labels.
+        cv.band_cancels = band_term_cancels(ring1);
+        cv.before = tri_energy_sum(ring1, !cv.band_cancels);
+        // "exact_swept": v1's boundary edges of each B_r, for the band term's change, v1 moving
+        // onto v2 in all its faces (EXACT SWEPT CHANGE; the faces through v2 go flat), and the
+        // pieces of v1's band faces. The collapse changes no face's label: v1's other faces keep
+        // theirs in their own slots; their pieces can change, v2 replacing v1 among their
+        // corners (band_relabel_change()). As 3D.
+        cv.swept_edges.clear();
+        cv.swept_pieces.clear();
+        if (swept_rule()) {
+            cv.swept_x1 = m_vertex_attribute[v1_id].m_posf;
+            cv.swept_x2 = m_vertex_attribute[v2_id].m_posf;
+            band_swept_edges(v1_id, cv.swept_x1, cv.swept_edges);
+            cv.swept_pieces = band_face_pieces(ring1);
+        }
+        std::sort(ring1.begin(), ring1.end());
+        cv.v2_only.clear();
+        for (const size_t fid : get_one_ring_fids_for_vertex(v2_id)) {
+            if (!std::binary_search(ring1.begin(), ring1.end(), fid)) cv.v2_only.push_back(fid);
+        }
+        std::sort(cv.v2_only.begin(), cv.v2_only.end());
+    }
+    // Diagnostic: the flattest face this collapse is about to reshape, read back by
+    // record_flatness() in collapse_after_vertex().
+    {
+        double f = 1.;
+        for (const size_t fid : get_one_ring_fids_for_vertex(v1_id)) {
+            f = std::min(f, face_flatness(fid));
+        }
+        m_collapse_parent_flatness.local() = f;
+    }
+
+    // The link of the edge about to be collapsed: the only vertices besides v2 whose offset
+    // membership this collapse can change. Captured here because the edge no longer exists in
+    // collapse_after_vertex(), which is where the refresh runs. See m_collapse_edge_link.
+    {
+        std::vector<size_t>& link = m_collapse_edge_link.local();
+        link.clear();
+        for (const size_t fid : get_incident_fids_for_edge(v1_id, v2_id)) {
+            for (const size_t w : oriented_tri_vids(fid)) {
+                if (w != v1_id && w != v2_id) link.push_back(w);
+            }
+        }
+        wmtk::vector_unique(link);
+    }
+    return true;
+}
+
+bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t v2_id)
+{
     const auto& VE = m_vertex_extra;
 
     // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
@@ -583,79 +571,7 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
     if (VE[v1_id].m_is_on_region && !VE[v2_id].m_is_on_region) {
         return false;
     }
-    // Applied unconditionally, where the base asks only when both endpoints already sit on a
-    // tracked simplex: the offset region is a thin band, so a collapse with one endpoint in the
-    // interior can still pinch its two sides together while every tracked surface survives.
-    if (!substructure_link_condition(t)) {
-        return false;
-    }
-    // Growth's link condition on O, last: the expensive check.
-    if (m_t_ops_grow_collapse_last && !m_t_ops_grow_collapse_last(v1_id, v2_id)) return false;
-    // The state, for the tries every rule passed: the region sides' excess at the two ends
-    // (collapse_edge_after()), the energy rule's before-half, and what collapse_after_vertex()
-    // reads (the flattest face, the edge's link).
-    m_collapse_region_pre.local() = std::max(
-        region_excess(v1_id, m_vertex_attribute[v1_id].m_posf),
-        region_excess(v2_id, m_vertex_attribute[v2_id].m_posf));
-    // The energy rule's before-half (see CollapseVolume): the sum of tri_energy() over v1's ring,
-    // the faces the collapse changes, and v2's other faces, which it does not. Not under TriWild's
-    // rules (m_op_rules), where the engine's collapse_quality_allowed() decides. As in 3D.
-    if (!triwild_rules()) {
-        std::vector<size_t> ring1 = get_one_ring_fids_for_vertex(v1_id);
-        CollapseVolume& cv = m_collapse_volume.local();
-        // Without the band term when it cancels (tri_energy(), BAND TERM THAT CANCELS): the new
-        // faces are ring1's faces without v2, in their own slots with their own labels.
-        cv.band_cancels = band_term_cancels(ring1);
-        cv.before = tri_energy_sum(ring1, !cv.band_cancels);
-        // "exact_swept": v1's boundary edges of each B_r, for the band term's change, v1 moving
-        // onto v2 in all its faces (EXACT SWEPT CHANGE; the faces through v2 go flat), and the
-        // pieces of v1's band faces. The collapse changes no face's label: v1's other faces keep
-        // theirs in their own slots; their pieces can change, v2 replacing v1 among their
-        // corners (band_relabel_change()). As 3D.
-        cv.swept_edges.clear();
-        cv.swept_pieces.clear();
-        if (swept_rule()) {
-            cv.swept_x1 = m_vertex_attribute[v1_id].m_posf;
-            cv.swept_x2 = m_vertex_attribute[v2_id].m_posf;
-            band_swept_edges(v1_id, cv.swept_x1, cv.swept_edges);
-            cv.swept_pieces = band_face_pieces(ring1);
-        }
-        std::sort(ring1.begin(), ring1.end());
-        cv.v2_only.clear();
-        for (const size_t fid : get_one_ring_fids_for_vertex(v2_id)) {
-            if (!std::binary_search(ring1.begin(), ring1.end(), fid)) cv.v2_only.push_back(fid);
-        }
-        std::sort(cv.v2_only.begin(), cv.v2_only.end());
-    }
-    collapse_bookkeeping_before_vertex(v1_id, v2_id);
     return true;
-}
-
-void TopoOffsetTriMesh::collapse_bookkeeping_before_vertex(const size_t v1_id, const size_t v2_id)
-{
-    // Diagnostic: the flattest face this collapse is about to reshape, read back by
-    // record_flatness() in collapse_after_vertex().
-    {
-        double f = 1.;
-        for (const size_t fid : get_one_ring_fids_for_vertex(v1_id)) {
-            f = std::min(f, face_flatness(fid));
-        }
-        m_collapse_parent_flatness.local() = f;
-    }
-
-    // The link of the edge about to be collapsed: the only vertices besides v2 whose offset
-    // membership this collapse can change. Captured here because the edge no longer exists in
-    // collapse_after_vertex(), which is where the refresh runs. See m_collapse_edge_link.
-    {
-        std::vector<size_t>& link = m_collapse_edge_link.local();
-        link.clear();
-        for (const size_t fid : get_incident_fids_for_edge(v1_id, v2_id)) {
-            for (const size_t w : oriented_tri_vids(fid)) {
-                if (w != v1_id && w != v2_id) link.push_back(w);
-            }
-        }
-        wmtk::vector_unique(link);
-    }
 }
 
 void TopoOffsetTriMesh::collapse_pass_begin()
@@ -1323,11 +1239,82 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
                         lo = lo.cwiseMin(m_vertex_attribute[u].m_posf);
                         hi = hi.cwiseMax(m_vertex_attribute[u].m_posf);
                     }
-                std::vector<ChartProblem1D::Segment> segs;
-                const int why = curve_chart_patch(side->V, side->E, foot, lo, hi, segs, uv0[0]);
-                if (why != 0) {
-                    ++m_crossing_chart_why[size_t(why)];
+                const auto corner = [&](const size_t i, const int k) -> const Vector2d& {
+                    return side->V[size_t(side->E[i][k])];
+                };
+                // the segments meeting the one-ring's box, and among them the one nearest the foot
+                std::vector<size_t> near_segs; // not `near`: <windows.h> defines it empty
+                size_t under = 0;
+                double under_d = std::numeric_limits<double>::infinity();
+                for (size_t i = 0; i < side->E.size(); ++i) {
+                    const Vector2d &a = corner(i, 0), &b = corner(i, 1);
+                    if (!((a.cwiseMin(b).array() <= hi.array()).all() &&
+                          (a.cwiseMax(b).array() >= lo.array()).all()))
+                        continue;
+                    near_segs.push_back(i);
+                    const Vector2d ab = b - a;
+                    const double L2 = ab.squaredNorm();
+                    if (!(L2 > 0.)) continue;
+                    const double s = std::clamp((foot - a).dot(ab) / L2, 0., 1.);
+                    const double dd = (a + s * ab - foot).norm();
+                    if (dd < under_d) {
+                        under_d = dd;
+                        under = i;
+                    }
+                }
+                if (!std::isfinite(under_d)) {
+                    ++m_crossing_chart_why[1];
                     return;
+                }
+                // the patch: the segments of `near_segs` joined to the one under the vertex
+                std::map<int, std::vector<size_t>> at;
+                for (const size_t i : near_segs)
+                    for (int k = 0; k < 2; ++k) at[side->E[i][k]].push_back(i);
+                std::vector<size_t> patch{under};
+                std::set<size_t> in_patch{under};
+                for (size_t h = 0; h < patch.size(); ++h)
+                    for (int k = 0; k < 2; ++k)
+                        for (const size_t g : at[side->E[patch[h]][k]])
+                            if (in_patch.insert(g).second) patch.push_back(g);
+                // a simple path: every corner on at most two of its segments, one corner more
+                // than segments (a loop has as many)
+                std::map<int, std::vector<size_t>> deg;
+                for (const size_t i : patch)
+                    for (int k = 0; k < 2; ++k) deg[side->E[i][k]].push_back(i);
+                int start = -1;
+                for (const auto& [c, ss] : deg) {
+                    if (ss.size() > 2) {
+                        ++m_crossing_chart_why[2];
+                        return;
+                    }
+                    if (ss.size() == 1 && start < 0) start = c;
+                }
+                if (deg.size() != patch.size() + 1 || start < 0) {
+                    ++m_crossing_chart_why[2];
+                    return;
+                }
+                // laid out by arc length from one end
+                std::vector<ChartProblem1D::Segment> segs;
+                int cur = start;
+                size_t prev = std::numeric_limits<size_t>::max();
+                double u = 0.;
+                for (size_t n = 0; n < patch.size(); ++n) {
+                    const std::vector<size_t>& ss = deg[cur];
+                    const size_t sid = (ss.size() == 1 || ss[0] != prev) ? ss[0] : ss[1];
+                    const int nxt = side->E[sid][0] == cur ? side->E[sid][1] : side->E[sid][0];
+                    const Vector2d& a = side->V[size_t(cur)];
+                    const Vector2d& b = side->V[size_t(nxt)];
+                    const double L = (b - a).norm();
+                    if (!(L > 0.)) {
+                        ++m_crossing_chart_why[3];
+                        return;
+                    }
+                    segs.push_back({u, u + L, a, (b - a) / L});
+                    if (sid == under)
+                        uv0[0] = u + std::clamp((foot - a).dot(b - a) / (L * L), 0., 1.) * L;
+                    u += L;
+                    prev = sid;
+                    cur = nxt;
                 }
                 uv = uv0;
                 chart =

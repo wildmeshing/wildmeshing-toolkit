@@ -2493,8 +2493,7 @@ void TopoOffsetTetMesh::init_band_exact()
         // "front_flux" and "exact": where bisectors within reach of the input can be, from
         // the input alone (ExactBandIntegral::prepare_front_flux()). The front form reads
         // it, and both rules' band term that cancels (tet_energy()). Nothing reads it under
-        // "exact_swept": band_term_cancels() returns before front_flux_flag(), and the front
-        // form is "front_flux"'s alone.
+        // "exact_swept", where preparing it takes up to a third of a run.
         const bool ff_rule = m_offset_params.band_volume_rule == "exact" ||
                              m_offset_params.band_volume_rule == "front_flux";
         if (ff_rule) {

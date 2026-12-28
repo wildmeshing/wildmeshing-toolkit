@@ -2644,12 +2644,10 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
     // the labels the swap gives them, and every cell of B scored on A must read what B reads from
     // its own labels (tet_energy()) -- the label a candidate takes is the whole of what the swap's
     // record supplies. A 4-4 surface flip, a 5-6 surface flip under both of its fans, a 3-2
-    // surface flip, each under four side labelings; an interior 4-4 swap of a band ring; a face
-    // swap of a band pair and of a background pair. A 3-2 fills no record (no case search; its
-    // rule reads the real cells, swap_energy_before_surface()), so its candidates are not read:
-    // for it only the band term is checked. For the 4-4s and 5-6s the case search's score is
-    // checked too: op_case 0 is the sum of tet_energy() over A's cells, a candidate the sum of
-    // candidate_energy() over B's cells.
+    // surface flip (both new cells take the side of the apex c2), each under four side labelings;
+    // an interior 4-4 swap of a band ring; a face swap of a band pair and of a background pair. For
+    // the 4-4s and 5-6s the case search's score is checked too: op_case 0 is the sum of
+    // tet_energy() over A's cells, a candidate the sum of candidate_energy() over B's cells.
     // Under both band rules, "corner_bound" (the default until 2026-10-29) and "exact"; under
     // "exact" the interior swap and the band face swap leave the band term out of every sum, and
     // the term they leave out is the same before and after.
@@ -2665,12 +2663,7 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
         return V;
     };
     const int a = 0, b = 1;
-    using K = TopoOffsetTetMesh::OpKind;
     // search: 0 none (3-2, face swap), 4 swap_edge_44_energy(), 5 swap_edge_56_energy().
-    // kind: the operation the before-hook runs under. The hooks read it (current_op_kind(), set
-    // by the engine at the operation's attempt: a 3-2 fills no record); the test reports the
-    // attempt itself, as the engine does, or the hooks would read the kind of this thread's last
-    // operation in an earlier test.
     const auto check =
         [&](const Eigen::MatrixXd& V,
             const std::vector<std::array<int, 4>>& TA,
@@ -2678,7 +2671,6 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
             const std::vector<std::array<int, 4>>& TB,
             const std::vector<int>& labB,
             const int search,
-            const K kind,
             const std::function<void(TopoOffsetTetMesh&, const std::vector<size_t>&)>& before) {
             for (const std::string rule : {"corner_bound", "exact"}) {
                 INFO(rule);
@@ -2688,7 +2680,6 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
                 auto B = energy_mesh(pb, V, TB, labB, pot);
                 std::vector<size_t> tids(TA.size());
                 std::iota(tids.begin(), tids.end(), size_t(0));
-                A->op_event(kind, TopoOffsetTetMesh::OpEvent::attempt);
                 before(*A, tids);
                 // BAND TERM THAT CANCELS (tet_energy()): under "exact" a swap of band cells keeps
                 // their union, so its band term is the same before and after, and the record
@@ -2703,8 +2694,7 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
                     const auto vs = B->oriented_tet_vids(tb);
                     const double truth = B->tet_energy(tb, !cancels);
                     INFO("new cell " << tb);
-                    if (kind != K::swap_32)
-                        CHECK(A->candidate_energy(vs) == Catch::Approx(truth).epsilon(1e-12));
+                    CHECK(A->candidate_energy(vs) == Catch::Approx(truth).epsilon(1e-12));
                     cells_b.push_back(vs);
                     sum_b += truth;
                     band_b += B->tet_energy(tb) - B->tet_energy(tb, false);
@@ -2750,18 +2740,9 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
             {{b, c0, c2, c3}}};
         for (const auto& [x1, x2] : sides) {
             INFO("4-4 flip, sides " << x1 << " / " << x2);
-            check(
-                V,
-                TA,
-                {x1, x1, x2, x2},
-                TB,
-                {x1, x1, x2, x2},
-                4,
-                K::swap_44,
-                [&](auto& m, const auto& tids) {
-                    REQUIRE(
-                        m.swap_before_surface(tids, size_t(a), size_t(b), size_t(c0), size_t(c2)));
-                });
+            check(V, TA, {x1, x1, x2, x2}, TB, {x1, x1, x2, x2}, 4, [&](auto& m, const auto& tids) {
+                REQUIRE(m.swap_before_surface(tids, size_t(a), size_t(b), size_t(c0), size_t(c2)));
+            });
         }
     }
     // 5-6 flip of (a,b) onto (r0,r2): sides are the arcs {r1} and {r3, r4}. The case search
@@ -2794,24 +2775,8 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
             const auto flip = [&](auto& m, const auto& tids) {
                 REQUIRE(m.swap_before_surface(tids, size_t(a), size_t(b), size_t(r0), size_t(r2)));
             };
-            check(
-                V,
-                TA,
-                {x1, x1, x2, x2, x2},
-                fan_r0,
-                {x1, x1, x2, x2, x2, x2},
-                5,
-                K::swap_56,
-                flip);
-            check(
-                V,
-                TA,
-                {x1, x1, x2, x2, x2},
-                fan_r2,
-                {x1, x1, x2, x2, x2, x2},
-                5,
-                K::swap_56,
-                flip);
+            check(V, TA, {x1, x1, x2, x2, x2}, fan_r0, {x1, x1, x2, x2, x2, x2}, 5, flip);
+            check(V, TA, {x1, x1, x2, x2, x2}, fan_r2, {x1, x1, x2, x2, x2, x2}, 5, flip);
         }
     }
     // 3-2 flip of (a,b) with surface faces (a,b,c0), (a,b,c1): the old cell (a,b,c0,c1) is one
@@ -2826,7 +2791,7 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
         const std::vector<std::array<int, 4>> TB = {{{a, c0, c1, c2}}, {{b, c0, c1, c2}}};
         for (const auto& [x1, x2] : sides) {
             INFO("3-2 flip, sides " << x1 << " / " << x2);
-            check(V, TA, {x1, x2, x2}, TB, {x2, x2}, 0, K::swap_32, [&](auto& m, const auto& tids) {
+            check(V, TA, {x1, x2, x2}, TB, {x2, x2}, 0, [&](auto& m, const auto& tids) {
                 REQUIRE(m.swap_before_surface(tids, size_t(a), size_t(b), size_t(c0), size_t(c1)));
             });
         }
@@ -2846,7 +2811,7 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
             {{a, c3, c0, c1}},
             {{b, c3, c0, c1}}};
         INFO("interior 4-4");
-        check(V, TA, {2, 2, 2, 2}, TB, {2, 2, 2, 2}, 4, K::swap_44, [&](auto& m, const auto& tids) {
+        check(V, TA, {2, 2, 2, 2}, TB, {2, 2, 2, 2}, 4, [&](auto& m, const auto& tids) {
             REQUIRE(m.swap_before_interior(tids));
         });
     }
@@ -2863,7 +2828,7 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
         const std::vector<std::array<int, 4>> TB = {{{a, b, d, e}}, {{b, c, d, e}}, {{c, a, d, e}}};
         for (const int x : {2, 0}) {
             INFO("face swap, label " << x);
-            check(V, TA, {x, x}, TB, {x, x, x}, 0, K::swap_face, [&](auto& m, const auto& tids) {
+            check(V, TA, {x, x}, TB, {x, x, x}, 0, [&](auto& m, const auto& tids) {
                 REQUIRE(m.swap_before_interior(tids));
             });
         }
@@ -2872,18 +2837,13 @@ TEST_CASE("swap-candidate-record", "[offset][3d]")
 
 TEST_CASE("surface-flip-membership", "[offset][3d]")
 {
-    // "For d = 3 a swap may instead replace two triangles of a tracked surface, both in I or both
-    // not, by the other two triangles on their four vertices, which are in I exactly when the
-    // replaced ones are, and a tetrahedron that it makes is then in I exactly when the tetrahedra
-    // that it removes on the same side of the surface are, or, if the two triangles that take the
-    // place of the replaced ones are faces of a tetrahedron that it removes, exactly when the other
-    // tetrahedra that it removes are; any other simplex that it makes is in I exactly when it is a
-    // face of one that is. Membership in every tracked complex follows these rules" (main.tex,
-    // Implementation). The engine's whole swap runs, 3-2, 4-4 and 5-6, on an edge (a,b) between two
-    // regions: the tracked triangles (a,b,c) and (a,b,d) are replaced by (a,c,d) and (b,c,d). The
-    // two sides carry the tags {a} and {b} and every pair of different labels, and once no label
-    // but the replaced triangles' own 1 (I is the sheet between the regions). The removed
-    // tetrahedron (a,b,c,d) of the 3-2 is the one with the two new triangles as faces.
+    // The engine's whole swap, 3-2, 4-4 and 5-6, on an edge (a,b) between two regions: the tracked
+    // triangles (a,b,c) and (a,b,d) are replaced by (a,c,d) and (b,c,d), which are in the input
+    // complex I exactly when the replaced ones are. A new tetrahedron is in I exactly when the
+    // removed ones on its side of the surface are; where the two new triangles are faces of a
+    // removed tetrahedron (a,b,c,d), the 3-2, exactly when the other removed ones are. The two
+    // sides carry the tags {a} and {b} and every pair of different labels, and once no label but
+    // the replaced triangles' own 1 (I is the sheet between the regions).
     const size_t a = 0, b = 1, c = 2, d = 3;
     struct Fixture
     {

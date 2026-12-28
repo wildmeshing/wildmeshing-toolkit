@@ -134,8 +134,6 @@ public:
  * labels differ, so label_offset_boundary() derives it rather than storing it. Class-0 edges may
  * move within their tubes; only the offset one is driven toward target_distance.
  */
-class Growth2d;
-
 class TopoOffsetTriMesh : public wmtk::TriOptimizerMesh
 {
 public: // mode for splitting in marching tets
@@ -1847,7 +1845,7 @@ public:
     /// the flip made must be STRICTLY below the sum over the two it replaced
     /// (m_swap_energy_before). The 3D twin is swap_after_cells().
     bool swap_edge_after(const Tuple& t) override;
-    void collapse_bookkeeping_before_vertex(size_t v1_id, size_t v2_id) override;
+    bool collapse_before_vertex(size_t v1, size_t v2) override;
     void collapse_after_vertex(size_t v1, size_t v2) override;
     void split_after_vertex(size_t v_new) override;
 
@@ -3146,7 +3144,7 @@ public:
     /// TriWild's bare coarsening passes (collapse + swap with no length gate, before the first
     /// iteration of mesh_improvement() and after the last): on under TriWild's rules
     /// (m_op_rules), so in every remesh pass, where the front is held in its tube; a front vertex
-    /// is still not removed by a pass with no length gate (collapse_edge_before()). Off
+    /// is still not removed by a pass with no length gate (collapse_before_vertex()). Off
     /// otherwise: in the loop, with no length gate, the quality test alone demolishes the band,
     /// and the sizing field cannot refuse a collapse. As 3D's.
     bool optimization_bare_coarsen_passes() const override { return triwild_rules(); }
@@ -3338,7 +3336,7 @@ public:
     /// around it, in place of the march, label growth and the optimization (Growth2d.hpp). The labels
     /// say what is in O: 1 on the input, 2 on the rest of O, 0 off O.
     void t_ops_grow();
-    friend class Growth2d;
+    friend class Growth2d; // it calls the engine's protected functions
     /// Growth's own rules on the engine's operations, set by Growth2d while it remeshes and null
     /// otherwise. Each returns false to refuse; the engine then puts the mesh back.
     /// Asked last by invariants(), with the triangles the operation made.

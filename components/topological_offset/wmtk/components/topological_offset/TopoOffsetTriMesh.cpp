@@ -1,5 +1,4 @@
 #include "TopoOffsetTriMesh.h"
-
 #include <paraviewo/VTUWriter.hpp>
 #include <queue>
 #include <utility>
@@ -10,6 +9,7 @@
 #include <wmtk/utils/WindingNumber.hpp>
 #include <wmtk/utils/predicates.hpp>
 #include "GrowthShared.hpp"
+
 
 namespace wmtk::components::topological_offset {
 
