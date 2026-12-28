@@ -2202,51 +2202,33 @@ int size_sign(const std::array<Vector3r, 4>& t, const Rational& l)
     return sign_sum_sqrt(Rational(6) * volume(t), r, q);
 }
 
-EdgeFRange edge_f_range(
-    const InputComplex& I,
-    const Vector3r& a,
-    const Vector3r& b,
-    const Rational& f2a,
-    const Rational& f2b)
+bool acyclic(std::array<std::vector<std::vector<size_t>>, 4>& x)
 {
-    EdgeFRange r;
-    const Vector3r u = sub(b, a);
-    // Every point of the edge has f <= max(f(a), f(b)) + |b - a|: the faces within that reach hold
-    // the nearest face of every point.
-    const double reach =
-        up(up(std::max(sqrt_ub(f2a), sqrt_ub(f2b))) + sqrt_ub(dot(u, u))) * (1 + 1e-9) + 1e-12;
-    const auto faces = I.faces_within({a, b}, reach);
-    const auto P = edge_pieces(I, faces, a, b);
-    if (P.empty()) return r;
-    const auto f2at = [&](const Rational& t, Rational& v) {
-        bool any = false;
-        for (const auto& p : P)
-            if (!(t < p.lo || t > p.hi)) {
-                const Rational w = p.at(t);
-                if (!any || w < v) v = w;
-                any = true;
+    std::vector<char> paired(x[3].size(), 0);
+    for (size_t d = 3; d > 0; --d) {
+        std::vector<long> at(x[d - 1].size(), -1); // the column with that lowest entry
+        for (size_t i = 0; i < x[d].size(); ++i) {
+            if (paired[i]) continue;
+            std::vector<size_t>& c = x[d][i];
+            std::sort(c.begin(), c.end());
+            while (!c.empty() && at[c.back()] >= 0) {
+                const std::vector<size_t>& o = x[d][size_t(at[c.back()])];
+                std::vector<size_t> y;
+                std::set_symmetric_difference(
+                    c.begin(),
+                    c.end(),
+                    o.begin(),
+                    o.end(),
+                    std::back_inserter(y));
+                c.swap(y);
             }
-        return any;
-    };
-    std::vector<Rational> rat;
-    std::vector<Surd> irr;
-    edge_candidates(P, rat, irr);
-    for (const auto& t : rat) {
-        Rational v;
-        if (f2at(t, v) && (!r.ok || v > r.f2_max)) r = {t, v, Rational(0), true};
+            if (c.empty()) return false;
+            at[c.back()] = long(i);
+        }
+        paired.assign(at.size(), 0);
+        for (size_t i = 0; i < at.size(); ++i) paired[i] = at[i] >= 0;
     }
-    for (const auto& s : irr) {
-        if (r.ok && !f2_ge_surd(P, s, r.f2_max)) continue;
-        const auto t = rational_near(P, s, r.ok ? r.f2_max : Rational(0));
-        Rational v;
-        if (t && f2at(*t, v) && (!r.ok || v > r.f2_max)) r = {*t, v, Rational(0), true};
-    }
-    const auto m = min_sq_over(I, faces, {a, b});
-    if (m)
-        r.f2_min = m->first;
-    else
-        r.ok = false;
-    return r;
+    return std::all_of(paired.begin(), paired.end(), [](const char c) { return c != 0; });
 }
 
 } // namespace wmtk::components::topological_offset::grow_exact

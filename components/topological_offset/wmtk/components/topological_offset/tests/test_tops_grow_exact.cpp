@@ -559,3 +559,45 @@ TEST_CASE("grow-exact-size", "[grow_exact]")
     CHECK(sign_sum_sqrt(Q(0), {Q(1), Q(1), Q(-1)}, {Q(2), Q(3), Q(9)}) > 0);
     CHECK(sign_sum_sqrt(Q(-3), {Q(1), Q(1)}, {Q(1), Q(4)}) == 0);
 }
+
+// ---- the farthest point of an edge, and whether a gap can be claimed whole.
+
+TEST_CASE("grow-exact-farthest-on-edge", "[grow_exact]")
+{
+    size_t n = 0;
+    // the distance to two points, 1 and 5 on a line, from 0 to 6: farthest at 3, value 2
+    const auto two = [&](const double t) {
+        ++n;
+        return std::min(std::abs(6 * t - 1), std::abs(6 * t - 5));
+    };
+    const auto [d, t] = farthest_on_edge(two, 6, 1e-3);
+    CHECK(std::abs(d - 2) <= 1e-3);
+    CHECK(std::abs(t - .5) <= 1e-3);
+    CHECK(n < 100);
+    // a narrow peak that a point every 1/32 misses: at .51, half as wide as 1/64
+    const auto peak = [](const double x) { return std::max(0., 1 - 128 * std::abs(x - .51)); };
+    CHECK(farthest_on_edge(peak, 128, 1e-2).first >= .99);
+    // the largest at an end, and a constant
+    CHECK(farthest_on_edge([](const double x) { return x; }, 1, 1e-3).second == 1.);
+    CHECK(farthest_on_edge([](const double) { return 7.; }, 1, .1).first == 7.);
+}
+
+TEST_CASE("grow-exact-acyclic", "[grow_exact]")
+{
+    using X = std::array<std::vector<std::vector<size_t>>, 4>;
+    // The gap is one tet (0, 1, 2, 3). Face (1, 2, 3) with its edges and vertices is in O: vertex
+    // 0, the edges (0, 1), (0, 2), (0, 3), the faces (0, 1, 2), (0, 1, 3), (0, 2, 3) are not.
+    X one{{{{}}, {{0}, {0}, {0}}, {{0, 1}, {0, 2}, {1, 2}}, {{0, 1, 2}}}};
+    CHECK(acyclic(one));
+    // Its four faces are in O: to claim it closes a void.
+    X filled{{{}, {}, {}, {{}}}};
+    CHECK(!acyclic(filled));
+    // Its edges (0, 1) and (2, 3) are in O, two parts that face each other: the other four edges,
+    // the faces and the tet are not. V - E + F - T = 0 - 4 + 4 - 1.
+    X facing{{{}, {{}, {}, {}, {}}, {{0, 2}, {1, 3}, {0, 1}, {2, 3}}, {{0, 1, 2, 3}}}};
+    CHECK(!acyclic(facing));
+    // An edge between two parts of O and a triangle whose edges are in O: V - E + F - T = 0, and
+    // two classes.
+    X cancel{{{}, {{}}, {{}}, {}}};
+    CHECK(!acyclic(cancel));
+}

@@ -3,11 +3,13 @@
 #include <wmtk/Types.hpp>
 #include <wmtk/utils/Rational.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <queue>
 #include <utility>
 #include <vector>
 
@@ -304,20 +306,37 @@ std::optional<Cut> dip_on_edge(
 /// and a convex q_phi that is smaller outside is then constant.
 std::optional<Rational>
 edge_reaches(const InputComplex& I, const Vector3r& a, const Vector3r& b, const Rational& bound);
-/// CANDU_MT_RULE (diagnostic): over the candidates of edge_candidates() of the edge (a, b), the
-/// faces of I_0 within reach of the whole edge: t of the largest f^2 (an irrational candidate
-/// through rational_near()), that f^2, and the exact min f^2 over the edge (min_sq_over()).
-struct EdgeFRange
+/// The farthest point of an edge from I_0, up to eps: f(t), 0 <= t <= 1, in doubles, changes by at
+/// most lip |t - t'|. Returns {f(t), t}. The part of the edge whose bound on f is the largest is
+/// cut where the bounds from its two ends meet, until no bound is more than eps above the largest
+/// f found: no sample count. It chooses where to cut; whether to cut stays exact. Why not the
+/// exact maximum: it reads every face within the length of the edge, and one long edge near many
+/// faces took minutes (t70565 of Thingi10K).
+template <typename F>
+std::pair<double, double> farthest_on_edge(const F& f, const double lip, const double eps)
 {
-    Rational t_max, f2_max, f2_min;
-    bool ok = false;
-};
-EdgeFRange edge_f_range(
-    const InputComplex& I,
-    const Vector3r& a,
-    const Vector3r& b,
-    const Rational& f2a,
-    const Rational& f2b);
+    struct Part
+    {
+        double top, t0, f0, t1, f1;
+        bool operator<(const Part& o) const { return top < o.top; }
+    };
+    std::priority_queue<Part> q;
+    const auto push = [&](const double t0, const double f0, const double t1, const double f1) {
+        q.push({(f0 + f1 + lip * (t1 - t0)) / 2, t0, f0, t1, f1});
+    };
+    const double fa = f(0.), fb = f(1.);
+    auto best = std::max(std::pair(fa, 0.), std::pair(fb, 1.));
+    push(0, fa, 1, fb);
+    while (q.top().top > best.first + eps) {
+        const Part p = q.top();
+        q.pop();
+        const double t = std::clamp((p.t0 + p.t1 + (p.f1 - p.f0) / lip) / 2, p.t0, p.t1);
+        const double ft = f(t);
+        if (ft > best.first) best = {ft, t};
+        push(p.t0, p.f0, t, ft), push(t, ft, p.t1, p.f1);
+    }
+    return best;
+}
 
 /// min f^2 over a simplex rho with 2 or 3 rational vertices (an edge or a triangle), rational,
 /// and a rational point of rho where it is taken (lem:exact-edge, "The smallest value": the
@@ -418,5 +437,11 @@ int sign_sum_sqrt(
 /// |sigma| of a triangle (d = 2) or a tetrahedron (d = 3), rational, not signed.
 Rational volume(const std::array<Vector2r, 3>& tri);
 Rational volume(const std::array<Vector3r, 4>& tet);
+
+/// Whether the homology over Z2 of a set of simplices is 0, relative to the simplices left out:
+/// x[d], its d-simplices, each with the places in x[d - 1] of its facets that are in the set (not
+/// sorted; reduced in place). The boundary matrices are reduced from the top dimension down; the
+/// homology is 0 iff every simplex is then in a pair.
+bool acyclic(std::array<std::vector<std::vector<size_t>>, 4>& x);
 
 } // namespace wmtk::components::topological_offset::grow_exact

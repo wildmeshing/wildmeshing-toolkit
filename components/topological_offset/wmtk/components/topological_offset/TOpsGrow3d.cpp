@@ -573,9 +573,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     //
     // A front vertex off the level set, or a fold, does not count in the above where the level set
     // cannot be reached (unreachable(), kc_folds_of()): the cells there that are not in O and have
-    // no vertex beyond lie in a gap that touches two parts of O, which may not merge, or that holds
-    // a cell its tags forbid or a cell with a face, an edge or a vertex they forbid, or that is a
-    // hole of O (un_gap()). Why:
+    // no vertex beyond lie in a gap that cannot be claimed whole without a change of O's topology,
+    // or that holds a cell its tags forbid or a cell with a face, an edge or a vertex they forbid
+    // (un_gap()). Why:
     // two_segments (1.25 apart, delta 1): 76, 1051, 8702 vertices left at the plane between the two
     // parts, the mesh finer without end. A gap cut that is due there is still made.
     //
@@ -2569,28 +2569,13 @@ void TopoOffsetTetMesh::t_ops_grow()
     // simplex is split as any: split_face_after() gives the pieces the face's tags with their
     // orientation and the new vertex the corners' common box faces, keep_order() its vertex order;
     // cu_tc_state() checks the complexes per round.
-    // The point of the edge where f is largest (floating point, searched from tb on), and f - delta
-    // there.
-    const auto kc_top = [&](const std::array<size_t, 2>& e,
-                            double tb) { // largest f - delta on e found from tb on, and where
+    // The point of the edge where f is largest, up to tau / 10, and f - delta there.
+    const auto kc_top = [&](const std::array<size_t, 2>& e) {
         const Vector3d a = P(e[0]), u = P(e[1]) - a;
-        const auto f = [&](const double t) { return dist_k(0, a + t * u) - delta; };
-        double d = f(tb);
-        for (int i = 1; i < 32; ++i)
-            if (const double x = f(i / 32.); x > d) d = x, tb = i / 32.;
-        double tm = tb;
-        const double g = 0.6180339887498949;
-        double lo = std::max(0., tb - 1. / 32), hi = std::min(1., tb + 1. / 32);
-        double t1 = hi - g * (hi - lo), t2 = lo + g * (hi - lo), f1 = f(t1), f2 = f(t2);
-        for (int i = 0; i < 20; ++i) {
-            if (f1 > d) d = f1, tm = t1;
-            if (f2 > d) d = f2, tm = t2;
-            if (f1 < f2)
-                lo = t1, t1 = t2, f1 = f2, t2 = lo + g * (hi - lo), f2 = f(t2);
-            else
-                hi = t2, t2 = t1, f2 = f1, t1 = hi - g * (hi - lo), f1 = f(t1);
-        }
-        return std::pair<double, double>(d, tm);
+        return grow_exact::farthest_on_edge(
+            [&](const double t) { return dist_k(0, a + t * u) - delta; },
+            I0.lipschitz() * u.norm(),
+            .1 * tol);
     };
     const auto cu_split_e = [&](const E2& e, const int c) {
         const VtxF &a = vf(e[0]), &b = vf(e[1]);
@@ -2599,7 +2584,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                               ? cu_contact(e)->t
                               : grow_exact::root_on_edge(I0, a.p, b.p, a.f2, b.f2, cp, true)->t;
         if (c == 2) { // at the largest f, if the rule allows that point
-            const Rational y(kc_top(e, from_a.to_double()).second);
+            const Rational y(kc_top(e).second);
             const Vector3r q = a.p + (b.p - a.p) * y;
             if (Rational(0) < y && y < Rational(1) &&
                 grow_exact::f_ge(I0.sq_dist(q), cp.delta + cp.max_tol))
@@ -3448,31 +3433,13 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
     };
     // Where the level set cannot be reached. un_t: per tet of a gap, un_gap()'s value (cleared when
-    // the mesh or O changes); un_c: the component of O of a vertex, found once, as no operation
-    // joins or splits them.
+    // the mesh or O changes).
     std::unordered_map<size_t, char> un_t;
-    std::unordered_map<size_t, size_t> un_c;
     const auto un_open = [&](const size_t t) {
         if (inO_t(t)) return false;
         for (const size_t v : oriented_tet_vids(t))
             if (vf(v).side == grow_exact::Side::Beyond) return false;
         return true;
-    };
-    const auto un_comp = [&](const size_t v0) {
-        if (const auto it = un_c.find(v0); it != un_c.end()) return it->second;
-        std::vector<size_t> q{v0};
-        std::unordered_set<size_t> seen{v0};
-        size_t c = v0;
-        for (size_t i = 0; i < q.size(); ++i) {
-            if (const auto it = un_c.find(q[i]); it != un_c.end()) {
-                c = it->second;
-                break;
-            }
-            for (const size_t w : get_one_ring_vids_for_vertex(q[i]))
-                if (!seen.count(w) && inO_e(q[i], w)) seen.insert(w), q.push_back(w);
-        }
-        for (const size_t v : q) un_c.emplace(v, c);
-        return c;
     };
     // a tet that is not in O, and is forbidden by its tags or has a face that is
     const auto un_forb = [&](const size_t t) {
@@ -3489,17 +3456,19 @@ void TopoOffsetTetMesh::t_ops_grow()
             return !allowed_vertex_k(0, v);
         });
     };
-    // The gap at the open tet t0: 0 nothing, 1 it touches two components, 2 it has a tet of
-    // un_forb(). 1 also where V - E + F - T of its simplices not in O is not 0: to claim all of it
-    // changes O's topology (one part of O that faces itself around a hole), as 2D's. In 3D this
-    // does not find every such gap: the sum can be 0 where the topology changes. Why: point, 12
-    // passes from I undone, 67 s, against 6, 18 s.
+    // The gap at the open tet t0, the open tets joined through simplices not in O: 0 to claim all
+    // of it keeps O's topology, 1 it does not, 2 it has a tet of un_forb(). To claim it keeps the
+    // topology iff the homology of its closure relative to O is 0: parts of O that face each other,
+    // two components or one, give a class. 2D's count decides the same. Why not the count
+    // V - E + F - T in 3D: it is 0 too where two classes cancel, and the vertices there were tried
+    // and refined in every round (v05_input1 in, max_tol 20 tau: 418 s, with the homology 135 s).
     const auto un_gap = [&](const size_t t0) -> char {
         if (const auto it = un_t.find(t0); it != un_t.end()) return it->second;
         std::vector<size_t> q{t0};
-        std::set<size_t> T{t0}, nv, comps;
-        std::set<E2> ne;
-        std::set<F3> nf;
+        std::set<size_t> T{t0};
+        std::map<size_t, size_t> nv;
+        std::map<E2, size_t> ne;
+        std::map<F3, size_t> nf;
         const auto add = [&](const std::vector<size_t>& ts) {
             for (const size_t t : ts)
                 if (!T.count(t) && un_open(t)) T.insert(t), q.push_back(t);
@@ -3510,16 +3479,29 @@ void TopoOffsetTetMesh::t_ops_grow()
             if ((it != un_t.end() && it->second == 2) || un_forb(q[i])) g = 2;
             const T4 x = sorted_tet(q[i]);
             for (const size_t w : x)
-                if (inO_v(w))
-                    comps.insert(un_comp(w));
-                else if (nv.insert(w).second)
-                    add(tids_at(w));
+                if (!inO_v(w) && nv.emplace(w, nv.size()).second) add(tids_at(w));
             for (const E2& e : edges_of_tet(x))
-                if (!inO_e(e[0], e[1]) && ne.insert(e).second) add(tids_at_edge(e[0], e[1]));
+                if (!inO_e(e[0], e[1]) && ne.emplace(e, ne.size()).second)
+                    add(tids_at_edge(e[0], e[1]));
             for (const F3& f : faces_of(x))
-                if (!inO_f(f) && nf.insert(f).second) add(tids_at_face(f));
+                if (!inO_f(f) && nf.emplace(f, nf.size()).second) add(tids_at_face(f));
         }
-        if (g == 0 && (comps.size() > 1 || nv.size() + nf.size() != ne.size() + T.size())) g = 1;
+        if (g == 0) {
+            std::array<std::vector<std::vector<size_t>>, 4> x;
+            x[0].resize(nv.size()), x[1].resize(ne.size()), x[2].resize(nf.size());
+            const auto put = [](std::vector<size_t>& c, const auto& m, const auto& k) {
+                if (const auto it = m.find(k); it != m.end()) c.push_back(it->second);
+            };
+            for (const auto& [e, i] : ne)
+                for (const size_t w : e) put(x[1][i], nv, w);
+            for (const auto& [f, i] : nf)
+                for (const E2& e : edges_of_face(f)) put(x[2][i], ne, e);
+            for (const size_t t : q) {
+                x[3].emplace_back();
+                for (const F3& f : faces_of(sorted_tet(t))) put(x[3].back(), nf, f);
+            }
+            if (!grow_exact::acyclic(x)) g = 1;
+        }
         for (const size_t t : T) un_t[t] = g;
         return g;
     };
@@ -4517,7 +4499,13 @@ void TopoOffsetTetMesh::t_ops_grow()
         rs.t_a = elapsed() - t0;
         if (frames) write_debug_frame(fmt::format("r{}S1_split", round));
         rs.q_a = worst_log();
-        if (!redo_vs.empty()) { // the splits alone
+        if (!redo_vs.empty()) { // the splits and the swaps alone
+            // Why the swaps: with the splits alone the next pass from I met the same thin tets and
+            // folded there again (v05_input1 in, max_tol off: 12 passes undone, 75 fold edges and
+            // 44 vertices left; with the swaps 3 passes undone, no fold and no vertex left).
+            for (const Tuple& t : get_tets())
+                m_tet_attribute[t.tid(*this)].m_quality = get_quality(t);
+            r3c_swap(rs);
             r1_io_count(false);
             r3_end();
             od_ev("-", 0, -1, "remeshing");
@@ -5231,7 +5219,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                         if (band_t(tid) < 0) return true;
                     return false;
                 };
-                un_t.clear(), un_c.clear();
+                un_t.clear();
                 const auto kc_copy = [&](auto& to, const auto& from, const size_t i) {
                     if (i >= from.size()) return;
                     if (i >= to.size()) to.resize(i + 1);
@@ -5284,19 +5272,16 @@ void TopoOffsetTetMesh::t_ops_grow()
                 };
                 if (!stopped) kc_all();
                 // How far the farthest point of an edge or a triangle past max_tol is from the
-                // level set, 0 for one that no rise or dip rule applies to. The rise side in
-                // floating point: 33 points on the edge, then a golden-section search next to the
-                // highest. It orders the cuts and compares edges, and decides no cut: whether a
-                // rule applies, and where it cuts, stay exact. Why: the exact largest f
-                // (edge_f_range()) was 48 % of the run (clipped screw in).
+                // level set, 0 for one that no rise or dip rule applies to. The rise side by
+                // kc_top(). It orders the cuts and compares edges, and decides no cut: whether a
+                // rule applies stays exact.
                 std::map<E2, double> kc_far_memo,
                     kc_far_t; // kc_far_t: where on the edge, the rise side
                 const auto kc_far = [&](const E2& e) {
                     if (const auto it = kc_far_memo.find(e); it != kc_far_memo.end())
                         return it->second;
                     double d = 0;
-                    if (cu_edge(e, true))
-                        std::tie(d, kc_far_t[e]) = kc_top(e, cu_edge(e, true)->t.to_double());
+                    if (cu_edge(e, true)) std::tie(d, kc_far_t[e]) = kc_top(e);
                     if (const CuCut& k = cu_edge(e, false))
                         d = std::max(d, std::abs(dist_k(0, to_double(k->point)) - delta));
                     return kc_far_memo[e] = d;
@@ -5469,7 +5454,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     for (const size_t t : ts)
                         if (t < kc_t0) kc_tet(t, true);
                     for (size_t v = kc_v0; v < vert_capacity(); ++v) {
-                        un_c.erase(v);
                         kc_V[v].m_conn_tets.clear();
                         kc_V[v].m_is_removed = true;
                         kc_vtx(v, false);
@@ -5508,9 +5492,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                         const VtxF &a = vf(e[0]), &b = vf(e[1]);
                         const auto t = grow_exact::edge_reaches(I0, a.p, b.p, cp.delta + cp.tau);
                         if (!t) continue;
-                        // the farthest point from I, and t where W's term is what is beyond
-                        const auto far = grow_exact::edge_f_range(I0, a.p, b.p, a.f2, b.f2);
-                        for (const Rational& x : {far.ok ? far.t_max : *t, *t}) {
+                        // the farthest point from I, or t if that one is not beyond
+                        for (const Rational& x : {Rational(kc_top(e).second), *t}) {
                             const Vector3r q = a.p + (b.p - a.p) * x;
                             if (!(Rational(0) < x && x < Rational(1)) ||
                                 !grow_exact::f_gt(I0.sq_dist(q), cp.delta + cp.tau))
@@ -6060,7 +6043,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     eag_stop ? "yes" : "no");
             }
             if (!stopped) { // the sizing at what is left
-                un_t.clear(), un_c.clear();
+                un_t.clear();
                 const double s_floor = std::max(
                     m_offset_params.min_sizing_scalar,
                     l_term / std::max(m_params.l, 1e-300));

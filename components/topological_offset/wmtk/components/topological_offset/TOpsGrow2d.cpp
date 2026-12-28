@@ -1691,28 +1691,13 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::array<size_t, 3> cut{};
     };
     CrRound cr_r;
-    // The point of the edge where f is largest (floating point, searched from tb on), and f - delta
-    // there.
-    const auto kc_top = [&](const std::array<size_t, 2>& e,
-                            double tb) { // largest f - delta on e found from tb on, and where
+    // The point of the edge where f is largest, up to tau / 10, and f - delta there.
+    const auto kc_top = [&](const std::array<size_t, 2>& e) {
         const Vector2d a = P(e[0]), u = P(e[1]) - a;
-        const auto f = [&](const double t) { return dist_k(0, a + t * u) - delta; };
-        double d = f(tb);
-        for (int i = 1; i < 32; ++i)
-            if (const double x = f(i / 32.); x > d) d = x, tb = i / 32.;
-        double tm = tb;
-        const double g = 0.6180339887498949;
-        double lo = std::max(0., tb - 1. / 32), hi = std::min(1., tb + 1. / 32);
-        double t1 = hi - g * (hi - lo), t2 = lo + g * (hi - lo), f1 = f(t1), f2 = f(t2);
-        for (int i = 0; i < 20; ++i) {
-            if (f1 > d) d = f1, tm = t1;
-            if (f2 > d) d = f2, tm = t2;
-            if (f1 < f2)
-                lo = t1, t1 = t2, f1 = f2, t2 = lo + g * (hi - lo), f2 = f(t2);
-            else
-                hi = t2, t2 = t1, f2 = f1, t1 = hi - g * (hi - lo), f1 = f(t1);
-        }
-        return std::pair<double, double>(d, tm);
+        return grow_exact::farthest_on_edge(
+            [&](const double t) { return dist_k(0, a + t * u) - delta; },
+            I0.lipschitz() * u.norm(),
+            .1 * tol);
     };
     // Cuts edge e, to which a rule applies.
     // t_at: the cut point from e[0], in place of the rule's.
@@ -1732,7 +1717,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         const bool given = t.rule > 1 || t.contact; // the test gave the point
         Rational top = given ? t.cut.t : Rational(0);
         if (!t_at && t.rule == 2) { // at the largest f, if the rule allows that point
-            const Rational y(kc_top(e, top.to_double()).second);
+            const Rational y(kc_top(e).second);
             if (Rational(0) < y && y < Rational(1) &&
                 grow_exact::f_ge(
                     I0.sq_dist(Vector2r(a.p + (b.p - a.p) * y)),
@@ -3460,7 +3445,11 @@ void TopoOffsetTriMesh::t_ops_grow()
         od_ev("end-of-growth");
         rs.splits = r3a_split();
         od_ev("remeshing-splits");
-        if (!redo_vs.empty()) { // the splits alone
+        if (!redo_vs.empty()) { // the splits and the swaps alone, as 3D's
+            for (const Tuple& f : get_faces())
+                m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+            r3c_swap(rs);
+            od_ev("remeshing-swaps");
             r3_end();
             front_F.reset();
             return;
@@ -3973,7 +3962,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                         return std::abs(dist_k(0, P(e[0]) + y * (P(e[1]) - P(e[0]))) - delta);
                     };
                     if (t.rule == 2) {
-                        std::tie(d, kc_far_t[e]) = kc_top(e, t.cut.t.to_double());
+                        std::tie(d, kc_far_t[e]) = kc_top(e);
                         const VtxF &a = vf(e[0]), &b = vf(e[1]);
                         if (const auto y = grow_exact::dip_on_edge(
                                 I0,
@@ -4160,9 +4149,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                         const Vector3r pa = grow_exact::lift(a.p), pb = grow_exact::lift(b.p);
                         const auto t = grow_exact::edge_reaches(I0, pa, pb, cp.delta + cp.tau);
                         if (!t) continue;
-                        // the farthest point from I, and t where W's term is what is beyond
-                        const auto far = grow_exact::edge_f_range(I0, pa, pb, a.f2, b.f2);
-                        for (const Rational& x : {far.ok ? far.t_max : *t, *t}) {
+                        // the farthest point from I, or t if that one is not beyond
+                        for (const Rational& x : {Rational(kc_top(e).second), *t}) {
                             const Vector2r q = a.p + (b.p - a.p) * x;
                             if (!(Rational(0) < x && x < Rational(1)) ||
                                 !grow_exact::f_gt(I0.sq_dist(q), cp.delta + cp.tau))
