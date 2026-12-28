@@ -664,8 +664,6 @@ struct Parameters : public wmtk::OptimizerParameters
                     "features and forbid the side not to grow into");
             if (!per_input_envelopes)
                 log_and_throw_error("EXPERIMENTAL_t_ops_grow needs per_input_envelopes");
-            if (num_threads != 0)
-                log_and_throw_error("EXPERIMENTAL_t_ops_grow: num_threads 0 only");
             const double held =
                 envelope_size * std::max({1.0, order2_envelope_ratio, feature_envelope_ratio});
             const Rational tau(t_ops_grow_tau), max_tol(t_ops_grow_max_tol),

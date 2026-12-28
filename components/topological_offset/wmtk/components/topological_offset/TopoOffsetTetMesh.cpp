@@ -6,7 +6,7 @@
 #include <wmtk/utils/Logger.hpp>
 #include <wmtk/utils/SimplicialEmbedding.hpp>
 #include <wmtk/utils/WindingNumber.hpp>
-#include "GrowthShared.hpp"
+#include "Growth3d.hpp"
 #include "SimplicialComplexBVH.hpp"
 #include "TopoOffsetTetMesh.h"
 
@@ -540,10 +540,8 @@ bool TopoOffsetTetMesh::face_is_held(const Tuple& f) const
     // is surface_envelope_for_face()'s to answer, and is excluded here for vertex_is_held().
     // Every region boundary, the input complex's included, in the loop as in a TetWild pass --
     // a region face the front lies along too (BOTH HELD AND FRONT), by its class, as
-    // surface_envelope_for_face() holds it. Growth: every tracked face
-    // (m_t_ops_grow_hold_tracked).
-    return m_t_ops_grow_hold_tracked || !face_is_offset_surface_live(f) ||
-           face_is_region(f.fid(*this));
+    // surface_envelope_for_face() holds it.
+    return !face_is_offset_surface_live(f) || face_is_region(f.fid(*this));
 }
 
 bool TopoOffsetTetMesh::vertex_is_held(const size_t vid) const
@@ -740,10 +738,8 @@ bool TopoOffsetTetMesh::smoothing_position_is_allowed(const size_t vid, const Ve
 {
     // See the declaration. The excess where the move started, recorded by smooth_before().
     if (!TetOptimizerMesh::smoothing_position_is_allowed(vid, p)) return false;
-    // Growth's smoothing has its own rule. As 2D's.
-    if (m_t_ops_grow_side_ok) {
-        if (!m_t_ops_grow_side_ok(vid, p)) return false;
-    }
+    // Growth's remeshing: the level set; the move started where smooth_before() recorded.
+    if (m_growth && !m_growth->move_allowed(vid, m_needle_pre.local().second, p)) return false;
     if (m_region_sides.empty()) return true;
     if (region_excess(vid, p) > std::max(0., m_region_excess_pre.local())) {
         ++m_region_side_refused;
@@ -3675,11 +3671,9 @@ bool TopoOffsetTetMesh::invariants(const std::vector<Tuple>& tets)
     // is not (an un-rounded vertex handed on in V_rational: m_posf is only its rounding, in which
     // its cells can be flat or inverted). A flat tet is refused, as before. Const, so smoothing,
     // which runs this on a ring of neighbours, records no read (TetOptimizerMesh::smooth_after()).
-    const bool grow_checked = std::exchange(m_t_ops_grow_checked, false); // see the flag
     for (const Tuple& t : tets) {
         if (is_inverted(oriented_tet_vids(t))) return false;
     }
-    if (m_t_ops_grow_check && !grow_checked && !m_t_ops_grow_check(tets)) return false;
     return true;
 }
 

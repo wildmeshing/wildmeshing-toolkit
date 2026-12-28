@@ -282,6 +282,34 @@ TEST_CASE("held_faces_and_their_envelopes", "[3d][envelope]")
 }
 
 
+TEST_CASE("growth-front-does-not-close-on-the-wall", "[3d][growth]")
+{
+    // O lies along the wall z = 0 as a bar whose cross-section here is one triangle (a, b, w), with
+    // b and w on the wall. The collapse a -> b leaves (b, w) of it, one edge: Growth's remeshing
+    // refuses it, for which the link condition has to see the wall.
+    const size_t a = 0, b = 1, w = 2;
+    Eigen::Matrix<double, Eigen::Dynamic, 3> V(6, 3);
+    V << 0, 0, 0.5, 0, 1, 0, 0, -1, 0, 1, 0, 0, -1, 0, 0, 0, 0, 2;
+    Eigen::MatrixXi T(6, 4); // two tets of O, then four around a
+    T << 0, 2, 1, 3, 0, 1, 2, 4, 0, 1, 5, 3, 0, 2, 3, 5, 0, 1, 4, 5, 0, 2, 5, 4;
+    Parameters param;
+    param.t_ops_grow = true;
+    param.box_min = Vector3d(-1, -1, 0);
+    param.box_max = Vector3d(1, 1, 2);
+    TopoOffsetTetMesh mesh(param, 0);
+    MatrixXd V_env;
+    MatrixXi F_env;
+    mesh.init_from_image(V, T, MatrixSi(6, 1), V_env, F_env, {"a"});
+    for (size_t t = 0; t < 2; ++t) mesh.m_tet_attribute[t].label = 2;
+    mesh.close_labels({0, 1});
+    mesh.label_offset_boundary();
+    mesh.m_tetwild_pass = true;
+    mesh.init_vertex_order();
+    CHECK(mesh.vertex_is_on_surface(a));
+    CHECK(mesh.face_is_on_surface(std::get<1>(mesh.tuple_from_face({{b, w, 3}}))));
+    CHECK_FALSE(mesh.substructure_link_condition(mesh.tuple_from_edge({{a, b}})));
+}
+
 TEST_CASE("held_and_front_face_keeps_its_envelope", "[3d][envelope]")
 {
     // A HELD face that is also FRONT: held_faces_and_their_envelopes' two tets, tet 0 the band and

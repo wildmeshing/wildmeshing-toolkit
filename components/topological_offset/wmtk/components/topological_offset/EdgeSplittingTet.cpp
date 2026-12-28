@@ -946,7 +946,9 @@ void TopoOffsetTetMesh::close_labels(const std::vector<size_t>& tids)
     }
     for (const size_t tid : tids) {
         for (const size_t v : oriented_tet_vids(tid)) {
-            m_vertex_extra[v].m_is_on_input = m_vertex_extra[v].label == 1;
+            // Written only where it changes: another thread may read it at a neighbour it holds.
+            VertexExtra& x = m_vertex_extra[v];
+            if (x.m_is_on_input != (x.label == 1)) x.m_is_on_input = x.label == 1;
         }
     }
     // Several entries: a complex vertex an operation has just made (on a complex edge or face)
@@ -1061,8 +1063,7 @@ bool TopoOffsetTetMesh::split_after_cells(
     // EDGE's membership. split_before_cells() measured that live, before the split. (It used to
     // be the AND of the endpoints' flags, which over-approximates: two surface vertices joined by
     // an edge through the band interior are not a surface edge.)
-    // Growth: never, see refresh_offset_membership().
-    ve.m_is_on_offset = !m_offset_params.t_ops_grow && m_opt_split_cache.local().is_edge_on_offset;
+    ve.m_is_on_offset = m_opt_split_cache.local().is_edge_on_offset;
     // The other tag regions, from the edge (split_adjust_position() wrote the same before).
     ve.m_is_on_region = m_opt_split_cache.local().is_edge_on_region;
     // Read by the needle diagnostics.

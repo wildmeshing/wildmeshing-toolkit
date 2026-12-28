@@ -169,9 +169,7 @@ void Growth3d::run()
     const Parameters& params = m_mesh.m_offset_params;
     if (params.debug_output) write_frame(params.output_path + "_grow_mesh_start.vtu");
     check_input();
-    set_remesh_hooks();
     init_sizing();
-    m_mesh.init_vertex_order();
     const std::vector<size_t> vs = all_vids();
     logger().info(
         "\t[grow] start (3D): delta {:.6g}, tol {:.3g}, l {:.3g}, max_tol {:.3g}, front vertices "
@@ -824,14 +822,16 @@ bool Growth3d::unreachable(const size_t v)
 bool Growth3d::exit_test()
 {
     double worst = 0; // the engine's energy of a tet is AMIPS cubed
-    for (const size_t t : all_tids())
-        worst = std::max(worst, std::cbrt(m_mesh.get_quality(m_mesh.oriented_tet_vids(t))));
+    for (const size_t t : all_tids()) {
+        double& q = m_mesh.m_tet_attribute[t].m_quality;
+        q = m_mesh.get_quality(m_mesh.oriented_tet_vids(t));
+        worst = std::max(worst, std::cbrt(q));
+    }
     if (worst > m_mesh.m_params.stop_energy) {
         // the engine's stall refinement: a finer sizing around the worst tets
         if (m_stall_cooldown > 0) {
             --m_stall_cooldown;
         } else if (m_stall_worst > 0. && m_mesh.optimization_stalled(m_stall_worst, worst)) {
-            refresh_quality();
             m_mesh.refine_sizing_around_worst(worst);
             m_stall_cooldown = m_mesh.m_params.stuck_refine_cooldown;
         }

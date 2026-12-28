@@ -170,7 +170,6 @@ void Growth2d::run()
     const Parameters& params = m_mesh.m_offset_params;
     if (params.debug_output) write_frame(params.output_path + "_grow_mesh_start.vtu");
     check_input();
-    set_remesh_hooks();
     init_sizing();
     const std::vector<size_t> vs = all_vids();
     logger().info(
@@ -784,14 +783,16 @@ bool Growth2d::unreachable(const size_t v)
 bool Growth2d::exit_test()
 {
     double worst = 0;
-    for (const size_t f : all_fids())
-        worst = std::max(worst, m_mesh.get_quality(m_mesh.oriented_tri_vids(f)));
+    for (const size_t f : all_fids()) {
+        double& q = m_mesh.m_face_attribute[f].m_quality;
+        q = m_mesh.get_quality(m_mesh.oriented_tri_vids(f));
+        worst = std::max(worst, q);
+    }
     if (worst > m_mesh.m_params.stop_energy) {
         // the engine's stall refinement: a finer sizing around the worst triangles
         if (m_stall_cooldown > 0) {
             --m_stall_cooldown;
         } else if (m_stall_worst > 0. && m_mesh.optimization_stalled(m_stall_worst, worst)) {
-            refresh_quality();
             m_mesh.refine_sizing_around_worst(worst);
             m_stall_cooldown = m_mesh.m_params.stuck_refine_cooldown;
         }

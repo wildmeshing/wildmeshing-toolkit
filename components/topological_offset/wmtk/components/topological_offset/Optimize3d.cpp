@@ -221,61 +221,28 @@ bool TopoOffsetTetMesh::is_edge_on_offset(const Tuple& loc)
 
 bool TopoOffsetTetMesh::vertex_is_on_surface(const size_t vid) const
 {
-    // Growth's length collapses: on a face of its substructure.
-    if (m_t_ops_grow_sub_on) return m_t_ops_grow_sub_on(vid);
     // On a tracked face: a region boundary or the offset surface. Not the domain wall, which is
     // no tracked face (the box rule holds it): the substructure queries walk the tracked faces
     // this admits a vertex to (TetMesh::compute_vertex_order() throws for a vertex it admits that
     // has none). Until 2026-11-05 the wall was tracked and counted here, through
-    // vertex_is_on_region().
-    return m_vertex_extra.at(vid).m_is_on_region || m_vertex_extra.at(vid).m_is_on_offset;
+    // vertex_is_on_region(). While Growth remeshes the wall counts, as in face_is_on_surface().
+    return m_vertex_extra.at(vid).m_is_on_region || m_vertex_extra.at(vid).m_is_on_offset ||
+           (growth_remeshes() && !m_vertex_attribute.at(vid).on_bbox_faces.empty());
 }
 
 bool TopoOffsetTetMesh::face_is_on_surface(const size_t fid) const
 {
-    // A face's id is its lowest cell's id times 4 plus its local index there
-    // (TetMesh::Tuple::fid()). Growth's length collapses: its substructure. Else the stored flag.
-    if (m_t_ops_grow_sub) {
-        std::array<size_t, 3> f = get_face_vids(tuple_from_face(fid / 4, int(fid % 4)));
-        std::sort(f.begin(), f.end());
-        return m_t_ops_grow_sub(2, f) != 0;
-    }
-    return m_face_attribute.at(fid).m_is_surface_fs;
-}
-
-size_t TopoOffsetTetMesh::substructure_order_of_edge(const std::array<size_t, 2>& vids) const
-{
-    // See the declaration (m_t_ops_grow_sub).
-    if (m_t_ops_grow_sub) return m_t_ops_grow_sub(1, {{vids[0], vids[1], size_t(-1)}});
-    return TetOptimizerMesh::substructure_order_of_edge(vids);
-}
-
-size_t TopoOffsetTetMesh::substructure_order_of_vertex(const size_t vid) const
-{
-    // See the declaration (m_t_ops_grow_sub).
-    if (m_t_ops_grow_sub) return m_t_ops_grow_sub(0, {{vid, size_t(-1), size_t(-1)}});
-    return TetOptimizerMesh::substructure_order_of_vertex(vid);
-}
-
-void TopoOffsetTetMesh::substructure_feature_neighbors(const size_t vid, std::vector<size_t>& out)
-    const
-{
-    // See the declaration (m_t_ops_grow_sub): every edge of order 2 at vid, the ones the link
-    // condition's walk over the substructure's faces finds again included (it removes repeats).
-    if (m_t_ops_grow_sub) {
-        for (const size_t u : get_one_ring_vids_for_vertex(vid)) {
-            if (m_t_ops_grow_sub(1, {{vid, u, size_t(-1)}}) >= 2) out.push_back(u);
-        }
-        return;
-    }
-    TetOptimizerMesh::substructure_feature_neighbors(vid, out);
+    // While Growth remeshes the wall counts, as it does in triwild: O may end on it, and no
+    // collapse may close O or the rest of the domain up against it.
+    return m_face_attribute.at(fid).m_is_surface_fs ||
+           (growth_remeshes() && m_face_attribute.at(fid).m_is_bbox_fs >= 0);
 }
 
 void TopoOffsetTetMesh::label_offset_boundary()
 {
-    // Runs once at the top of the optimization, never again -- as in 2D. It only upgrades the
-    // offset surface to its own class: region and input faces keep class 0 and are
-    // envelope-checked by the shared operations exactly as in tetwild and simwild.
+    // Runs once at the top of the optimization, and in every remeshing of Growth -- as in 2D. It
+    // only upgrades the offset surface to its own class: region and input faces keep class 0 and
+    // are envelope-checked by the shared operations exactly as in tetwild and simwild.
 
     // Cell quality, which the shared operations read and keep up to date from here on.
     for (const Tuple& t : get_tets()) {
@@ -871,8 +838,6 @@ bool TopoOffsetTetMesh::swap_capture_tag(const std::vector<size_t>& tids)
 
 bool TopoOffsetTetMesh::swap_before_interior(const std::vector<size_t>& tids)
 {
-    // Growth's own rules first.
-    if (m_t_ops_grow_swap_hook && !m_t_ops_grow_swap_hook(tids, false)) return false;
     // m_face_extra and the edge label, as the base's face_attribute_tracker(); swap_after_cells()
     // assigns them.
     face_extra_capture(tids, m_face_extra_swap.local());
@@ -921,8 +886,6 @@ bool TopoOffsetTetMesh::swap_before_surface(
     const size_t c,
     const size_t d)
 {
-    // Growth's own rules first.
-    if (m_t_ops_grow_swap_hook && !m_t_ops_grow_swap_hook(tids, true)) return false;
     // m_face_extra and the edge label, as the base's face_attribute_tracker(); swap_after_cells()
     // assigns them.
     face_extra_capture(tids, m_face_extra_swap.local());
@@ -955,6 +918,15 @@ bool TopoOffsetTetMesh::swap_before_surface(
     if (fid_abc == static_cast<size_t>(-1) || fid_abd == static_cast<size_t>(-1)) {
         return swap_reject(SwapReject::app_fid_missing);
     }
+    // Growth: a flip of the front, where faces of O (or of I alone) lie beside tets outside O,
+    // gives the tet of its four vertices to O or takes it away. Only Growth claims and gives up, so
+    // no swap changes the front.
+    if (m_offset_params.t_ops_grow && m_face_extra[fid_abc].label != 0 &&
+        std::any_of(tids.begin(), tids.end(), [&](const size_t t) {
+            return m_tet_attribute[t].label == 0;
+        })) {
+        return swap_reject(SwapReject::surface_not_allowed);
+    }
     if (m_face_attribute[fid_abc].m_surface_class != m_face_attribute[fid_abd].m_surface_class) {
         return swap_reject(SwapReject::app_class_mismatch);
     }
@@ -964,6 +936,12 @@ bool TopoOffsetTetMesh::swap_before_surface(
     // removed cell, which the replaced triangles are in, and the engine would write the surface's
     // marks over the wall's (m_is_bbox_fs), which is no tracked face. Refused.
     if (tids.size() == 3) {
+        // Growth: nor a flip of I's faces onto an edge I already has, which would close a loop of I
+        if (m_offset_params.t_ops_grow && m_face_extra[fid_abc].label == 1 &&
+            m_edge_attribute[tuple_from_edge(std::array<size_t, 2>{{c, d}}).eid(*this)].label ==
+                1) {
+            return swap_reject(SwapReject::flip_cd_nonmanifold);
+        }
         for (const size_t x : {a, b}) {
             const size_t fid = std::get<1>(tuple_from_face(std::array<size_t, 3>{{x, c, d}}));
             if (m_face_attribute[fid].m_is_bbox_fs >= 0) {
@@ -1635,7 +1613,6 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
         return false;
     }
     const size_t v1_id = collapse_cache.local().v1_id, v2_id = collapse_cache.local().v2_id;
-    if (m_t_ops_grow_collapse_vertex && !m_t_ops_grow_collapse_vertex(v1_id, v2_id)) return false;
     // the region sides' excess at the two ends before (collapse_edge_after())
     {
         const auto& cc = collapse_cache.local();
@@ -1649,8 +1626,6 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     if (!substructure_link_condition(t)) {
         return collapse_reject(CollapseReject::app_substructure_link);
     }
-    // Growth's link condition on O, last: the expensive check.
-    if (m_t_ops_grow_collapse_last && !m_t_ops_grow_collapse_last(v1_id, v2_id)) return false;
     // What the after-hooks read, for the tries that every rule let pass: most fail one.
     //
     // m_face_extra, as the base's collapse_edge_before() caches m_face_attribute: around the edge
@@ -1835,6 +1810,14 @@ void TopoOffsetTetMesh::collapse_after_vertex(const size_t v1_id, const size_t v
 
     if (m_vertex_extra.at(v1_id).m_is_on_offset) ++iter_cnt_collapse_offset_removed;
 
+    // m_face_extra: the merged faces around the edge (collapse_edge_before()), as the base writes
+    // m_face_attribute just after this returns. A face it cannot find makes the base refuse.
+    for (const auto& [fe, l] : m_face_extra_collapse.local()) {
+        if (const auto found = try_tuple_from_face({{v2_id, l[0], l[1]}}); found.has_value()) {
+            m_face_extra[std::get<1>(found.value())] = fe;
+        }
+    }
+
     // The base ORs its own m_is_on_surface, which is the union of the two; these say which.
     // m_is_on_input is written by close_labels() below, from the label.
     // The offset half is NOT an OR: it is re-derived from the labels, for v2 and for the link of
@@ -1864,13 +1847,6 @@ void TopoOffsetTetMesh::collapse_after_vertex(const size_t v1_id, const size_t v
         m_vertex_extra[w].m_is_on_region = vertex_has_region_face(w);
     }
 
-    // m_face_extra: the merged faces around the edge (collapse_edge_before()), as the base writes
-    // m_face_attribute just after this returns. A face it cannot find makes the base refuse.
-    for (const auto& [fe, l] : m_face_extra_collapse.local()) {
-        if (const auto found = try_tuple_from_face({{v2_id, l[0], l[1]}}); found.has_value()) {
-            m_face_extra[std::get<1>(found.value())] = fe;
-        }
-    }
     // The edge label (collapse_edge_before()), then the closure over v2's ring -- which is
     // where v2 gets v1's label when v1 carried more.
     const std::vector<size_t> ring2 = get_one_ring_tids_for_vertex(v2_id);
@@ -1891,6 +1867,7 @@ void TopoOffsetTetMesh::split_after_vertex(const size_t v_id, const bool is_edge
     if (is_edge_open_boundary) {
         m_vertex_attribute[v_id].m_order = 2;
     }
+    if (m_offset_params.t_ops_grow) refresh_offset_membership(v_id);
 
     // Diagnostic, see the header. Every cell incident to the midpoint was created by this split,
     // so a MAX_ENERGY cell here is one this split manufactured; a split is never refused on
@@ -1906,14 +1883,6 @@ void TopoOffsetTetMesh::split_after_vertex(const size_t v_id, const bool is_edge
 
 bool TopoOffsetTetMesh::split_adjust_position(const size_t v_id, const std::vector<Tuple>& children)
 {
-    // Growth's remeshing (m_t_ops_grow_check is set around it alone): a new vertex takes the
-    // largest index of the mesh, as in Growth's own splits.
-    if (m_t_ops_grow_check && v_id + 1 != vert_capacity())
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: a split of the remeshing gave its vertex the index {}, not "
-            "the largest of the mesh ({})",
-            v_id,
-            vert_capacity() - 1);
     // Label growth's split (growth_splits()): the new vertex at the bisection's fraction s of the
     // edge from u, exactly. On the edge, no child inverts: a child's signed volume is s or 1 - s
     // times its parent's. Rounded where the rounding inverts no child, else kept exact, as the
@@ -1987,10 +1956,6 @@ bool TopoOffsetTetMesh::smooth_before(const Tuple& t)
         ++m_smooth_trace.before_bbox;
         return false;
     }
-
-    // Growth's smoothing. As 2D's.
-    m_t_ops_grow_checked = false; // smooth_after()'s flag
-    if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
 
     return true;
 }
@@ -2066,53 +2031,7 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
     // over the ring (smoothing_extra_energy() gives none), its quality veto on the ring's max, a
     // held vertex's projected step on the max (smoothing_ring_energy()); the front held in its
     // envelope by smoothing_energy_envelope() like any held vertex.
-    if (tetwild_rules()) {
-        // Growth's smoothing. As 2D's.
-        if (m_t_ops_grow_smooth_role) {
-            // A move that Growth's check refuses is tried again at half the distance, then a
-            // quarter, and so on. A vertex on a tracked surface or curve keeps the engine's single
-            // move: these tries would leave the surface.
-            const auto& VA = m_vertex_attribute;
-            const bool held =
-                VA[vid].m_is_on_surface || (m_track_feature_edges && vertex_has_tagged_edge(vid));
-            if (!m_t_ops_grow_check || held) return TetOptimizerMesh::smooth_after(t);
-            const Vector3d x0 = VA[vid].m_posf;
-            const auto locs = get_one_ring_tets_for_vertex(t);
-            double before = 0.;
-            for (const Tuple& loc : locs) {
-                const size_t tid = loc.tid(*this);
-                before = std::max(before, smoothing_cell_energy(tid, cell_quality(tid)));
-            }
-            if (!TetOptimizerMesh::smooth_after(t)) return false;
-            if (m_t_ops_grow_check(locs)) {
-                m_t_ops_grow_checked = true;
-                return true;
-            }
-            const Vector3d y = m_vertex_attribute[vid].m_posf;
-            const int n_tries = std::max(1, m_params.project_line_search_steps);
-            for (int k = 1; k < n_tries; ++k) {
-                const Vector3d z = x0 + std::ldexp(1., -k) * (y - x0);
-                if (!((z - x0).norm() > 0.)) break;
-                m_vertex_attribute[vid].m_posf = z;
-                m_vertex_attribute[vid].set_pos_to_posf();
-                bool ok = smoothing_position_is_allowed(vid, z);
-                for (size_t i = 0; ok && i < locs.size(); ++i) ok = !is_inverted(locs[i]);
-                double after = 0.;
-                for (size_t i = 0; ok && i < locs.size(); ++i) {
-                    const size_t tid = locs[i].tid(*this);
-                    const double q = get_quality(locs[i]);
-                    set_cell_quality(tid, q);
-                    after = std::max(after, smoothing_cell_energy(tid, q));
-                }
-                if (ok && after <= before && m_t_ops_grow_check(locs)) {
-                    m_t_ops_grow_checked = true;
-                    return true;
-                }
-            }
-            return false; // the engine rolls the position and the stored qualities back
-        }
-        return TetOptimizerMesh::smooth_after(t);
-    }
+    if (tetwild_rules()) return TetOptimizerMesh::smooth_after(t);
 
     // Every vertex, front or not, goes through the shared smoother -- same solver, line search and
     // accept tests -- with the offset's options: its objective is its part of the energy
@@ -4622,6 +4541,67 @@ TopoOffsetTetMesh::FoldCount TopoOffsetTetMesh::count_folds(
     return c;
 }
 
+bool TopoOffsetTetMesh::edge_is_fold(const size_t a, const size_t b) const
+{
+    std::vector<std::pair<std::array<size_t, 3>, Vector3d>> fs; // the offset faces, their normals
+    for_each_live_offset_face_at(a, [&](const std::array<size_t, 3>& f, const size_t tid) {
+        Vector3d n;
+        if (std::find(f.begin(), f.end(), b) != f.end() &&
+            front_face_out_normal_in(f[0], f[1], f[2], tid, n)) {
+            fs.push_back({f, n});
+        }
+        return false;
+    });
+    const auto field_angle = [&](const int k) {
+        const auto& [f, n] = fs[size_t(k)];
+        return front_face_angle_to_field(f[0], f[1], f[2], n);
+    };
+    return fs.size() == 2 && fold_test(
+                                 fs[0].second.normalized(),
+                                 fs[1].second.normalized(),
+                                 field_angle,
+                                 m_offset_params.foldover_angle) == FoldTest::fold;
+}
+
+std::vector<std::array<size_t, 2>> TopoOffsetTetMesh::folds_around(
+    const std::vector<size_t>& vs) const
+{
+    std::vector<std::array<size_t, 2>> edges;
+    for (const std::array<size_t, 3>& f : tracked_faces_around(vs, false)) {
+        for (const auto& [i, j] : {std::pair{0, 1}, {0, 2}, {1, 2}})
+            edges.push_back({{f[i], f[j]}});
+    }
+    wmtk::vector_unique(edges);
+    std::erase_if(edges, [&](const auto& e) { return !edge_is_fold(e[0], e[1]); });
+    return edges;
+}
+
+void TopoOffsetTetMesh::tracked_surface_before(const std::vector<size_t>& vs, const bool all)
+{
+    if (!m_offset_params.t_ops_grow) return TetOptimizerMesh::tracked_surface_before(vs, all);
+    if (all) return;
+    auto& folds = m_folds_before.local();
+    folds = folds_around(vs);
+    for (std::array<size_t, 2>& e : folds) { // vs of a collapse: the removed vertex, the kept one
+        std::replace(e.begin(), e.end(), vs.front(), vs.back());
+        std::sort(e.begin(), e.end());
+    }
+}
+
+bool TopoOffsetTetMesh::tracked_surface_after(const std::vector<size_t>& vs, const bool all)
+{
+    if (!m_offset_params.t_ops_grow) return TetOptimizerMesh::tracked_surface_after(vs, all);
+    if (all) return true;
+    const auto& before = m_folds_before.local();
+    const auto folds = folds_around(vs);
+    if (std::all_of(folds.begin(), folds.end(), [&](const auto& e) {
+            return std::find(before.begin(), before.end(), e) != before.end();
+        }))
+        return true;
+    ++m_surface_fold_refusals;
+    return false;
+}
+
 bool TopoOffsetTetMesh::edge_is_offset_surface_live(const size_t a, const size_t b) const
 {
     for (const size_t tid : get_incident_tids_for_edge(a, b)) {
@@ -4741,11 +4721,17 @@ bool TopoOffsetTetMesh::vertex_has_live_offset_face(const size_t vid) const
 
 void TopoOffsetTetMesh::refresh_offset_membership(const size_t vid)
 {
-    // Growth tracks no face as the offset surface, so no vertex is on it. With the flag set,
-    // vertex_is_on_surface() would admit a vertex on no tracked face, and compute_vertex_order()
-    // throws on one.
+    if (!m_offset_params.t_ops_grow) {
+        m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_face(vid);
+        return;
+    }
+    // Growth tracks the front while it remeshes alone, by label_offset_boundary()'s test.
+    const auto faces = growth_remeshes() ? faces_at_vertex(vid) : std::vector<VertexFace>();
     m_vertex_extra[vid].m_is_on_offset =
-        !m_offset_params.t_ops_grow && vertex_has_live_offset_face(vid);
+        std::any_of(faces.begin(), faces.end(), [this](const VertexFace& f) {
+            return m_face_extra[f.fid].label == 2 && f.tets.size() == 2 &&
+                   m_tet_attribute[f.tets[0]].label != m_tet_attribute[f.tets[1]].label;
+        });
 }
 
 bool TopoOffsetTetMesh::vertex_has_region_face(const size_t vid) const
@@ -5055,7 +5041,7 @@ void TopoOffsetTetMesh::build_offset_envelope()
     // surface's too (its own key, offset_envelope, went on 2026-10-20).
     // the remesh pass alone holds the front in its own envelope
     // (m_construction_envelope_eps, 0 at every other time): remesh_pass_after_growth_envelope
-    // after label growth, half the traced distance before it or without it.
+    // after label growth, half the traced distance before it or without it, l under Growth.
     const bool construction_envelope = m_construction_envelope_eps > 0.;
     const double eps = construction_envelope ? m_construction_envelope_eps
                                              : std::max(m_offset_params.envelope_size, 1e-12);

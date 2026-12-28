@@ -45,6 +45,8 @@ class WindingNumberHierarchy;
 
 namespace wmtk::components::topological_offset {
 
+class Growth3d;
+
 class SimplicialComplexBVH;
 
 const int64_t TEMP_OFFSET_TET_TAG = -1;
@@ -782,8 +784,8 @@ public:
      */
     bool optimize_construction_pass(const std::string& front_envelope);
     /// The offset surface's envelope eps while optimize_construction_pass() runs: half the
-    /// distance the march traced the front to, m_construction_distance / 2. 0 at every other time,
-    /// when build_offset_envelope() takes envelope_size.
+    /// distance the march traced the front to, m_construction_distance / 2; and l while Growth
+    /// remeshes. 0 at every other time, when build_offset_envelope() takes envelope_size.
     double m_construction_envelope_eps = 0.;
     /// Which envelope that is, for the log: "half_traced_distance", "envelope_size", "front_conv".
     std::string m_construction_envelope_name;
@@ -795,6 +797,8 @@ public:
     /// equilateral AMIPS term alone, no band term; and the operations and the smoother follow
     /// TetWild's own rules (m_op_rules, set there too).
     bool m_tetwild_pass = false;
+    /// Whether Growth remeshes (Growth3d::remesh()), which holds the front as a TetWild pass does.
+    bool growth_remeshes() const { return m_offset_params.t_ops_grow && m_tetwild_pass; }
 
     /**
      * @brief Which rules the operations and the smoother follow -- the one switch for them.
@@ -2019,6 +2023,17 @@ public:
     FoldCount count_folds(
         std::vector<std::array<size_t, 3>>* fold_faces = nullptr,
         bool domain_boundary = false) const;
+    /// Whether edge (a, b) is a fold (fold_test()), from a's tets alone.
+    bool edge_is_fold(size_t a, size_t b) const;
+    /// The edges of the tracked faces with a corner among vs that are folds.
+    std::vector<std::array<size_t, 2>> folds_around(const std::vector<size_t>& vs) const;
+    /// Growth's check of the tracked surface (the engine's hooks): an operation is refused if it
+    /// makes a fold that was not there before. A collapse carries a fold of the removed vertex to
+    /// the kept one. Not asked of a split, which moves nothing, nor of a swap (`all`), since none
+    /// changes the front (swap_before_surface()).
+    void tracked_surface_before(const std::vector<size_t>& vs, bool all) override;
+    bool tracked_surface_after(const std::vector<size_t>& vs, bool all) override;
+    wmtk::threading::enumerable_thread_specific<std::vector<std::array<size_t, 2>>> m_folds_before;
     /// Whether edge (a, b) lies on the band's outer surface: some incident face does.
     bool edge_is_offset_surface_live(size_t a, size_t b) const;
     /// Every live offset-surface face as a sorted vertex triple.
@@ -2818,8 +2833,7 @@ public:
         const auto found = try_tuple_from_face(vids);
         if (!found) return m_envelope; // the split's verdict on a parent face of another class
         const Tuple& f = std::get<0>(*found);
-        if (!m_t_ops_grow_hold_tracked && f.switch_tetrahedron(*this) &&
-            face_is_offset_surface_live(f)) {
+        if (f.switch_tetrahedron(*this) && face_is_offset_surface_live(f)) {
             return m_tetwild_pass ? m_offset_envelope : nullptr;
         }
         return face_is_held(f) ? TetOptimizerMesh::surface_envelope_for_face(vids, attr) : nullptr;
@@ -3524,6 +3538,9 @@ public:
     /// say what is in O: 1 on the input, 2 on the rest of O, 0 off O.
     void t_ops_grow();
     friend class Growth3d; // it calls the engine's protected functions
+    /// Set around the smoothing of Growth's remeshing, which asks it about the level set
+    /// (Growth3d::move_allowed()); null elsewhere.
+    Growth3d* m_growth = nullptr;
     /// The place of a split made by Growth (EdgeSplitMode::TSplit): at `fraction` of the edge from
     /// its end `from`, exactly. new_vertex is the vertex the split made.
     struct TSplitPlacement
@@ -3533,34 +3550,8 @@ public:
         size_t new_vertex = size_t(-1);
     };
     wmtk::threading::enumerable_thread_specific<TSplitPlacement> m_t_split;
-    /// Growth's own rules on the engine's operations, set by Growth3d while it remeshes and null
-    /// otherwise. Each returns false to refuse; the engine then puts the mesh back.
-    /// Asked last by invariants(), with the tets the operation made.
-    std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
     /// Turns g, the direction toward the input at x, toward the forbidden set where that is nearer.
     std::function<void(const Vector3d&, Vector3d&)> m_t_ops_grow_toward_forbidden;
-    /// Asked by collapse_edge_before() for the collapse of v1 onto v2: the first after the base's
-    /// rules, the second (the link condition on O) last.
-    std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
-    /// Asked first by swap_before_interior() (false) and swap_before_surface() (true), with the tets
-    /// around the edge.
-    std::function<bool(const std::vector<size_t>&, bool)> m_t_ops_grow_swap_hook;
-    /// Set while Growth smooths: whether vertex vid may move (0 no, 1 as the engine moves it).
-    std::function<int(size_t)> m_t_ops_grow_smooth_role;
-    /// Every tracked face stays within its envelope, O's front included.
-    bool m_t_ops_grow_hold_tracked = false;
-    /// m_t_ops_grow_check has already accepted the mesh as it stands (smooth_after()).
-    bool m_t_ops_grow_checked = false;
-    /// Whether vertex vid may move to position p (smoothing_position_is_allowed()).
-    std::function<bool(size_t, const Vector3d&)> m_t_ops_grow_side_ok;
-    /// Set while Growth asks the engine's substructure_link_condition(): the substructure it reads in
-    /// place of the tracked faces. (2, face): 1 if the face is in it; (1, {a, b, -}) and (0, {v, -,
-    /// -}): the order of the edge and of the vertex, TetMesh's (0 off it, 1 on a surface, 2 on a
-    /// curve, 3 a point).
-    std::function<size_t(int, const std::array<size_t, 3>&)> m_t_ops_grow_sub;
-    /// Set with it: whether vertex vid is on a face of that substructure. Its own function so that
-    /// Growth can keep each vertex's answer, which the condition asks many times.
-    std::function<bool(size_t)> m_t_ops_grow_sub_on;
 
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// marching_tets(), the re-embedding and the offset tagging. The optimization is
@@ -3892,10 +3883,6 @@ public:
     bool face_is_on_surface(const size_t fid) const override;
 
     size_t get_order_of_vertex(const size_t vid) const override;
-    /// The base's (TetOptimizerMesh), or, with m_t_ops_grow_sub set, its substructure.
-    size_t substructure_order_of_edge(const std::array<size_t, 2>& vids) const override;
-    size_t substructure_order_of_vertex(size_t vid) const override;
-    void substructure_feature_neighbors(size_t vid, std::vector<size_t>& out) const override;
     /// Compute the vertex order for every vertex.
     void init_vertex_order();
 

@@ -86,14 +86,19 @@ void warn_of_faults(
     const int dim)
 {
     if (claimed == 0) logger().warn("\t[grow] no offset was made: no cell was claimed");
-    if (front.off + front.left_out > 0)
+    if (front.left_out > 0)
         logger().warn(
-            "\t[grow] {} of {} front vertices are off the level set: the exit test leaves out {} "
-            "that cannot reach it on this mesh, and accepts the others only where the mesh is at "
-            "its smallest size",
-            front.off + front.left_out,
-            front.vertices,
-            front.left_out);
+            "\t[grow] {} of {} front vertices cannot reach the level set on this mesh; the exit "
+            "test leaves them out",
+            front.left_out,
+            front.vertices);
+    if (front.off > 0)
+        logger().warn(
+            "\t[grow] {} of {} front vertices are off the level set. The exit test accepts that "
+            "only where the mesh is at its smallest size: to refine further there, lower "
+            "EXPERIMENTAL_t_ops_growth_termination_len (or min_sizing_scalar, if that limits it)",
+            front.off,
+            front.vertices);
     if (front.past > 0)
         logger().warn(
             "\t[grow] {} front edges{} have a point past max_tol",

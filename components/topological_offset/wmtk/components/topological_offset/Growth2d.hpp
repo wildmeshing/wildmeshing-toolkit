@@ -7,7 +7,6 @@
 
 #include <array>
 #include <deque>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -34,12 +33,13 @@ class Growth2d
 public:
     explicit Growth2d(TopoOffsetTriMesh& mesh);
     void run();
+    /// Whether the remeshing's smoothing may move v so. As 3D's.
+    bool move_allowed(size_t v, const Vector2d& from, const Vector2d& to);
 
 private:
     using Tuple = TriMesh::Tuple;
     using EdgeSplitMode = TopoOffsetTriMesh::EdgeSplitMode;
     using OpRules = TopoOffsetTriMesh::OpRules;
-    using FoldTest = TopoOffsetTriMesh::FoldTest;
     using VertexAttributes = TopoOffsetTriMesh::VertexAttributes;
 
     /// A triangle by its sorted vertices.
@@ -68,7 +68,6 @@ private:
         std::decay_t<decltype(TopoOffsetTriMesh::m_face_attribute.m_attributes)> fa;
         std::decay_t<decltype(TopoOffsetTriMesh::m_face_extra.m_attributes)> fx;
     };
-    using FrontSeg = std::array<Vector2d, 2>;
 
     // ---- Growth2d.cpp, the loop
 
@@ -241,8 +240,6 @@ private:
     bool allowed_e(const E2& e);
     bool allowed_v(size_t v);
     bool has_forbidden_face(size_t f);
-    /// Whether triangle f is claimed (label 2) and has a forbidden face; the remeshing makes none.
-    bool claimed_forbidden(size_t f);
 
     /// I_{<k}: whether the simplex is an edge of I in no triangle of I, or an end of one.
     bool in_lower_input_e(const E2& e);
@@ -313,40 +310,18 @@ private:
 
     // ---- GrowthRemesh2d.cpp, what the engine's remeshing passes need of us
 
-    /// The substructure of O, or of I (of_i): its edges in at most one of its triangles.
-    bool in_c(bool of_i, int label);
-    bool sub_edge(bool of_i, size_t a, size_t b);
-    /// The engine's link condition on the substructure given by in_sub.
-    template <class InSub>
-    bool sub_link_ok(size_t u, size_t v, const InSub& in_sub);
-    int merge_label(int x, int y);
-    void set_remesh_hooks();
-    /// Drops the features kept of the faces of the triangles ts.
-    void memo_forget(const std::vector<F3>& ts);
-    void remesh_begin();
-    void remesh_end();
-    /// The stored AMIPS that the engine's passes read, from the mesh as it is.
-    void refresh_quality();
-    void split_long_edges();
-    /// The rules for a collapse of a into b on O, and on I (of_i): on the vertex removed, and the
-    /// link condition.
-    bool rules_sub(bool of_i, size_t a, size_t b);
-    bool rules_link(bool of_i, size_t a, size_t b);
-    /// The front edges at v, with v at p.
-    std::vector<FrontSeg> front_at(size_t v, const Vector2d& p);
-    std::unique_ptr<Envelope> front_envelope(const std::vector<FrontSeg>& g, double eps);
-    bool in_envelope(const Envelope* env, const std::vector<FrontSeg>& g);
-    /// Whether the front edges `made` lie within l of the front when the remeshing began and of
-    /// those at the vertex just before.
-    bool front_within(const std::vector<FrontSeg>& made, const std::vector<FrontSeg>& before);
-    /// Whether the front vertex a may collapse into b: along a front edge, within the envelopes.
-    bool front_collapse_ok(size_t a, size_t b);
-    /// Sets m_label_fixup to the labels that a collapse of a into b leaves.
-    void collapse_fixup(size_t a, size_t b);
-    void collapse_short_edges();
-    void swap_edges();
-    void smooth_vertices();
+    /// The engine's split, collapse, swap and smoothing passes, once each, on num_threads threads
+    /// (the rest of Growth runs on one). The rules are TriWild's and two of ours: no operation folds
+    /// the front (TopoOffsetTriMesh::front_folds_after()), and move_allowed(). The boundary of the
+    /// domain counts for the topology (TopoOffsetTriMesh::edge_is_on_surface()).
     void remesh();
+    /// The settings of the passes, for remesh() alone: TriWild's rules, no collapse of an edge that
+    /// is long enough, the front in an envelope of width l; one thread but for `all`.
+    void set_remeshing(bool all);
+    /// The front a tracked curve within l of where it is now, as main's last pass has it.
+    void hold_front();
+    /// The front untracked again. The passes changed what the kept features were read from: they go.
+    void release_front();
 
     // ---- the mesh, a friend, and the constants
 
@@ -423,30 +398,6 @@ private:
     std::unordered_map<size_t, GapKind> m_gap_memo;
     /// component()'s answers of the round: a walk over the component.
     std::unordered_map<size_t, size_t> m_component_memo;
-
-    // ---- the remeshing
-
-    bool m_collapsing = false, m_swapping = false, m_smoothing = false; // the pass under way
-    /// The labels that the operation under way leaves and the engine's hooks do not carry; the
-    /// check after it writes them.
-    std::function<void()> m_label_fixup;
-    /// Of a collapse of a into b: b and its label, the edges (b, y) by y, and the vertices of
-    /// Lk(a, b), which keep theirs.
-    size_t m_fx_b = 0;
-    int m_fx_label_b = 0;
-    std::map<size_t, EdgeExtra2d> m_fx_ex;
-    std::vector<std::pair<size_t, int>> m_fx_opp;
-    /// Of a swap: the four edges around it, which keep theirs, and the edge it makes, with its
-    /// label.
-    std::vector<std::pair<E2, EdgeExtra2d>> m_fx_rim;
-    E2 m_fx_cd{};
-    EdgeExtra2d m_fx_made;
-    /// The triangles a collapse removes and the images of those at a (m_c_pending: one is under
-    /// way).
-    std::vector<F3> m_removed_cells, m_collapse_images;
-    bool m_c_pending = false;
-    std::set<size_t> m_folds_now; // the fold vertices; the remeshing makes none
-    std::unique_ptr<Envelope> m_front_F; // around the front when the remeshing began
 };
 
 } // namespace wmtk::components::topological_offset

@@ -435,13 +435,6 @@ std::vector<Growth3d::F3> Growth3d::faces_at_edge(const size_t a, const size_t b
     return std::vector<F3>(fs.begin(), fs.end());
 }
 
-std::vector<Growth3d::F3> Growth3d::faces_at(const size_t v)
-{
-    std::vector<F3> fs;
-    for (const auto& f : m_mesh.faces_at_vertex(v)) fs.push_back(f.face);
-    return fs;
-}
-
 std::vector<size_t> Growth3d::link(const size_t v)
 {
     return m_mesh.get_one_ring_vids_for_vertex(v);
@@ -568,27 +561,8 @@ std::pair<std::vector<E2>, std::vector<Growth3d::F3>> Growth3d::front_simplices(
 std::set<E2> Growth3d::folds_among(const std::vector<E2>& es)
 {
     std::set<E2> folds;
-    for (const E2& e : es) {
-        std::vector<std::pair<F3, Vector3d>>
-            fs; // the front faces at e, with their normals out of O
-        for (const F3& f : faces_at_edge(e[0], e[1])) {
-            const auto found = m_mesh.try_tuple_from_face(f);
-            if (!found) continue;
-            const Tuple& ft = std::get<0>(*found);
-            Vector3d n;
-            if (m_mesh.face_is_offset_surface_live(ft) &&
-                m_mesh.offset_face_normal_out_of_band(ft, n))
-                fs.push_back({m_mesh.get_face_vids(ft), n});
-        }
-        if (fs.size() != 2) continue;
-        const auto field_angle = [&](const int k) {
-            const F3& f = fs[size_t(k)].first;
-            return m_mesh.front_face_field_angle(f[0], f[1], f[2]);
-        };
-        const double angle = m_mesh.m_offset_params.foldover_angle;
-        if (m_mesh.fold_test(fs[0].second, fs[1].second, field_angle, angle) == FoldTest::fold)
-            folds.insert(e);
-    }
+    for (const E2& e : es)
+        if (m_mesh.edge_is_fold(e[0], e[1])) folds.insert(e);
     return folds;
 }
 
@@ -641,11 +615,6 @@ bool Growth3d::has_forbidden_face(const size_t t)
     for (const E2& e : edges_of_tet(q))
         if (!allowed_e(e)) return true;
     return std::any_of(q.begin(), q.end(), [&](const size_t v) { return !allowed_v(v); });
-}
-
-bool Growth3d::claimed_forbidden(const size_t t)
-{
-    return label_t(t) == 2 && (!allowed_t(t) || has_forbidden_face(t));
 }
 
 bool Growth3d::in_lower_input_f(const F3& f)

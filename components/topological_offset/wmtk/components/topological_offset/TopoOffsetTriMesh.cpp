@@ -8,7 +8,7 @@
 #include <wmtk/utils/SimplicialEmbedding.hpp>
 #include <wmtk/utils/WindingNumber.hpp>
 #include <wmtk/utils/predicates.hpp>
-#include "GrowthShared.hpp"
+#include "Growth2d.hpp"
 
 
 namespace wmtk::components::topological_offset {
@@ -538,10 +538,8 @@ bool TopoOffsetTriMesh::smoothing_position_is_allowed(const size_t vid, const Ve
 {
     // See the declaration. The excess where the move started, recorded by smooth_before().
     if (!TriOptimizerMesh::smoothing_position_is_allowed(vid, p)) return false;
-    // Growth's smoothing has its own rule.
-    if (m_t_ops_grow_side_ok) {
-        if (!m_t_ops_grow_side_ok(vid, p)) return false;
-    }
+    // Growth's remeshing: the level set; the move started where smooth_before() recorded.
+    if (m_growth && !m_growth->move_allowed(vid, m_needle_pre.local().second, p)) return false;
     if (m_region_sides.empty()) return true;
     if (region_excess(vid, p) > std::max(0., m_region_excess_pre.local())) {
         ++m_region_side_refused;
@@ -2664,11 +2662,9 @@ bool TopoOffsetTriMesh::invariants(const std::vector<Tuple>& tris)
     // is not (an un-rounded vertex handed on in V_rational: m_posf is only its rounding, in which
     // its cells can be flat or inverted). A flat face is refused, as before. Const, so smoothing,
     // which runs this on a ring of neighbours, records no read (TriOptimizerMesh::smooth_after()).
-    const bool grow_checked = std::exchange(m_t_ops_grow_checked, false); // see the flag
     for (const Tuple& t : tris) {
         if (is_inverted(oriented_tri_vids(t))) return false;
     }
-    if (m_t_ops_grow_check && !grow_checked && !m_t_ops_grow_check(tris)) return false;
     return true;
 }
 

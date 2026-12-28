@@ -47,8 +47,7 @@ struct TrackedFeatures
     std::vector<int> dims;
     /// Each simplex's feature, kept by its sorted vertices. A feature reads only the tags in the
     /// simplex's closed star, which a split carries to the pieces, so an entry stays true while
-    /// only splits change the mesh; after a collapse or a swap the caller erases the entries of the
-    /// faces of the cells removed and made.
+    /// only splits change the mesh; after the remeshing the caller empties the maps.
     std::unordered_map<size_t, int, SimplexHash> of_v;
     std::unordered_map<std::array<size_t, 2>, int, SimplexHash> of_e;
     std::unordered_map<std::array<size_t, 3>, int, SimplexHash> of_f;

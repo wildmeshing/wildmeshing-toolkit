@@ -7,7 +7,6 @@
 
 #include <array>
 #include <deque>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -46,8 +45,8 @@ namespace wmtk::components::topological_offset {
 ///    due at a vertex off the level set, and no sizing can be halved where the front is off. So a
 ///    converged front can have folds, and vertices or simplices that are off where the sizing is at
 ///    its floor or the level set cannot be reached; the run warns of them.
-/// 4. remesh(): the engine's split, collapse, swap and smoothing passes under the rules on O; after
-///    an undone pass, when O is I, only split and swap.
+/// 4. remesh(): the engine's split, collapse, swap and smoothing passes, the front held; after an
+///    undone pass, when O is I, only split and swap.
 ///
 /// The offset growth operation at a front vertex s:
 /// - The pre-condition: no allowed simplex of St(s), smaller than l excepted, has a face forbidden
@@ -75,12 +74,14 @@ class Growth3d
 public:
     explicit Growth3d(TopoOffsetTetMesh& mesh);
     void run();
+    /// Whether the remeshing's smoothing may move v so: a vertex of O to beyond the level set, or a
+    /// front vertex off I to inside it, only if no farther from it than before.
+    bool move_allowed(size_t v, const Vector3d& from, const Vector3d& to);
 
 private:
     using Tuple = TetMesh::Tuple;
     using EdgeSplitMode = TopoOffsetTetMesh::EdgeSplitMode;
     using OpRules = TopoOffsetTetMesh::OpRules;
-    using FoldTest = TopoOffsetTetMesh::FoldTest;
     using VertexAttributes = TopoOffsetTetMesh::VertexAttributes;
     using FeatureEdgeAttributes = TopoOffsetTetMesh::FeatureEdgeAttributes;
 
@@ -120,20 +121,6 @@ private:
         std::decay_t<decltype(TopoOffsetTetMesh::m_feature_edge_attribute.m_attributes)> ef;
         std::decay_t<decltype(TopoOffsetTetMesh::m_tet_attribute.m_attributes)> ta;
     };
-    /// The substructure order of a simplex (sub_order()).
-    using SubFn = std::function<size_t(int, const std::array<size_t, 3>&)>;
-    /// The answers of a substructure's orders and of whether a vertex lies on it, kept while the
-    /// mesh does not change: the link condition asks each many times.
-    struct SubKept
-    {
-        std::map<std::pair<int, std::array<size_t, 3>>, size_t> sub;
-        std::map<size_t, bool> on;
-    };
-    struct Kept2 // O's answers and I's
-    {
-        SubKept o, i;
-    };
-    using FrontTri = std::array<Vector3d, 3>;
 
     // ---- Growth3d.cpp, the loop
 
@@ -282,7 +269,6 @@ private:
     std::vector<size_t> tids_at_edge(size_t a, size_t b);
     std::vector<size_t> tids_at_face(const F3& f);
     std::vector<F3> faces_at_edge(size_t a, size_t b);
-    std::vector<F3> faces_at(size_t v);
     std::vector<size_t> link(size_t v);
     std::vector<size_t> all_vids();
     std::vector<E2> all_edges();
@@ -317,8 +303,6 @@ private:
     bool allowed_e(const E2& e);
     bool allowed_v(size_t v);
     bool has_forbidden_face(size_t t);
-    /// Whether tet t is claimed (label 2) and has a forbidden face; the remeshing makes none.
-    bool claimed_forbidden(size_t t);
 
     /// I_{<k}: whether the simplex is an edge or a triangle of I in no tet of I, or a face of one.
     bool in_lower_input_f(const F3& f);
@@ -404,53 +388,20 @@ private:
 
     // ---- GrowthRemesh3d.cpp, what the engine's remeshing passes need of us
 
-    /// The substructure of O, or of I (of_i): its faces in at most one of its tets and its edges in
-    /// none of its faces.
-    bool in_c(bool of_i, int label);
-    bool sub_face(bool of_i, const F3& f);
-    bool sub_edge1(bool of_i, size_t a, size_t b);
-    /// The substructure order that the engine's link condition reads (0 off it, 1 on a surface, 2
-    /// on a curve, 3 a point), as TetMesh::get_order_of_edge() and
-    /// TetOptimizerMesh::substructure_order_of_vertex() give it for the tracked features.
-    size_t sub_order_e(bool of_i, size_t a, size_t b);
-    size_t sub_order_v(bool of_i, size_t v);
-    size_t sub_order(bool of_i, int dim, const std::array<size_t, 3>& x);
-    void sub_install(const SubFn& sub, SubKept& kept);
-    void sub_clear();
-    /// Drops the answers that the collapse of a into b, which removed the tets `removed`, changed.
-    void kept_drop(Kept2& k, const std::vector<T4>& removed, size_t a, size_t b);
-    /// The engine's link condition on the substructure given by sub.
-    bool link_ok_with(size_t a, size_t b, const SubFn& sub, SubKept& kept);
-    void set_remesh_hooks();
-    /// Drops the features kept of the faces of the tets ts.
-    void memo_forget(const std::vector<T4>& ts);
-    /// The edges of the front faces of the tets ts.
-    std::vector<E2> edges_of_cells(const std::vector<T4>& ts);
-    void remesh_begin();
-    void remesh_end();
-    /// The stored AMIPS that the engine's passes read, from the mesh as it is.
-    void refresh_quality();
-    void split_long_edges();
-    /// The rules for a collapse of a into b on O, and on I (of_i): on the vertex removed, and the
-    /// link condition.
-    bool rules_sub(bool of_i, size_t a, size_t b);
-    bool rules_link(bool of_i, size_t a, size_t b, Kept2& kept);
-    /// The points of the front face f, with x at px.
-    FrontTri front_tri(const F3& f, size_t x, const Vector3d& px);
-    std::vector<FrontTri> front_at(size_t v, const Vector3d& p);
-    std::unique_ptr<Envelope> front_envelope(const std::vector<FrontTri>& g, double eps);
-    bool in_envelope(const Envelope* env, const std::vector<FrontTri>& g);
-    /// Whether the front faces `made` lie within l of the front when the remeshing began and of
-    /// those at the vertex just before.
-    bool front_within(const std::vector<FrontTri>& made, const std::vector<FrontTri>& before);
-    /// Whether the front vertex a may collapse into b: along a front face, within the envelopes.
-    bool front_collapse_ok(size_t a, size_t b);
-    void collapse_short_edges();
-    /// An edge on no tracked feature and off the domain's box.
-    bool edge_free(size_t a, size_t b);
-    void swap_edges();
-    void smooth_vertices();
+    /// The engine's split, collapse, swap and smoothing passes, once each, on num_threads threads
+    /// (the rest of Growth runs on one). The rules are TetWild's and three of ours: no operation
+    /// folds the front (TopoOffsetTetMesh::tracked_surface_after()), no swap changes it
+    /// (swap_before_surface()), and move_allowed(). The boundary of the domain counts for the
+    /// topology (TopoOffsetTetMesh::face_is_on_surface()).
     void remesh();
+    /// The settings of the passes, for remesh() alone: TetWild's rules, no collapse of an edge that
+    /// is long enough, no fold of the front, the front in an envelope of width l; one thread but
+    /// for `all`.
+    void set_remeshing(bool all);
+    /// The front a tracked surface within l of where it is now, as main's TetWild pass has it.
+    void hold_front();
+    /// The front untracked again. The passes changed what the kept features were read from: they go.
+    void release_front();
 
     // ---- the mesh, a friend, and the constants
 
@@ -528,22 +479,6 @@ private:
     std::map<std::vector<size_t>, std::vector<size_t>> m_undone_cuts;
     /// gap_kind()'s answers, until the mesh or O changes: a walk over the gap.
     std::unordered_map<size_t, GapKind> m_gap_memo;
-
-    // ---- the remeshing
-
-    /// The pass under way: 1 collapse, 2 swap, 3 move, 0 split, and the swaps after an undone pass.
-    int m_fd_phase = 0;
-    bool m_swapping = false;
-    SubFn m_o_sub, m_i_sub; // sub_order() of O and of I
-    /// The collapse m_hook_a into m_hook_b that the vertex hook let through (m_hook_pending), and
-    /// the kept answers of the collapse pass, null outside it.
-    Kept2* m_hook_kept = nullptr;
-    bool m_hook_pending = false;
-    size_t m_hook_a = 0, m_hook_b = 0;
-    /// The tets the operation removes and makes; of a collapse, the images of those at a.
-    std::vector<T4> m_removed_cells, m_made_cells, m_collapse_images;
-    std::set<E2> m_folds_now; // the fold edges; the remeshing makes none
-    std::unique_ptr<Envelope> m_front_F; // around the front when the remeshing began
 };
 
 } // namespace wmtk::components::topological_offset

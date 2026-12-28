@@ -28,7 +28,6 @@ size_t Growth3d::split_edge(const E2& e, const Rational& t)
             e[0],
             e[1]);
     m_mesh.m_edge_split_mode = EdgeSplitMode::Midpoint;
-    m_mesh.m_vertex_attribute[m].m_order = m_mesh.compute_vertex_order(m);
     return m;
 }
 
@@ -49,7 +48,6 @@ size_t Growth3d::split_face(const F3& f, const Vector3r& x)
             f[1],
             f[2]);
     if (m_mesh.m_track_feature_edges) m_mesh.feature_edges_restore_region(made, cache);
-    m_mesh.m_vertex_attribute[m].m_order = m_mesh.compute_vertex_order(m);
     const auto star = m_mesh.get_one_ring_tets_for_vertex(m_mesh.tuple_from_vertex(m));
     m_mesh.place_split_vertex(m, x, star);
     return m;

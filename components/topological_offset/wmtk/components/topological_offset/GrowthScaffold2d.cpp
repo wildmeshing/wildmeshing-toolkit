@@ -310,25 +310,8 @@ std::vector<E2> Growth2d::front_edges_at(const std::vector<size_t>& vs)
 std::set<size_t> Growth2d::folds_among(const std::vector<size_t>& vs)
 {
     std::set<size_t> folds;
-    for (const size_t v : vs) {
-        std::vector<std::pair<E2, Vector2d>>
-            es; // the front edges at v, with their normals out of O
-        for (const size_t x : link(v)) {
-            const Tuple e = m_mesh.get_tuple_from_edge(simplex::Edge(v, x));
-            const size_t a = e.vid(m_mesh), b = e.switch_vertex(m_mesh).vid(m_mesh);
-            Vector2d n;
-            if (m_mesh.edge_is_offset_surface_live(e) && m_mesh.front_edge_out_normal(a, b, n))
-                es.push_back({{{a, b}}, n});
-        }
-        if (es.size() != 2) continue;
-        const auto field_angle = [&](const int k) {
-            const E2& e = es[size_t(k)].first;
-            return m_mesh.front_edge_field_angle(e[0], e[1]);
-        };
-        const double angle = m_mesh.m_offset_params.foldover_angle;
-        if (m_mesh.fold_test(es[0].second, es[1].second, field_angle, angle) == FoldTest::fold)
-            folds.insert(v);
-    }
+    for (const size_t v : vs)
+        if (m_mesh.vertex_is_fold(v)) folds.insert(v);
     return folds;
 }
 
@@ -372,11 +355,6 @@ bool Growth2d::has_forbidden_face(const size_t f)
     for (const E2& e : edges_of(q))
         if (!allowed_e(e)) return true;
     return std::any_of(q.begin(), q.end(), [&](const size_t v) { return !allowed_v(v); });
-}
-
-bool Growth2d::claimed_forbidden(const size_t f)
-{
-    return label_f(f) == 2 && (!allowed_f(f) || has_forbidden_face(f));
 }
 
 bool Growth2d::in_lower_input_e(const E2& e)

@@ -26,6 +26,8 @@ using CellTag = std::set<int64_t>;
 
 namespace wmtk::components::topological_offset {
 
+class Growth2d;
+
 
 const int64_t TEMP_OFFSET_TRI_TAG = -1;
 const CellTag TEMP_OFFSET_TRI_TAG_SET{TEMP_OFFSET_TRI_TAG};
@@ -104,6 +106,7 @@ class EdgeExtra2d
 public:
     /// The construction label, as VertexExtra2d::label; not carried by the optimization's
     /// operations, so read only before it (and by the label clean-up's flips, which rewrite it).
+    /// Growth's remeshing carries the whole record (TopoOffsetTriMesh::m_carried_edges).
     int label = 0;
     /// The edge lies on the input's curve group (within its envelope): selectable as the complex
     /// by name, held in that group's tube. Re-derived by classify_curve_edges(); nothing
@@ -600,6 +603,8 @@ public:
     /// m_offset_envelope (containment_for()); without m_final_front_tube front vertices are not
     /// smoothed either (smooth_before()). The name is the removed final pass's.
     bool m_freeze_front = false;
+    /// Whether Growth remeshes (Growth2d::remesh()), which holds the front as a remesh pass does.
+    bool growth_remeshes() const { return m_offset_params.t_ops_grow && m_freeze_front; }
     /// A remesh pass with the front in its tube (every remesh pass sets it): a front vertex is
     /// smoothed like a vertex held on a region boundary, pulled to and kept in m_offset_envelope
     /// (smoothing_energy_envelope(), smoothing_containment_envelope()), under TriWild's rules
@@ -720,7 +725,8 @@ public:
      * TriWild's own rules (m_op_rules), as 3D's pass follows TetWild's.
      */
     bool optimize_construction_pass(const std::string& front_envelope);
-    /// The front's tube eps while optimize_construction_pass() runs; 0 at every other time. As 3D.
+    /// The front's tube eps while optimize_construction_pass() runs, and l while Growth remeshes; 0
+    /// at every other time. As 3D.
     double m_construction_envelope_eps = 0.;
     /// Which tube that is, for the log: "half_traced_distance", "envelope_size", "front_conv".
     std::string m_construction_envelope_name;
@@ -2175,6 +2181,11 @@ public:
      * gone by collapse_after_vertex(), which is where the refresh runs. As in 3D.
      */
     mutable wmtk::threading::enumerable_thread_specific<std::vector<size_t>> m_collapse_edge_link;
+    /// Growth's edge labels (EdgeExtra2d) through a collapse or a swap: the edges whose slot or
+    /// ends it changes, each with its record, read before it and written after.
+    wmtk::threading::enumerable_thread_specific<std::vector<std::pair<simplex::Edge, EdgeExtra2d>>>
+        m_carried_edges;
+    void write_carried_edges();
     /// The swap energy rule's before-half: the sum of tri_energy() over the two faces the flip
     /// replaces, cached by swap_edge_before() and compared by swap_edge_after(). A face's energy
     /// is its own corners' and label's, so no face outside the two changes energy. 3D's
@@ -2192,6 +2203,11 @@ public:
     /// Every live offset-boundary edge as a sorted vertex pair. The 3D twin is
     /// offset_surface_faces().
     std::vector<std::array<size_t, 2>> offset_surface_edges() const;
+    /// Every live offset edge at vid, from vid's own face list alone: fn({vid, other end}, its band
+    /// face) for each, until fn returns true; returns whether one did. As 3D's
+    /// for_each_live_offset_face_at().
+    template <typename F>
+    bool for_each_live_offset_edge_at(size_t vid, F&& fn) const;
     /// Whether ANY live offset-boundary edge is incident to vid; reads only vid's own faces.
     bool vertex_has_live_offset_edge(size_t vid) const;
     /// Whether ANY tracked edge (m_is_surface_fs: a region boundary or the offset boundary) is
@@ -2269,6 +2285,16 @@ public:
     FoldCount count_folds(
         std::vector<size_t>* fold_vertices = nullptr,
         bool domain_boundary = false) const;
+    /// Whether vertex v is a fold (fold_test()), from v's triangles alone.
+    bool vertex_is_fold(size_t v) const;
+    /// Growth's check of the front, for which 2D's engine has no hooks (3D's
+    /// tracked_surface_before()): a collapse removing v, or a move of v, is refused if it makes a
+    /// fold of v or a neighbour that was none before. A split moves nothing and is not checked; no
+    /// swap changes the front.
+    void front_folds_before(size_t v);
+    bool front_folds_after() const;
+    /// v and its neighbours that are no fold before the operation.
+    mutable wmtk::threading::enumerable_thread_specific<std::vector<size_t>> m_unfolded_before;
     /// The band face carrying offset edge (a, b); -1 for none. 3D's front_face_band_cell().
     int64_t front_edge_band_face(size_t a, size_t b) const;
     /// Offset edge (a, b)'s unit normal in `n`, turned out of its band face (away from the face's
@@ -3337,21 +3363,9 @@ public:
     /// say what is in O: 1 on the input, 2 on the rest of O, 0 off O.
     void t_ops_grow();
     friend class Growth2d; // it calls the engine's protected functions
-    /// Growth's own rules on the engine's operations, set by Growth2d while it remeshes and null
-    /// otherwise. Each returns false to refuse; the engine then puts the mesh back.
-    /// Asked last by invariants(), with the triangles the operation made.
-    std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
-    /// Asked by collapse_edge_before() for the collapse of v1 onto v2: the first after the base's
-    /// rules, the second (the link condition on O) last.
-    std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
-    /// Asked first by swap_edge_before(), with the edge.
-    std::function<bool(const Tuple&)> m_t_ops_grow_swap_hook;
-    /// Set while Growth smooths: whether vertex vid may move (0 no, 1 as the engine moves it).
-    std::function<int(size_t)> m_t_ops_grow_smooth_role;
-    /// m_t_ops_grow_check has already accepted the mesh as it stands (smooth_after()).
-    bool m_t_ops_grow_checked = false;
-    /// Whether vertex vid may move to position p (smoothing_position_is_allowed()).
-    std::function<bool(size_t, const Vector2d&)> m_t_ops_grow_side_ok;
+    /// Set around the smoothing of Growth's remeshing, which asks it about the level set
+    /// (Growth2d::move_allowed()); null elsewhere. As 3D's.
+    Growth2d* m_growth = nullptr;
     /// Turns g, the direction toward the input at x, toward the forbidden set where that is nearer.
     std::function<void(const Vector2d&, Vector2d&)> m_t_ops_grow_toward_forbidden;
     /// The place of a split made by Growth (EdgeSplitMode::TSplit): at `fraction` of the edge from

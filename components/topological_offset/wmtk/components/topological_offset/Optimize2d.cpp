@@ -131,7 +131,11 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
     //
     // Spelled out rather than delegating to is_edge_on_surface(vids) so the tuple lookup the
     // guard above already paid for is reused.
-    return m_edge_attribute[eid].m_is_surface_fs;
+    //
+    // While Growth remeshes the wall counts, as in triwild: O may end on it, and no collapse may
+    // close O or the rest of the domain up against it.
+    return m_edge_attribute[eid].m_is_surface_fs ||
+           (growth_remeshes() && m_edge_attribute[eid].m_is_bbox_fs >= 0);
 }
 
 bool TopoOffsetTriMesh::vertex_is_on_surface(const size_t vid) const
@@ -156,12 +160,13 @@ bool TopoOffsetTriMesh::face_is_input_complex(const size_t fid) const
 
 void TopoOffsetTriMesh::label_offset_boundary()
 {
-    // Runs once at the top of the optimization, never again -- as in 3D. It only upgrades the
-    // offset boundary to its own class: the face labels are construction data the optimization
-    // does not propagate, and init_surfaces_and_boundaries() classifies the region boundaries
-    // once from the input partition, which is what the per-tag envelopes are keyed on. Region and
-    // input edges keep class 0 and are envelope-checked by the shared operations exactly as in
-    // triwild and simwild; the wall is no tracked edge, the box rule holds it.
+    // Runs once at the top of the optimization, and in every remeshing of Growth -- as in 3D. It
+    // only upgrades the offset boundary to its own class: the face labels are construction data
+    // the optimization does not propagate, and init_surfaces_and_boundaries() classifies the
+    // region boundaries once from the input partition, which is what the per-tag envelopes are
+    // keyed on. Region and input edges keep class 0 and are envelope-checked by the shared
+    // operations exactly as in triwild and simwild; the wall is no tracked edge, the box rule
+    // holds it.
 
     // Face quality, which the shared operations read and keep up to date from here on.
     for (const Tuple& f : get_faces()) {
@@ -224,8 +229,6 @@ void TopoOffsetTriMesh::label_offset_boundary()
 
 bool TopoOffsetTriMesh::swap_edge_before(const Tuple& t)
 {
-    // Growth's own rules first.
-    if (m_t_ops_grow_swap_hook && !m_t_ops_grow_swap_hook(t)) return false;
     // The base refuses every tracked edge (is_edge_on_surface()), the offset boundary included,
     // so a 2D swap never flips the front: what reaches past this call is an interior flip, and
     // the only offset rule that applies to it is the energy rule (see swap_edge_after()).
@@ -253,6 +256,21 @@ bool TopoOffsetTriMesh::swap_edge_before(const Tuple& t)
     if (edge_boundary_labels({{t.vid(*this), t.switch_vertex(*this).vid(*this)}}) !=
         edge_boundary_labels({{c, d}})) {
         return false;
+    }
+
+    // Growth carries the edges' own labels, as 3D's operations do: the four edges around the two
+    // faces keep theirs, the new edge takes the faces'.
+    if (m_offset_params.t_ops_grow) {
+        auto& carried = m_carried_edges.local();
+        carried.clear();
+        for (const size_t a : {t.vid(*this), t.switch_vertex(*this).vid(*this)}) {
+            for (const size_t w : {c, d}) {
+                const simplex::Edge e(a, w);
+                carried.emplace_back(e, m_edge_extra[edge_id_from_simplex(e)]);
+            }
+        }
+        carried.emplace_back(simplex::Edge(c, d), EdgeExtra2d());
+        carried.back().second.label = m_face_extra[t.fid(*this)].label;
     }
 
     // The energy rule's before-half (see swap_edge_after()): the sum of tri_energy() over the two
@@ -358,6 +376,7 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
     if (!TriOptimizerMesh::swap_edge_after(t)) {
         return false;
     }
+    write_carried_edges();
     // THE ENERGY RULE for a swap (see tri_energy()): the sum of tri_energy() over the two faces
     // the flip made must be STRICTLY below the sum over the two it replaced, as
     // swap_edge_before() took it (a NaN refuses). The faces beyond the two keep their corners and
@@ -443,6 +462,8 @@ bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
         ++m_region_side_refused;
         return false;
     }
+    wmtk::vector_erase(m_unfolded_before.local(), collapse_cache.local().v1_id);
+    if (!front_folds_after()) return false;
     if (!TriOptimizerMesh::collapse_edge_after(t)) {
         return false;
     }
@@ -457,7 +478,6 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
         return false;
     }
     const size_t v1_id = collapse_cache.local().v1_id, v2_id = collapse_cache.local().v2_id;
-    if (m_t_ops_grow_collapse_vertex && !m_t_ops_grow_collapse_vertex(v1_id, v2_id)) return false;
     // the region sides' excess at the two ends before (collapse_edge_after()), as 3D
     {
         const auto& cc = collapse_cache.local();
@@ -471,8 +491,6 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
     if (!substructure_link_condition(t)) {
         return false;
     }
-    // Growth's link condition on O, last: the expensive check.
-    if (m_t_ops_grow_collapse_last && !m_t_ops_grow_collapse_last(v1_id, v2_id)) return false;
     // What the after-hooks read, for the tries that every rule let pass, as in 3D.
     //
     // The energy rule's before-half (see CollapseVolume): the sum of tri_energy() over v1's ring,
@@ -528,6 +546,20 @@ bool TopoOffsetTriMesh::collapse_edge_before(const Tuple& t)
         }
         wmtk::vector_unique(link);
     }
+    if (m_offset_params.t_ops_grow) {
+        front_folds_before(v1_id);
+        // Growth carries the edges' own labels, as 3D's operations do: edge (v2, w) is in the
+        // input complex, else in the band, on the curve group, if one of the two merged into it is.
+        auto& carried = m_carried_edges.local();
+        carried.clear();
+        for (const size_t w : m_collapse_edge_link.local()) {
+            const EdgeExtra2d& x = m_edge_extra[edge_id_from_simplex(simplex::Edge(v1_id, w))];
+            EdgeExtra2d y = m_edge_extra[edge_id_from_simplex(simplex::Edge(v2_id, w))];
+            y.label = x.label == 1 || y.label == 1 ? 1 : std::max(x.label, y.label);
+            y.on_curve = x.on_curve || y.on_curve;
+            carried.emplace_back(simplex::Edge(v2_id, w), y);
+        }
+    }
     return true;
 }
 
@@ -574,6 +606,11 @@ bool TopoOffsetTriMesh::collapse_before_vertex(const size_t v1_id, const size_t 
     return true;
 }
 
+void TopoOffsetTriMesh::write_carried_edges()
+{
+    for (const auto& [e, x] : m_carried_edges.local()) m_edge_extra[edge_id_from_simplex(e)] = x;
+}
+
 void TopoOffsetTriMesh::collapse_pass_begin()
 {
     needle_scan("collapse pass");
@@ -599,6 +636,7 @@ void TopoOffsetTriMesh::collapse_after_vertex(const size_t v1_id, const size_t v
     // by energy_criterion(), smoothed as a front vertex, and unable to satisfy a criterion that
     // measures its distance to a level set it is no longer on. See refresh_offset_membership().
     // As in 3D.
+    write_carried_edges(); // the refresh reads them while Growth remeshes
     refresh_offset_membership(v2_id);
     for (const size_t w : m_collapse_edge_link.local()) {
         if (w == v1_id || w == v2_id) continue;
@@ -637,6 +675,7 @@ void TopoOffsetTriMesh::split_after_vertex(const size_t v_id)
     // Read by the needle diagnostics. Assigned rather than OR'd because v_id may be a
     // recycled slot carrying a dead vertex's bits.
     m_vertex_extra[v_id].m_born_epoch = m_op_epoch;
+    if (m_offset_params.t_ops_grow) refresh_offset_membership(v_id); // it reads the walls of v_id
     // repulsion_rounds, before the march: the construction label, which says which vertices are
     // in the input complex and so which edges the march will split (is_marched_edge()). The AND
     // never misses a midpoint in the complex -- an edge in it has both ends in it -- and only
@@ -667,14 +706,6 @@ void TopoOffsetTriMesh::split_after_vertex(const size_t v_id)
 
 bool TopoOffsetTriMesh::split_adjust_position(const size_t v_id, const std::vector<Tuple>& children)
 {
-    // Growth's remeshing (m_t_ops_grow_check is set around it alone): a new vertex takes the
-    // largest index of the mesh, as in Growth's own splits.
-    if (m_t_ops_grow_check && v_id + 1 != vert_capacity())
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: a split of the remeshing gave its vertex the index {}, not "
-            "the largest of the mesh ({})",
-            v_id,
-            vert_capacity() - 1);
     // Label growth's split (growth_splits()): the new vertex at the bisection's fraction s of the
     // edge from u, exactly. On the edge, no child inverts: a child's signed area is s or 1 - s
     // times its parent's. Rounded where the rounding inverts no child, else kept exact, as the
@@ -745,10 +776,8 @@ bool TopoOffsetTriMesh::split_adjust_position(const size_t v_id, const std::vect
         // ... but not an In entry's complex, the band's inner interface (c.on_in_complex).
         parents_front = n_band == 1 && n_other == 1 && !c.on_in_complex;
     }
-    // Growth: never, see refresh_offset_membership().
     m_vertex_extra[v_id].m_is_on_offset =
-        !m_offset_params.t_ops_grow && e.m_is_surface_fs &&
-        (e.m_surface_class == OFFSET_SURFACE_CLASS || parents_front);
+        e.m_is_surface_fs && (e.m_surface_class == OFFSET_SURFACE_CLASS || parents_front);
     // A midpoint is on the input complex only if the whole edge was: both ends on it AND the edge
     // itself in it -- an edge of an input-complex face (a filled complex), or a tracked edge that
     // is not the front (a curve of the complex; class 0 covers the input complex and every other
@@ -894,10 +923,7 @@ bool TopoOffsetTriMesh::smooth_before(const Tuple& t)
         ++m_smooth_trace.before_bbox;
         return false;
     }
-
-    // Growth's smoothing.
-    m_t_ops_grow_checked = false; // smooth_after()'s flag
-    if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
+    if (m_offset_params.t_ops_grow) front_folds_before(vid);
 
     return true;
 }
@@ -1119,53 +1145,7 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
     // over the ring (smoothing_extra_energy() gives none), its quality veto on the ring's max, a
     // held vertex's projected step on the max (smoothing_ring_energy()); the front held in its
     // tube by smoothing_energy_envelope() like any held vertex. As 3D's.
-    if (triwild_rules()) {
-        // Growth's smoothing.
-        if (m_t_ops_grow_smooth_role) {
-            // A move that Growth's check refuses is tried again at half the distance, then a
-            // quarter, and so on. A vertex on a tracked curve keeps the engine's single move: these
-            // tries would leave the curve.
-            const auto& VA = m_vertex_attribute;
-            if (!m_t_ops_grow_check || VA[vid].m_is_on_surface)
-                return TriOptimizerMesh::smooth_after(t);
-            const Vector2d x0 = VA[vid].m_posf;
-            const std::vector<size_t> ring = get_one_ring_fids_for_vertex(vid);
-            std::vector<Tuple> locs;
-            locs.reserve(ring.size());
-            double before = 0.;
-            for (const size_t fid : ring) {
-                locs.push_back(tuple_from_tri(fid));
-                before =
-                    std::max(before, smoothing_cell_energy(fid, m_face_attribute[fid].m_quality));
-            }
-            if (!TriOptimizerMesh::smooth_after(t)) return false;
-            if (m_t_ops_grow_check(locs)) {
-                m_t_ops_grow_checked = true;
-                return true;
-            }
-            const Vector2d y = m_vertex_attribute[vid].m_posf;
-            const int n_tries = std::max(1, m_params.project_line_search_steps);
-            for (int k = 1; k < n_tries; ++k) {
-                const Vector2d z = x0 + std::ldexp(1., -k) * (y - x0);
-                if (!((z - x0).norm() > 0.)) break;
-                set_smoothing_position(vid, z);
-                bool ok = smoothing_position_is_allowed(vid, z);
-                for (size_t i = 0; ok && i < ring.size(); ++i) ok = !is_inverted(ring[i]);
-                double after = 0.;
-                for (size_t i = 0; ok && i < ring.size(); ++i) {
-                    const double q = get_quality(ring[i]);
-                    m_face_attribute[ring[i]].m_quality = q;
-                    after = std::max(after, smoothing_cell_energy(ring[i], q));
-                }
-                if (ok && after <= before && m_t_ops_grow_check(locs)) {
-                    m_t_ops_grow_checked = true;
-                    return true;
-                }
-            }
-            return false; // the engine rolls the position and the stored qualities back
-        }
-        return TriOptimizerMesh::smooth_after(t);
-    }
+    if (triwild_rules()) return TriOptimizerMesh::smooth_after(t) && front_folds_after();
 
     // Every vertex, front or not, goes through the shared smoother -- same solver, line search and
     // accept tests -- with the offset's options: its objective is its part of the energy
@@ -4056,7 +4036,8 @@ std::vector<std::array<size_t, 2>> TopoOffsetTriMesh::offset_surface_edges() con
     return std::vector<std::array<size_t, 2>>(edges.begin(), edges.end());
 }
 
-bool TopoOffsetTriMesh::vertex_has_live_offset_edge(const size_t vid) const
+template <typename F>
+bool TopoOffsetTriMesh::for_each_live_offset_edge_at(const size_t vid, F&& fn) const
 {
     // Reads vid's own face list and the faces in it, nothing else: every edge through vid is
     // shared by at most two faces, and both contain vid, so pairing the edges within the list
@@ -4086,13 +4067,14 @@ bool TopoOffsetTriMesh::vertex_has_live_offset_edge(const size_t vid) const
         const std::array<size_t, 2> edge{{vid, sides[i].other}};
         if (j - i == 1) {
             // a band edge on the domain boundary
-            if (face_is_offset_band(fa) && !band_edge_on_in_complex(fa, size_t(-1), edge))
+            if (face_is_offset_band(fa) && !band_edge_on_in_complex(fa, size_t(-1), edge) &&
+                fn(edge, fa))
                 return true;
         } else {
             const size_t fb = sides[i + 1].fid;
             const bool a = face_is_offset_band(fa), b = face_is_offset_band(fb);
             if (a != b && !face_is_input_complex(a ? fb : fa) &&
-                !band_edge_on_in_complex(a ? fa : fb, a ? fb : fa, edge))
+                !band_edge_on_in_complex(a ? fa : fb, a ? fb : fa, edge) && fn(edge, a ? fa : fb))
                 return true;
         }
         i = j;
@@ -4100,11 +4082,29 @@ bool TopoOffsetTriMesh::vertex_has_live_offset_edge(const size_t vid) const
     return false;
 }
 
+bool TopoOffsetTriMesh::vertex_has_live_offset_edge(const size_t vid) const
+{
+    // See for_each_live_offset_edge_at(): any edge at all.
+    return for_each_live_offset_edge_at(vid, [](const std::array<size_t, 2>&, size_t) {
+        return true;
+    });
+}
+
 void TopoOffsetTriMesh::refresh_offset_membership(const size_t vid)
 {
-    // Growth tracks no edge as the offset surface, so no vertex is on it. As 3D's.
+    if (!m_offset_params.t_ops_grow) {
+        m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_edge(vid);
+        return;
+    }
+    // Growth tracks the front while it remeshes alone, by label_offset_boundary()'s test: an edge
+    // of label 2, not on the domain wall. The edge's slot is found in vid's own face list.
     m_vertex_extra[vid].m_is_on_offset =
-        !m_offset_params.t_ops_grow && vertex_has_live_offset_edge(vid);
+        growth_remeshes() &&
+        for_each_live_offset_edge_at(vid, [this](const std::array<size_t, 2>& e, size_t) {
+            const auto& VA = m_vertex_attribute;
+            return m_edge_extra[std::get<1>(tuple_from_edge(e))].label == 2 &&
+                   wmtk::set_intersection(VA[e[0]].on_bbox_faces, VA[e[1]].on_bbox_faces).empty();
+        });
 }
 
 bool TopoOffsetTriMesh::vertex_has_region_edge(const size_t vid) const
@@ -4339,6 +4339,42 @@ TopoOffsetTriMesh::FoldCount TopoOffsetTriMesh::count_folds(
     return c;
 }
 
+bool TopoOffsetTriMesh::vertex_is_fold(const size_t v) const
+{
+    std::vector<std::pair<std::array<size_t, 2>, size_t>> es; // the offset edges, their band faces
+    std::vector<Vector2d> ns; // their normals
+    for_each_live_offset_edge_at(v, [&](const std::array<size_t, 2>& e, const size_t band) {
+        Vector2d n;
+        if (front_edge_out_normal_in(e[0], e[1], band, n)) {
+            es.push_back({e, band});
+            ns.push_back(n);
+        }
+        return false;
+    });
+    const auto field_angle = [&](const int k) {
+        const auto& [e, band] = es[size_t(k)];
+        return front_edge_field_angle_in(e[0], e[1], band);
+    };
+    return es.size() == 2 &&
+           fold_test(ns[0], ns[1], field_angle, m_offset_params.foldover_angle) == FoldTest::fold;
+}
+
+void TopoOffsetTriMesh::front_folds_before(const size_t v)
+{
+    auto& vs = m_unfolded_before.local();
+    vs.clear();
+    if (!vertex_has_live_offset_edge(v)) return;
+    get_one_ring_vids_for_vertex_duplicate(v, vs); // v among them
+    wmtk::vector_unique(vs);
+    std::erase_if(vs, [&](const size_t w) { return vertex_is_fold(w); });
+}
+
+bool TopoOffsetTriMesh::front_folds_after() const
+{
+    const auto& vs = m_unfolded_before.local();
+    return std::none_of(vs.begin(), vs.end(), [&](const size_t w) { return vertex_is_fold(w); });
+}
+
 TopoOffsetTriMesh::TurnedEdgeCensus TopoOffsetTriMesh::turned_edge_census() const
 {
     // See the declaration. As 3D's turned_face_census().
@@ -4451,7 +4487,8 @@ void TopoOffsetTriMesh::rebuild_offset_envelope()
 
     // The leash as init() resolved it: absolute if the config gave one, else offset_envelope_rel
     // x the bbox diagonal. Referenced to the BOX, not to target_distance, since 2026-09-24. A
-    // remesh pass sets its own (m_construction_envelope_eps, 0 at every other time). As in 3D.
+    // remesh pass and Growth's remeshing set their own (m_construction_envelope_eps, 0 at every
+    // other time). As in 3D.
     const bool construction_envelope = m_construction_envelope_eps > 0.;
     const double eps = construction_envelope ? m_construction_envelope_eps
                                              : std::max(m_offset_params.offset_envelope, 1e-12);
