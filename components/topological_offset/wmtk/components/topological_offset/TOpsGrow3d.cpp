@@ -4833,6 +4833,91 @@ void TopoOffsetTetMesh::t_ops_grow()
                     if (od_o.is_open()) od_t = kc_od_t, od_v = kc_od_v;
                     return false;
                 };
+                // The start cut's mirror image beside the forbidden set W: before a pass from
+                // I, an edge outside O with both ends beyond, one of them for W, and a point more
+                // than tau inside is cut at its deepest point. Why: with no vertex inside, the
+                // front has nothing to grow to on the other side of such an edge (pocket: edges
+                // from one side of W to the other; dd_d: from W to a vertex beyond the outer level
+                // set, 41 tau deep).
+                if (first && has_w) {
+                    std::vector<E2> es;
+                    for (const size_t t : all_tids())
+                        for (const E2& e : edges_of_tet(sorted_tet(t))) es.push_back(e);
+                    std::sort(es.begin(), es.end());
+                    es.erase(std::unique(es.begin(), es.end()), es.end());
+                    size_t n_c = 0;
+                    for (const E2& e : es) {
+                        if (inO_e(e[0], e[1]) || !beyond(e[0]) || !beyond(e[1])) continue;
+                        const auto x =
+                            grow_exact::forbidden_dip_on_edge(I0, vf(e[0]).p, vf(e[1]).p, cp);
+                        if (x) split_mid(e[0], e[1], x->t), ++n_c;
+                    }
+                    logger().info(
+                        "\t[grow] round {} start cut beside the forbidden set: edges {}, cut {}",
+                        round,
+                        es.size(),
+                        n_c);
+                    if (n_c > 0) kc_all(), kc_all_folds();
+                }
+                // The crossing of the two level sets: before a pass from I, each triangle outside O
+                // of an allowed tet that the curve where the level sets of I and W cross passes
+                // through is split at a point of that curve, one per triangle; at the nearest point
+                // of an edge nearer than near to it, and not at all with a vertex that near. Why: a
+                // front that ends at that curve needs vertices on it; cuts beside it alone reach it
+                // only with cells of size l (wall 5 s -> 144 s, r2_sphere_convex_c more than 1500
+                // s).
+                if (first && has_w) {
+                    const double near = .5 * std::min(tol, .5 * l_term);
+                    std::vector<F3> fs;
+                    for (const size_t t : all_tids())
+                        if (allowed_tet(t))
+                            for (const F3& f : faces_of(sorted_tet(t))) fs.push_back(f);
+                    std::sort(fs.begin(), fs.end());
+                    fs.erase(std::unique(fs.begin(), fs.end()), fs.end());
+                    size_t n_x = 0, n_c = 0;
+                    std::vector<char> on_x(vert_capacity(), 0); // the vertices on that curve
+                    for (const Tuple& v : get_vertices())
+                        on_x[v.vid(*this)] = I0.on_crossing(P(v.vid(*this)), delta, near);
+                    for (const F3& f : fs) {
+                        if (tids_at_face(f).empty() || inO_f(f)) continue;
+                        if (on_x[f[0]] || on_x[f[1]] || on_x[f[2]]) continue;
+                        const auto w =
+                            I0.crossing({{P(f[0]), P(f[1]), P(f[2])}}, delta, 1e-3 * tol);
+                        if (!w) continue;
+                        ++n_x;
+                        const Vector3d x =
+                            (*w)[0] * P(f[0]) + (*w)[1] * P(f[1]) + (*w)[2] * P(f[2]);
+                        bool on = false;
+                        for (int i = 0; i < 3; ++i) on = on || (x - P(f[size_t(i)])).norm() < near;
+                        if (on) continue;
+                        ++n_c;
+                        for (const E2& e : edges_of_face(f)) {
+                            const Vector3d a = P(e[0]), u = P(e[1]) - a;
+                            const double s = (x - a).dot(u) / u.squaredNorm();
+                            if (on || !(s > 0 && s < 1 && (a + s * u - x).norm() < near)) continue;
+                            split_mid(e[0], e[1], Rational(s)), on = true;
+                        }
+                        if (on) continue;
+                        const Vector3r &a = vf(f[0]).p, &b = vf(f[1]).p, &c = vf(f[2]).p;
+                        const Vector3r q =
+                            a + (b - a) * Rational((*w)[1]) + (c - a) * Rational((*w)[2]);
+                        const size_t m = vert_capacity();
+                        if (od_o.is_open())
+                            od_cuts += fmt::format("T {} {} {} {}\n", f[0], f[1], f[2], m);
+                        split_face_c(f);
+                        place_split_vertex(
+                            m,
+                            q,
+                            get_one_ring_tets_for_vertex(tuple_from_vertex(m)));
+                    }
+                    logger().info(
+                        "\t[grow] round {} crossing of the two level sets: triangles crossed {}, "
+                        "vertices made {}",
+                        round,
+                        n_x,
+                        n_c);
+                    if (n_c > 0) kc_all(), kc_all_folds();
+                }
                 if (first) { // the start cut
                     std::vector<E2> es;
                     for (const size_t t : all_tids())

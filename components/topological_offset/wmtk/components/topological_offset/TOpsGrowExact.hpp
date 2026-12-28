@@ -124,8 +124,10 @@ public:
     const std::vector<Vector3r>& vertices() const { return m_V; }
     const std::vector<Face>& faces() const { return m_faces; }
     /// The faces within r of the convex hull of pts (1 to 3 points), and maybe others: a face left
-    /// out is farther than r from it.
-    std::vector<int> faces_within(const std::vector<Vector3r>& pts, double r) const;
+    /// out is farther than r from it. nearest: of those, the ones at the least distance, and maybe
+    /// others.
+    std::vector<int> faces_within(const std::vector<Vector3r>& pts, double r, bool nearest = false)
+        const;
     /// lower_bound(x) <= f(x) <= upper_bound(x).
     double upper_bound(const Vector3r& x) const;
     double lower_bound(const Vector3r& x) const;
@@ -181,6 +183,24 @@ public:
     double lipschitz() const;
     /// W's term is at least c at x only if d_W(x) <= reach_of_forbidden(c); nowhere if that is < 0.
     double reach_of_forbidden(double c) const;
+    /// The cut between the two level sets: a simplex with all vertices on the level set, one on that of I alone
+    /// and one on W's alone, is cut by the dip rule at its deepest point until that is within
+    /// between_tol(): l, the shortest length a cut leaves (tau where l is shorter, max_tol where that
+    /// is tighter). Why not tau: the vertices may be tau inside already, so an edge between two of
+    /// them passes tau with nothing wrong at either (r2_sphere_convex_d: 7 rounds for 1 to 5 edges
+    /// at 1.0 to 1.5 tau).
+    Rational between_tol(const CutParams& p) const;
+    bool between_sets(const std::vector<Vector3r>& v, const CutParams& p) const;
+    /// The barycentric coordinates of a point of the triangle t where the two
+    /// level sets cross, |f_I - delta| <= eps and |d_W - l| <= eps, in doubles; none if there is no
+    /// crossing: the triangle is halved in both directions, and a part is dropped where one of the
+    /// two, both 1-Lipschitz, cannot be zero on it.
+    std::optional<std::array<double, 3>>
+    crossing(const std::array<Vector3d, 3>& t, double delta, double eps) const;
+    /// Whether x is within eps of both level sets, in doubles: |f_I - delta|, |d_W - l| <= eps.
+    bool on_crossing(const Vector3d& x, double delta, double eps) const;
+    /// W's term of f at x, in doubles; 0 without W.
+    double forbidden_term(const Vector3d& x) const;
 
 private:
     friend std::optional<Cut> root_from_contact(
@@ -280,6 +300,13 @@ std::optional<Cut> root_from_contact(
     const Vector3r& a,
     const Vector3r& b,
     const Rational& f2b,
+    const CutParams& p);
+/// The deepest point of an edge with both ends beyond, one of them for W,
+/// where that is more than tau inside; none otherwise.
+std::optional<Cut> forbidden_dip_on_edge(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
     const CutParams& p);
 std::optional<Cut> rise_on_edge(
     const InputComplex& I,

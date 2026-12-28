@@ -3724,6 +3724,96 @@ void TopoOffsetTriMesh::t_ops_grow()
                     if (od_o.is_open()) od_f = kc_od_f, od_v = kc_od_v;
                     return false;
                 };
+                const auto at3 = [](const Vector2d& x) { return Vector3d(x[0], x[1], 0); };
+                if (first && has_w) { // as 3D's
+                    std::vector<E2> es;
+                    for (const auto& [a, b] : all_edges()) es.push_back(ekey(a, b));
+                    std::sort(es.begin(), es.end());
+                    size_t n_c = 0;
+                    for (const E2& e : es) {
+                        if (inO_e(e[0], e[1]) || !beyond(e[0]) || !beyond(e[1])) continue;
+                        const auto x = grow_exact::forbidden_dip_on_edge(
+                            I0,
+                            grow_exact::lift(vf(e[0]).p),
+                            grow_exact::lift(vf(e[1]).p),
+                            cp);
+                        if (x) od_why = "start", split_mid(e[0], e[1], x->t), ++n_c;
+                    }
+                    logger().info(
+                        "\t[grow] round {} start cut beside the forbidden set: edges {}, cut {}",
+                        round,
+                        es.size(),
+                        n_c);
+                    if (n_c > 0) kc_all(), kc_all_folds();
+                }
+                if (first && has_w) { // as 3D's
+                    const double near = .5 * std::min(tol, .5 * l_term);
+                    std::vector<Vector2d> xs;
+                    for (const size_t f : all_fids()) {
+                        if (inO_f(f) || !allowed_face(f)) continue;
+                        const auto t = oriented_tri_vids(f);
+                        if (std::any_of(t.begin(), t.end(), [&](const size_t v) {
+                                return I0.on_crossing(at3(P(v)), delta, near);
+                            }))
+                            continue;
+                        if (const auto w = I0.crossing(
+                                {{at3(P(t[0])), at3(P(t[1])), at3(P(t[2]))}},
+                                delta,
+                                1e-3 * tol))
+                            xs.push_back((*w)[0] * P(t[0]) + (*w)[1] * P(t[1]) + (*w)[2] * P(t[2]));
+                    }
+                    size_t n_c = 0;
+                    for (const Vector2d& x : xs) { // the triangle that holds x now
+                        double best = -1e300;
+                        std::array<size_t, 3> t{};
+                        Eigen::Vector3d w;
+                        for (const size_t f : all_fids()) {
+                            const auto q = oriented_tri_vids(f);
+                            Eigen::Matrix2d M;
+                            for (int i = 0; i < 2; ++i) M.col(i) = P(q[size_t(i) + 1]) - P(q[0]);
+                            const Vector2d b = M.inverse() * (x - P(q[0]));
+                            const double m = std::min(b.minCoeff(), 1 - b.sum());
+                            if (m > best)
+                                best = m, t = {{q[0], q[1], q[2]}}, w = {1 - b.sum(), b[0], b[1]};
+                        }
+                        if ((x - P(t[0])).norm() < near || (x - P(t[1])).norm() < near ||
+                            (x - P(t[2])).norm() < near)
+                            continue;
+                        const auto edge = [&](const int i,
+                                              const double s) { // t[i + 1] + s (t[i + 2] - ..)
+                            od_why = "cross";
+                            split_mid(t[size_t(i + 1) % 3], t[size_t(i + 2) % 3], Rational(s));
+                        };
+                        int k = 0; // the corner whose line through x meets its opposite edge
+                                   // nearest to the middle
+                        bool on = false;
+                        double skew = 2;
+                        for (int i = 0; i < 3 && !on; ++i) {
+                            const Vector2d a = P(t[size_t(i + 1) % 3]),
+                                           u = P(t[size_t(i + 2) % 3]) - a;
+                            const double s = (x - a).dot(u) / u.squaredNorm();
+                            if (s > 0 && s < 1 && (a + s * u - x).norm() < near) {
+                                edge(i, s), on = true;
+                                break;
+                            }
+                            const double y = w[(i + 2) % 3] / (w[(i + 1) % 3] + w[(i + 2) % 3]);
+                            if (std::abs(y - .5) < skew) skew = std::abs(y - .5), k = i;
+                        }
+                        ++n_c;
+                        if (on) continue;
+                        const size_t m = vert_capacity();
+                        edge(k, w[(k + 2) % 3] / (w[(k + 1) % 3] + w[(k + 2) % 3]));
+                        od_why = "cross";
+                        split_mid(t[size_t(k)], m, Rational(1 - w[k]));
+                    }
+                    logger().info(
+                        "\t[grow] round {} crossing of the two level sets: triangles crossed {}, "
+                        "vertices made {}",
+                        round,
+                        xs.size(),
+                        n_c);
+                    if (n_c > 0) kc_all(), kc_all_folds();
+                }
                 if (first) { // the start cut
                     size_t n_e = 0, n_c = 0;
                     std::vector<E2> es;
