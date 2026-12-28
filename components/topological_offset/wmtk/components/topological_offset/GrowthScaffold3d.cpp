@@ -539,19 +539,32 @@ bool Growth3d::front_face(const F3& f)
 
 std::vector<Growth3d::F3> Growth3d::front_faces_at(const size_t v)
 {
-    std::vector<F3> fs;
-    for (const F3& f : faces_at(v))
-        if (front_face(f)) fs.push_back(f);
-    return fs;
+    return front_simplices({v}).second;
 }
 
-void Growth3d::front_simplices(std::set<E2>& es, std::set<F3>& fs)
+std::pair<std::vector<Growth3d::E2>, std::vector<Growth3d::F3>> Growth3d::front_simplices(
+    const std::vector<size_t>& vs)
 {
-    for (const F3& f : all_faces()) {
-        if (!front_face(f)) continue;
-        fs.insert(f);
-        for (const E2& e : edges_of_face(f)) es.insert(e);
+    std::vector<size_t> ts; // the tets of O at vs; a front face is in exactly one
+    for (const size_t v : vs)
+        for (const size_t t : m_mesh.get_one_ring_tids_for_vertex(v))
+            if (inO_t(t)) ts.push_back(t);
+    vector_unique(ts);
+    const auto at_vs = [&](const size_t v) { return std::binary_search(vs.begin(), vs.end(), v); };
+    std::vector<F3> all, fs;
+    for (const size_t t : ts)
+        for (const F3& f : faces_of(sorted_tet(t)))
+            if (std::any_of(f.begin(), f.end(), at_vs)) all.push_back(f);
+    std::sort(all.begin(), all.end());
+    std::vector<E2> es;
+    for (size_t i = 0, n; i < all.size(); i += n) {
+        n = i + 1 < all.size() && all[i + 1] == all[i] ? 2 : 1;
+        if (n == 2) continue;
+        fs.push_back(all[i]);
+        for (const E2& e : edges_of_face(all[i])) es.push_back(e);
     }
+    vector_unique(es);
+    return {es, fs};
 }
 
 std::set<Growth3d::E2> Growth3d::folds_among(const std::vector<E2>& es)
@@ -581,16 +594,6 @@ std::set<Growth3d::E2> Growth3d::folds_among(const std::vector<E2>& es)
     return folds;
 }
 
-std::vector<Growth3d::E2> Growth3d::front_edges_at(const std::vector<size_t>& vs)
-{
-    std::vector<E2> es;
-    for (const size_t v : vs)
-        for (const F3& f : front_faces_at(v))
-            for (const E2& e : edges_of_face(f)) es.push_back(e);
-    vector_unique(es);
-    return es;
-}
-
 std::set<Growth3d::E2> Growth3d::reachable_folds(const std::vector<E2>& es)
 {
     std::set<E2> folds = folds_among(es);
@@ -614,22 +617,22 @@ bool Growth3d::allowed(const int feature)
 
 bool Growth3d::allowed_t(const size_t t)
 {
-    return allowed(m_mesh.tracked_feature_t(m_tfs, t));
+    return m_forbid_names.empty() || allowed(m_mesh.tracked_feature_t(m_tfs, t));
 }
 
 bool Growth3d::allowed_f(const F3& f)
 {
-    return allowed(m_mesh.tracked_feature_f(m_tfs, f));
+    return m_forbid_names.empty() || allowed(m_mesh.tracked_feature_f(m_tfs, f));
 }
 
 bool Growth3d::allowed_e(const E2& e)
 {
-    return allowed(m_mesh.tracked_feature_e(m_tfs, e[0], e[1]));
+    return m_forbid_names.empty() || allowed(m_mesh.tracked_feature_e(m_tfs, e[0], e[1]));
 }
 
 bool Growth3d::allowed_v(const size_t v)
 {
-    return allowed(m_mesh.tracked_feature_v(m_tfs, v));
+    return m_forbid_names.empty() || allowed(m_mesh.tracked_feature_v(m_tfs, v));
 }
 
 bool Growth3d::has_forbidden_face(const size_t t)

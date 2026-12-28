@@ -107,12 +107,13 @@ private:
         std::array<size_t, 2> at{};
         std::array<std::optional<OptionalCut>, 3> cut;
     };
-    /// The rule that applies to a triangle and to none of its edges, and its point.
-    struct TriangleRule
+    /// The points of the rise and of the dip of a triangle, none where the rule does not apply or
+    /// applies to an edge of it; read when first asked, for the vertices' ids `at`.
+    using OptionalPoint = std::optional<Vector3r>;
+    struct TriangleCuts
     {
         std::array<size_t, 3> at{};
-        CutRule rule = CutRule::None;
-        Vector3r point;
+        std::array<std::optional<OptionalPoint>, 2> cut;
     };
     /// The number of simplices of St(s) that fail the pre-condition, and the edges their gap cut
     /// splits: (s, w) and `opposite`.
@@ -238,6 +239,8 @@ private:
     /// it. In doubles: it orders the cuts, and trial_ok() compares it.
     double distance_off_e(const E2& e);
     double distance_off_f(const F3& f);
+    /// Whether one of the tets ts has a front vertex that growth takes: a cut there is due.
+    bool cut_due(const std::vector<size_t>& ts);
     /// Cuts the edge or triangle x past max_tol, as a trial.
     bool max_tol_cut(const std::vector<size_t>& x);
     /// One pass over the front simplices past max_tol, the farthest first; whether a cut was kept.
@@ -326,12 +329,10 @@ private:
     /// Whether f is a face of exactly one tet of O.
     bool front_face(const F3& f);
     std::vector<F3> front_faces_at(size_t v);
-    /// The front's faces and their edges.
-    void front_simplices(std::set<E2>& es, std::set<F3>& fs);
+    /// The front faces at the vertices vs (sorted) and their edges, sorted.
+    std::pair<std::vector<E2>, std::vector<F3>> front_simplices(const std::vector<size_t>& vs);
     /// The fold edges among es, read as TopoOffsetTetMesh::count_folds() reads the whole front.
     std::set<E2> folds_among(const std::vector<E2>& es);
-    /// The edges of the front faces at the vertices vs, sorted.
-    std::vector<E2> front_edges_at(const std::vector<size_t>& vs);
     /// The fold edges among es, without those with an end at a tet off O that is forbidden, has a
     /// forbidden face, or is in a gap with such a tet.
     std::set<E2> reachable_folds(const std::vector<E2>& es);
@@ -375,13 +376,13 @@ private:
     /// Splits face f at the point x, rounded unless that inverts a tet; the new vertex.
     size_t split_face(const F3& f, const Vector3r& x);
     const OptionalCut& rise_or_dip(const E2& e, bool rise);
+    const OptionalPoint& rise_or_dip(const F3& f, bool rise);
     /// The root cut of an edge from a vertex of I on the forbidden set to a beyond vertex.
     const OptionalCut& root_cut_at_contact(const E2& e);
-    /// The rule that applies to edge e.
-    CutRule edge_rule(const E2& e);
-    /// The rise or dip rule, if it applies to triangle f and to none of its edges.
-    const TriangleRule& triangle_rule(const F3& f);
-    TriangleRule read_triangle_rule(const F3& f);
+    /// The rule that applies to edge e; the dip rule only if `dip`.
+    CutRule edge_rule(const E2& e, bool dip = true);
+    /// The rise's point of triangle f if there is one, else the dip's.
+    const OptionalPoint& triangle_cut(const F3& f);
     /// The largest f - delta on edge e, up to farthest_point_accuracy, and where.
     std::pair<double, double> farthest_point(const E2& e);
     size_t cut_edge(const E2& e);
@@ -523,6 +524,9 @@ private:
     std::vector<size_t> m_redo_vs;
     std::string m_redo_why; // the same as numbers, for the log
     bool m_from_input = false; // the pass is under way
+    /// The edges and triangles, by their vertices, where a start cut was looked for and there is
+    /// none. Kept over the rounds: until a pass from I is kept, remesh() moves no vertex.
+    std::set<std::vector<size_t>> m_no_start_cut;
 
     // ---- the operations. A table named _memo keeps answers; each saves what is said with it.
 
@@ -534,7 +538,9 @@ private:
     /// The cut rules' answers, by sorted vertices, for the vertex ids kept with them, over the
     /// rounds: an exact root search each.
     std::unordered_map<E2, EdgeCuts, SimplexHash> m_edge_cut_memo;
-    std::unordered_map<F3, TriangleRule, SimplexHash> m_triangle_rule_memo;
+    std::unordered_map<F3, TriangleCuts, SimplexHash> m_triangle_cut_memo;
+    /// The tets, by their vertices, that cut_star() has nothing to cut at, in the round.
+    std::unordered_set<T4, SimplexHash> m_not_cut;
     /// farthest_point()'s answers of the round: a search along the edge.
     std::map<E2, std::pair<double, double>> m_farthest_memo;
 

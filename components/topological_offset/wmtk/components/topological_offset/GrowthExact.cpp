@@ -8,6 +8,7 @@
 
 #include <gmp.h>
 
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -287,32 +288,6 @@ double radius(const Corners& t, const Points& p, const Vector3d& x)
     return r;
 }
 
-/// Whether the triangle t, halved at most so many times, has parts that are each closer than c to
-/// one of the simplices near, by dist_ub(). near: the one that settled the last part comes first.
-bool all_near(
-    const std::vector<SimplexD>& s,
-    std::vector<int>& near,
-    const Corners& t,
-    const double c,
-    const double err,
-    const int halvings)
-{
-    for (int& f : near) {
-        if (!std::all_of(t.begin(), t.end(), [&](const Vector3d& x) {
-                return dist_ub(x, s[f], err) < c;
-            }))
-            continue;
-        std::swap(f, near[0]);
-        return true;
-    }
-    if (halvings == 0) return false;
-    std::vector<Corners> parts;
-    halve(t, 3, parts);
-    return std::all_of(parts.rbegin(), parts.rend(), [&](const Corners& q) {
-        return all_near(s, near, q, c, err, halvings - 1);
-    });
-}
-
 } // namespace
 
 // ============================================================================================
@@ -408,6 +383,51 @@ struct InputComplex::Near
     std::vector<SimplexD> s;
     double M = 0; ///< the largest coordinate
     SimpleBVH::BVH tree; ///< of the faces' boxes
+    /// The simplex that gave the last yes below, tried first: the next question is likely beside it.
+    mutable std::atomic<int> last{-1};
+
+    /// Whether simplex i is closer than c to each of the n points p, by dist_ub().
+    bool near(const int i, const Vector3d* p, const size_t n, const double c, const double err)
+        const
+    {
+        return std::all_of(p, p + n, [&](const Vector3d& x) { return dist_ub(x, s[i], err) < c; });
+    }
+    /// Whether one simplex is: the last one, or one nearest to the middle of the points.
+    bool one_near(const Vector3d* p, const size_t n, const double c, const double err) const
+    {
+        if (last >= 0 && near(last, p, n, c, err)) return true;
+        // The point of |I| nearest to the middle, up to rounding; then the faces that hold it.
+        Vector3d mid = Vector3d::Zero(), q;
+        for (size_t i = 0; i < n; ++i) mid += p[i] / double(n);
+        double d2;
+        tree.nearest_facet(mid, q, d2);
+        if (std::all_of(p, p + n, [&](const Vector3d& x) { return (x - q).norm() + err < c; }))
+            return true;
+        std::vector<unsigned int> hits;
+        tree.intersect_box(q.array() - err, q.array() + err, hits);
+        for (const unsigned int i : hits)
+            if (s[i].maximal && near(int(i), p, n, c, err)) {
+                last = int(i);
+                return true;
+            }
+        return false;
+    }
+    /// Whether each part of the edge or triangle t (n = 2, 3), halved at most so many times, has one.
+    bool parts_near(
+        const Corners& t,
+        const size_t n,
+        const double c,
+        const double err,
+        const int halvings) const
+    {
+        if (one_near(t.data(), n, c, err)) return true;
+        if (halvings == 0) return false;
+        std::vector<Corners> parts;
+        halve(t, n, parts);
+        return std::all_of(parts.rbegin(), parts.rend(), [&](const Corners& q) {
+            return parts_near(q, n, c, err, halvings - 1);
+        });
+    }
 };
 
 InputComplex::InputComplex(const std::vector<Vector3r>& V, const std::vector<Ids>& simplices)
@@ -669,12 +689,12 @@ double InputComplex::upper_bound(const Vector3r& x) const
     return w;
 }
 
-double InputComplex::lower_bound(const Vector3r& x) const
+double InputComplex::lower_bound(const Vector3r& x, const double u) const
 {
     const std::vector<Vector3d> p{to_double(x)};
     const double err = bound_error(std::max(m_near->M, coord_max(p.data(), 1)));
     double lo = kInf;
-    for (const int i : faces_within({x}, upper_bound(x), true))
+    for (const int i : faces_within({x}, u, true))
         lo = std::min(lo, separation(p, m_near->s[i], err).first);
     const double g_err = m_w_tau ? 4e-15 * m_w_shift : 0; // as upper_bound()'s
     double w = lo;
@@ -701,24 +721,8 @@ bool InputComplex::clear_of_forbidden(
 bool InputComplex::below(const std::vector<Vector3r>& pts, const double c) const
 {
     const auto p = in_doubles(pts);
-    if (!clear_of_forbidden(pts[0], p, c)) return false;
     const double err = bound_error(std::max(m_near->M, coord_max(p.data(), p.size())));
-    // The point of |I| nearest to the middle, up to rounding; then the faces that hold it.
-    Vector3d mid = Vector3d::Zero();
-    for (const Vector3d& x : p) mid += x / double(p.size());
-    const Vector3d q = nearest(mid);
-    if (std::all_of(p.begin(), p.end(), [&](const Vector3d& x) {
-            return (x - q).norm() + err < c;
-        }))
-        return true;
-    std::vector<unsigned int> hits;
-    m_near->tree.intersect_box(q.array() - err, q.array() + err, hits);
-    return std::any_of(hits.begin(), hits.end(), [&](const unsigned int f) {
-        const SimplexD& S = m_near->s[f];
-        return S.maximal && std::all_of(p.begin(), p.end(), [&](const Vector3d& x) {
-                   return dist_ub(x, S, err) < c;
-               });
-    });
+    return clear_of_forbidden(pts[0], p, c) && m_near->one_near(p.data(), p.size(), c, err);
 }
 
 bool InputComplex::below_on_parts(const std::vector<Vector3r>& pts, const double c) const
@@ -730,12 +734,9 @@ bool InputComplex::below_on_parts(const std::vector<Vector3r>& pts, const double
     // at most M, is off by (2 + k) u M, the sum in dist_ub() by (14 + k) u M <= 30 u M per
     // coordinate, and the bound by (30 sqrt(3) + 28) u M, below the 128 u M of bound_error().
     const auto p = in_doubles(pts);
-    if (!clear_of_forbidden(pts[0], p, c)) return false;
     const double err = bound_error(std::max(m_near->M, coord_max(p.data(), p.size())));
-    std::vector<int> near;
-    for (const int f : faces_within(pts, c))
-        if (m_near->s[f].maximal) near.push_back(f);
-    return all_near(m_near->s, near, {{p[0], p[1], p[2]}}, c, err, 16);
+    const int halvings = p.size() == 2 ? 6 : 16;
+    return m_near->parts_near({{p[0], p[1], p.back()}}, p.size(), c, err, halvings);
 }
 
 Rational InputComplex::sq_dist(const Vector3r& p) const
@@ -1072,19 +1073,18 @@ Rational rational_near(const std::vector<EdgePiece>& P, const Surd& s, const Rat
     log_and_throw_error("grow_exact: no rational point with f >= bound found on an edge");
 }
 
-/// The 2 halves of an edge, or the 4 parts of a triangle at the midpoints of its edges.
+/// The 4 parts of a triangle at the midpoints of its edges.
 std::vector<std::vector<Vector3r>> halves(const std::vector<Vector3r>& p)
 {
     const auto mid = [&](const size_t i, const size_t j) -> Vector3r {
         return (p[i] + p[j]) * Rational(0.5);
     };
-    if (p.size() == 2) return {{p[0], mid(0, 1)}, {mid(0, 1), p[1]}};
     const Vector3r ab = mid(0, 1), bc = mid(1, 2), ca = mid(2, 0);
     return {{p[0], ab, ca}, {p[1], bc, ab}, {p[2], ca, bc}, {ab, bc, ca}};
 }
 
-/// Whether exact(part) is true for one of the parts of an edge or a triangle, halved `depth` times,
-/// on which InputComplex::below() does not show f < c.
+/// Whether exact(part) is true for one of the parts of a triangle, halved `depth` times, on which
+/// InputComplex::below() does not show f < c.
 template <typename Exact>
 bool on_parts_left(
     const InputComplex& I,
@@ -1115,7 +1115,9 @@ Cut root_between(
                d1 = bracket(p.delta + p.tau_p);
     for (int it = 0; it < 4000; ++it) {
         const Cut x = edge_cut(a, b, (lo + hi) / Rational(2));
-        const double fu = I.upper_bound(x.point), fl = I.lower_bound(x.point);
+        const double fu = I.upper_bound(x.point);
+        // fu < delta - tau_p decides alone
+        const double fl = fu < std::min(d0.second, d.first) ? -kInf : I.lower_bound(x.point, fu);
         if (fl >= d0.second && fu <= d1.first) return x;
         bool less = fu < d.first;
         if (!less && !(fl > d.second)) {
@@ -1151,8 +1153,7 @@ edge_reaches(const InputComplex& I, const Vector3r& a, const Vector3r& b, const 
     if (bound.get_sign() <= 0) return Rational(0);
     if (const auto t = I.forbidden_reaches(a, b, bound)) return t;
     const auto c = bracket(bound);
-    const auto any = [](const std::vector<Vector3r>&) { return true; };
-    if (!on_parts_left(I, {a, b}, c.first, 6, any)) return std::nullopt;
+    if (I.below_on_parts({a, b}, c.first)) return std::nullopt;
     // The faces within the bound of the edge decide: at a point, f >= bound holds if it holds for
     // them.
     const Rational c2 = bound * bound;
@@ -1800,8 +1801,7 @@ std::optional<Vector3r> triangle_reaches(
 {
     const std::vector<Vector3r> pts{a, b, c};
     const double lo = bracket(bound).first;
-    const auto any = [](const std::vector<Vector3r>&) { return true; };
-    if (!on_parts_left(I, pts, lo, 5, any) || I.below_on_parts(pts, lo)) return std::nullopt;
+    if (I.below_on_parts(pts, lo)) return std::nullopt;
     const auto T = make_face(pts);
     if (!T) return std::nullopt; // a flat triangle: its edges cover it
     TriangleTest test(I, *T, bound, tau_p);
@@ -1826,8 +1826,10 @@ std::optional<Vector3r> rise_on_triangle(
     const Rational top = std::max({f2a, f2b, f2c});
     if (side(top, p) == Side::Beyond) return std::nullopt;
     const Rational bound = p.delta + p.max_tol;
-    // f(x) <= sum w_i (f(v_i) + |x - v_i|), and (sum w_i |x - v_i|)^2 <= spread().
-    if (I.lipschitz() == 1 && up(sqrt_ub(top) + sqrt_ub(spread(a, b, c))) < bracket(bound).first)
+    // f(x) <= sum w_i (f(v_i) + |x - v_i|), and (sum w_i |x - v_i|)^2 <= spread(). Without W
+    // triangle_reaches() says no faster.
+    if (I.has_forbidden() && I.lipschitz() == 1 &&
+        up(sqrt_ub(top) + sqrt_ub(spread(a, b, c))) < bracket(bound).first)
         return std::nullopt;
     // W's part can be that large only at a distance >= 0 from W: where max_tol < l.
     if (I.has_forbidden() && I.reach_of_forbidden(bound.to_double()) > 0) {

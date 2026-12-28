@@ -54,16 +54,21 @@ void read_allow_contact(
 
 void log_round(const int round, const RoundLog& r, const int dim)
 {
+    const std::string front =
+        r.front.vertices == 0
+            ? "not read"
+            : fmt::format(
+                  "vertices {}, off the level set {}, left out {}, front edges{} past max_tol {}",
+                  r.front.vertices,
+                  r.front.off,
+                  r.front.left_out,
+                  dim == 3 ? " and triangles" : "",
+                  r.front.past);
     logger().info(
-        "\t[grow] round {}: front vertices {}, off the level set {}, left out {}, front edges{} "
-        "past max_tol {}, fold {} after Growth {}, after remeshing {}, first pass {}, exit {}, "
-        "seconds Growth {:.3f}, exit test {:.3f}, remeshing {:.3f}",
+        "\t[grow] round {}: front {}, fold {} after Growth {}, after remeshing {}, first pass {}, "
+        "exit {}, seconds Growth {:.3f}, exit test {:.3f}, remeshing {:.3f}",
         round,
-        r.front.vertices,
-        r.front.off,
-        r.front.left_out,
-        dim == 3 ? " and triangles" : "",
-        r.front.past,
+        front,
         dim == 3 ? "edges" : "vertices",
         r.folds,
         r.folds_after,

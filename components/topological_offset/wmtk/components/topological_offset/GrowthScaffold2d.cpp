@@ -355,17 +355,17 @@ bool Growth2d::allowed(const int feature)
 
 bool Growth2d::allowed_f(const size_t f)
 {
-    return allowed(m_mesh.tracked_feature_f(m_tfs, f));
+    return m_forbid_names.empty() || allowed(m_mesh.tracked_feature_f(m_tfs, f));
 }
 
 bool Growth2d::allowed_e(const E2& e)
 {
-    return allowed(m_mesh.tracked_feature_e(m_tfs, e[0], e[1]));
+    return m_forbid_names.empty() || allowed(m_mesh.tracked_feature_e(m_tfs, e[0], e[1]));
 }
 
 bool Growth2d::allowed_v(const size_t v)
 {
-    return allowed(m_mesh.tracked_feature_v(m_tfs, v));
+    return m_forbid_names.empty() || allowed(m_mesh.tracked_feature_v(m_tfs, v));
 }
 
 bool Growth2d::has_forbidden_face(const size_t f)

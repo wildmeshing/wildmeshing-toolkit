@@ -110,12 +110,14 @@ public:
 
     /// lower_bound(x) <= f(x) <= upper_bound(x).
     double upper_bound(const Vector3r& x) const;
-    double lower_bound(const Vector3r& x) const;
+    double lower_bound(const Vector3r& x) const { return lower_bound(x, upper_bound(x)); }
+    double lower_bound(const Vector3r& x, double u) const; ///< u: upper_bound(x)
     /// True only if f < c on the convex hull of pts (1 to 3 points): the distance to one simplex of
     /// I is convex, so it is the largest at one of pts. False decides nothing.
     bool below(const std::vector<Vector3r>& pts, double c) const;
-    /// True only if f < c on the triangle pts, by the bound of below() on its parts, each with a
-    /// simplex of its own: the triangle is halved up to 16 times. False decides nothing.
+    /// True only if f, W left out, is below c on the edge or triangle pts, by the bound of below()
+    /// on its parts, each with a simplex of its own: an edge is halved up to 6 times, a triangle up
+    /// to 16 times. False decides nothing.
     bool below_on_parts(const std::vector<Vector3r>& pts, double c) const;
 
     /**

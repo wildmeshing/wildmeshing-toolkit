@@ -174,6 +174,8 @@ private:
     /// The largest |f - delta| of a front edge past max_tol, 0 if no rise or dip rule applies to
     /// it. In doubles: it orders the cuts, and trial_ok() compares it.
     double distance_off_e(const E2& e);
+    /// Whether one of the triangles fs has a front vertex that growth takes: a cut there is due.
+    bool cut_due(const std::vector<size_t>& fs);
     /// Cuts edge e, past max_tol, as a trial.
     bool max_tol_cut(const E2& e);
     /// One pass over the front edges past max_tol, the farthest first; whether a cut was kept.
@@ -293,8 +295,8 @@ private:
     const OptionalCut& rise_or_dip(const E2& e, bool rise);
     /// The root cut of an edge from a vertex of I on the forbidden set to a beyond vertex.
     const OptionalCut& root_cut_at_contact(const E2& e);
-    /// The rule that applies to edge e.
-    CutRule edge_rule(const E2& e);
+    /// The rule that applies to edge e; the dip rule only if `dip`.
+    CutRule edge_rule(const E2& e, bool dip = true);
     /// The largest f - delta on edge e, up to farthest_point_accuracy, and where.
     std::pair<double, double> farthest_point(const E2& e);
     size_t cut_edge(const E2& e);
@@ -421,6 +423,9 @@ private:
     std::vector<size_t> m_redo_vs;
     std::string m_redo_why; // the same as numbers, for the log
     bool m_from_input = false; // the pass is under way
+    /// The edges and triangles, by their vertices, where a start cut was looked for and there is
+    /// none. Kept over the rounds: until a pass from I is kept, remesh() moves no vertex.
+    std::set<std::vector<size_t>> m_no_start_cut;
 
     // ---- the operations. A table named _memo keeps answers; each saves what is said with it.
 

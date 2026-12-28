@@ -249,16 +249,15 @@ void Growth2d::grow()
     m_undone_cuts.clear();
     m_queue1_taken = 0;
     m_redo_vs.clear();
-    m_before = MeshCopy();
-    copy_all();
     if (m_redo_first) {
         if (m_I0.has_forbidden()) {
             start_cut_beside_forbidden();
             cut_level_set_crossings();
         }
         start_cut();
-        first_pass();
     }
+    copy_all();
+    if (m_redo_first) first_pass();
     // Not in round 1, also if it keeps the pass from I.
     if (m_redo_vs.empty() && m_round > 1) trials();
     max_tol_cuts();
@@ -284,13 +283,13 @@ void Growth2d::after_operation(const size_t s, const bool relabelled)
     std::vector<size_t> vs = m_star;
     for (size_t v = m_star_vcap; v < m_mesh.vert_capacity(); ++v)
         if (is_live(v)) vs.push_back(v);
-    const auto put = [&](const size_t v) {
-        if (on_front(v)) m_queue1.insert(key(v));
-    };
-    for (const size_t v : vs) {
-        put(v);
-        for (const size_t y : link(v)) put(y);
+    for (size_t i = 0, n = vs.size(); i < n; ++i) {
+        const std::vector<size_t> ring = link(vs[i]);
+        vs.insert(vs.end(), ring.begin(), ring.end());
     }
+    vector_unique(vs);
+    for (const size_t v : vs)
+        if (on_front(v)) m_queue1.insert(key(v));
 }
 
 bool Growth2d::may_take(const size_t s)
@@ -442,12 +441,13 @@ void Growth2d::copy_vertex(const size_t v, const bool back)
 
 void Growth2d::copy_all()
 {
-    for (size_t v = 0; v < m_mesh.vert_capacity(); ++v) copy_vertex(v, false);
-    for (size_t f = 0; f < m_mesh.tri_capacity(); ++f) copy_cell(f, false);
     const std::vector<size_t> vs = all_vids();
     m_off_before.clear();
-    for (const size_t v : vs)
+    for (const size_t v : vs) {
+        copy_vertex(v, false);
         if (off_level_set(v)) m_off_before.insert(v);
+    }
+    for (const size_t f : all_fids()) copy_cell(f, false);
     m_gap_memo.clear();
     m_folds_before = reachable_folds(vs);
 }
@@ -542,8 +542,7 @@ bool Growth2d::trial_end(const TrialEnd how)
             if (off && how == TrialEnd::Keep) m_off_before.insert(v);
         }
         m_off_before.insert(m_trial.left_off.begin(), m_trial.left_off.end());
-        for (const size_t f : fs) copy_cell(f, false);
-        for (size_t f = m_trial.first_cell; f < f_end; ++f) copy_cell(f, false);
+        for (const size_t f : fs) copy_cell(f, false); // a triangle made is at a vertex made
         return true;
     }
     m_gap_memo.clear();
@@ -556,12 +555,8 @@ bool Growth2d::trial_end(const TrialEnd how)
         m_component_memo.erase(v);
         vertex_connectivity()[v].m_conn_tris.clear();
         vertex_connectivity()[v].m_is_removed = true;
-        copy_vertex(v, false);
     }
-    for (size_t f = m_trial.first_cell; f < f_end; ++f) {
-        cell_connectivity()[f].m_is_removed = true;
-        copy_cell(f, false);
-    }
+    for (size_t f = m_trial.first_cell; f < f_end; ++f) cell_connectivity()[f].m_is_removed = true;
     return false;
 }
 
@@ -633,18 +628,21 @@ double Growth2d::distance_off_e(const E2& e)
     return d;
 }
 
-bool Growth2d::max_tol_cut(const E2& e)
+bool Growth2d::cut_due(const std::vector<size_t>& fs)
 {
-    const std::vector<size_t> fs = fids_at(e);
-    // due: still at a front vertex that growth takes
-    const bool due = std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
+    return std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
         const F3 q = m_mesh.oriented_tri_vids(f);
         return std::any_of(q.begin(), q.end(), [&](const size_t v) {
             return on_front(v) && may_take(v);
         });
     });
+}
+
+bool Growth2d::max_tol_cut(const E2& e)
+{
+    const std::vector<size_t> fs = fids_at(e);
     const std::vector<size_t> id{e[0], e[1]};
-    if (!due || was_undone(id)) return false;
+    if (!cut_due(fs) || was_undone(id)) return false;
     trial_begin(fs, distance_off_e(e));
     const size_t m = cut_edge(e);
     m_stopped = !positively_oriented();
@@ -659,15 +657,10 @@ bool Growth2d::max_tol_cut(const E2& e)
 
 bool Growth2d::max_tol_sweep()
 {
-    std::vector<E2> es;
-    for (const size_t v : all_vids()) {
-        if (!on_front(v) || !may_take(v)) continue;
-        for (const size_t f : fids_at(v)) {
-            for (const E2& e : edges_of(sorted_tri(f)))
-                if (front_edge(e) && past_max_tol(edge_rule(e))) es.push_back(e);
-        }
-    }
-    vector_unique(es);
+    std::vector<E2> es = front_edges();
+    std::erase_if(es, [&](const E2& e) {
+        return !past_max_tol(edge_rule(e)) || !cut_due(fids_at(e));
+    });
     std::sort(es.begin(), es.end(), [&](const E2& x, const E2& y) {
         const double a = distance_off_e(x), b = distance_off_e(y);
         return a != b ? a > b : x < y;
@@ -805,8 +798,8 @@ bool Growth2d::exit_test()
     }
     const std::vector<size_t> vs = all_vids();
     return std::none_of(vs.begin(), vs.end(), [&](const size_t v) {
-        return f_at(v).side != grow_exact::Side::OnLevelSet && !fixed_input_vertex(v) &&
-               on_front(v) && gap_cut_due(v).n > 0;
+        return on_front(v) && f_at(v).side != grow_exact::Side::OnLevelSet &&
+               !fixed_input_vertex(v) && gap_cut_due(v).n > 0;
     });
 }
 
@@ -834,11 +827,9 @@ std::vector<std::vector<size_t>> Growth2d::places_off()
 
 bool Growth2d::refine_sizing()
 {
-    std::vector<std::vector<size_t>> places = places_off();
-    if (!m_redo_vs.empty()) {
-        places.clear();
-        for (const size_t v : m_redo_vs) places.push_back(fids_at(v));
-    }
+    std::vector<std::vector<size_t>> places;
+    for (const size_t v : m_redo_vs) places.push_back(fids_at(v));
+    if (places.empty()) places = places_off();
     const double floor = smallest_sizing(m_mesh.m_offset_params, m_l, m_mesh.m_params.l);
     std::set<size_t> lower;
     for (const auto& fs : places)

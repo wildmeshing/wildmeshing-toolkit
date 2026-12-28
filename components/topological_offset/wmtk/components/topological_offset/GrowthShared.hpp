@@ -100,7 +100,7 @@ struct FrontCounts
 /// What a round did, for its line in the log.
 struct RoundLog
 {
-    FrontCounts front; // after Growth
+    FrontCounts front; // after Growth; not read after an undone pass from I
     size_t folds = 0, folds_after = 0; // after Growth and after the remeshing, those left out too
     std::string first_pass = "-"; // of a pass from I: kept, or undone and by what
     bool done = false;

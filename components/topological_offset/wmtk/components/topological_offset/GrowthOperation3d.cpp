@@ -85,47 +85,38 @@ const Growth3d::OptionalCut& Growth3d::root_cut_at_contact(const E2& e)
     return *x;
 }
 
-CutRule Growth3d::edge_rule(const E2& e)
+CutRule Growth3d::edge_rule(const E2& e, const bool dip)
 {
     const grow_exact::Side a = f_at(e[0]).side, b = f_at(e[1]).side;
     if (a != b && a != grow_exact::Side::OnLevelSet && b != grow_exact::Side::OnLevelSet)
         return CutRule::Root;
     if (root_cut_at_contact(e)) return CutRule::Root;
-    return rise_or_dip(e, true)    ? CutRule::Rise
-           : rise_or_dip(e, false) ? CutRule::Dip
-                                   : CutRule::None;
+    return rise_or_dip(e, true)           ? CutRule::Rise
+           : dip && rise_or_dip(e, false) ? CutRule::Dip
+                                          : CutRule::None;
 }
 
-const Growth3d::TriangleRule& Growth3d::triangle_rule(const F3& f)
-{
-    TriangleRule& k = m_triangle_rule_memo[f];
-    const std::array<size_t, 3> at{{f_at(f[0]).id, f_at(f[1]).id, f_at(f[2]).id}};
-    if (k.at != at) k = read_triangle_rule(f);
-    return k;
-}
-
-Growth3d::TriangleRule Growth3d::read_triangle_rule(const F3& f)
+const Growth3d::OptionalPoint& Growth3d::rise_or_dip(const F3& f, const bool rise)
 {
     const VertexF &a = f_at(f[0]), &b = f_at(f[1]), &c = f_at(f[2]);
-    TriangleRule k{{{a.id, b.id, c.id}}, CutRule::None, Vector3r()};
+    TriangleCuts& k = m_triangle_cut_memo[f];
+    const std::array<size_t, 3> at{{a.id, b.id, c.id}};
+    if (k.at != at) k = {at, {}};
+    std::optional<OptionalPoint>& x = k.cut[rise ? 0 : 1];
+    if (x) return *x;
     // no vertex on the side `bad`, and no edge that the same rule cuts
-    const auto open = [&](const grow_exact::Side bad, const bool rise) {
-        const auto es = edges_of_face(f);
-        return a.side != bad && b.side != bad && c.side != bad &&
-               std::none_of(es.begin(), es.end(), [&](const E2& e) {
-                   return rise_or_dip(e, rise).has_value();
-               });
-    };
-    std::optional<Vector3r> x;
-    if (open(grow_exact::Side::Beyond, true) &&
-        (x = grow_exact::rise_on_triangle(m_I0, a.p, b.p, c.p, a.f2, b.f2, c.f2, m_cp)))
-        k.rule = CutRule::Rise;
-    else if (
-        open(grow_exact::Side::Inside, false) &&
-        (x = grow_exact::dip_on_triangle(m_I0, a.p, b.p, c.p, a.f2, b.f2, c.f2, m_cp)))
-        k.rule = CutRule::Dip;
-    if (x) k.point = *x;
-    return k;
+    const grow_exact::Side bad = rise ? grow_exact::Side::Beyond : grow_exact::Side::Inside;
+    bool open = a.side != bad && b.side != bad && c.side != bad;
+    for (const E2& e : edges_of_face(f)) open = open && !rise_or_dip(e, rise);
+    const auto rule = rise ? grow_exact::rise_on_triangle : grow_exact::dip_on_triangle;
+    x = open ? rule(m_I0, a.p, b.p, c.p, a.f2, b.f2, c.f2, m_cp) : std::nullopt;
+    return *x;
+}
+
+const Growth3d::OptionalPoint& Growth3d::triangle_cut(const F3& f)
+{
+    const OptionalPoint& x = rise_or_dip(f, true);
+    return x ? x : rise_or_dip(f, false);
 }
 
 std::pair<double, double> Growth3d::farthest_point(const E2& e)
@@ -167,7 +158,7 @@ size_t Growth3d::cut_edge(const E2& e)
 
 size_t Growth3d::cut_triangle(const F3& f)
 {
-    return split_face(f, triangle_rule(f).point);
+    return split_face(f, *triangle_cut(f));
 }
 
 // In passes: each lists the simplices to cut when it starts, edges first, and cuts every one still
@@ -180,11 +171,13 @@ bool Growth3d::cut_star(const size_t s)
         std::vector<F3> fs;
         for (const size_t t : tids_at(s)) {
             const T4 q = sorted_tet(t);
+            if (m_not_cut.count(q)) continue;
+            const size_t n = es.size() + fs.size();
             for (const E2& e : edges_of_tet(q))
-                if (const CutRule r = edge_rule(e); r == CutRule::Root || r == CutRule::Rise)
-                    es.push_back(e);
+                if (edge_rule(e, false) != CutRule::None) es.push_back(e);
             for (const F3& f : faces_of(q))
-                if (triangle_rule(f).rule == CutRule::Rise) fs.push_back(f);
+                if (rise_or_dip(f, true)) fs.push_back(f);
+            if (es.size() + fs.size() == n) m_not_cut.insert(q);
         }
         if (es.empty() && fs.empty()) return pass > 0;
         vector_unique(es);
@@ -201,9 +194,16 @@ void Growth3d::start_cut()
 {
     std::vector<E2> es = all_edges();
     std::sort(es.begin(), es.end());
-    bool cut = false;
+    // Per vertex: no face of I within delta + tau, so it is beyond and f is not read; with a
+    // forbidden set the cuts there have read it. to_double() cuts off less than 2.3e-16 of c.
+    std::vector<char> far(m_mesh.vert_capacity(), 0);
+    const double c = (m_cp.delta + m_cp.tau).to_double() * (1 + 1e-15);
+    for (const size_t v : all_vids())
+        far[v] = !m_I0.has_forbidden() &&
+                 m_I0.faces_within({m_mesh.m_vertex_attribute[v].pos()}, c).empty();
     for (const E2& e : es) {
-        if (inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1])) continue;
+        if (far[e[0]] || far[e[1]] || inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1])) continue;
+        if (!m_no_start_cut.insert({e[0], e[1]}).second) continue;
         const double len = m_I0.lipschitz() * (position(e[0]) - position(e[1])).norm();
         if (0.5 * (dist(e[0]) + dist(e[1]) + len) < m_delta) continue; // f <= that on e
         const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
@@ -215,27 +215,25 @@ void Growth3d::start_cut()
             if (!(Rational(0) < x && x < Rational(1)) ||
                 !grow_exact::f_gt(m_I0.sq_dist(q), m_cp.delta + m_cp.tau))
                 continue;
+            m_no_start_cut.erase({e[0], e[1]});
             split_edge(e, x);
-            cut = true;
             break;
         }
     }
-    if (cut) copy_all();
 }
 
 void Growth3d::start_cut_beside_forbidden()
 {
     std::vector<E2> es = all_edges();
     std::sort(es.begin(), es.end());
-    bool cut = false;
     for (const E2& e : es) {
         if (inO_e(e[0], e[1]) || !beyond(e[0]) || !beyond(e[1])) continue;
+        if (!m_no_start_cut.insert({e[0], e[1]}).second) continue;
         const auto x = grow_exact::forbidden_dip_on_edge(m_I0, f_at(e[0]).p, f_at(e[1]).p, m_cp);
         if (!x) continue;
+        m_no_start_cut.erase({e[0], e[1]});
         split_edge(e, x->t);
-        cut = true;
     }
-    if (cut) copy_all();
 }
 
 // One cut per triangle of an allowed tet off O: at the nearest point of an edge nearer than `near`
@@ -250,11 +248,11 @@ void Growth3d::cut_level_set_crossings()
     vector_unique(fs);
     std::vector<char> on_crossing(m_mesh.vert_capacity(), 0);
     for (const size_t v : all_vids()) on_crossing[v] = m_I0.on_crossing(position(v), m_delta, near);
-    bool cut = false;
     for (const F3& f : fs) {
         if (tids_at_face(f).empty() || inO_f(f)) continue;
         if (on_crossing[f[0]] || on_crossing[f[1]] || on_crossing[f[2]]) continue;
         const std::array<Vector3d, 3> p{{position(f[0]), position(f[1]), position(f[2])}};
+        if (!m_no_start_cut.insert({f[0], f[1], f[2]}).second) continue;
         const auto w = m_I0.crossing(p, m_delta, crossing_accuracy * m_tau);
         if (!w) continue;
         const Vector3d x = (*w)[0] * p[0] + (*w)[1] * p[1] + (*w)[2] * p[2];
@@ -262,7 +260,7 @@ void Growth3d::cut_level_set_crossings()
                 return (x - y).norm() < near;
             }))
             continue;
-        cut = true;
+        m_no_start_cut.erase({f[0], f[1], f[2]});
         bool on_edge = false;
         for (const E2& e : edges_of_face(f)) {
             const Vector3d a = position(e[0]), u = position(e[1]) - a;
@@ -275,7 +273,6 @@ void Growth3d::cut_level_set_crossings()
         const Vector3r &a = f_at(f[0]).p, &b = f_at(f[1]).p, &c = f_at(f[2]).p;
         split_face(f, a + (b - a) * Rational((*w)[1]) + (c - a) * Rational((*w)[2]));
     }
-    if (cut) copy_all();
 }
 
 // s reaches the simplices of Cl St(s) in O that a simplex of O at s holds.
@@ -340,7 +337,7 @@ bool Growth3d::large(const size_t t)
 {
     const T4 q = m_mesh.oriented_tet_vids(t);
     std::array<Vector3r, 4> x;
-    for (size_t i = 0; i < 4; ++i) x[i] = m_mesh.m_vertex_attribute[q[i]].pos();
+    for (size_t i = 0; i < 4; ++i) x[i] = f_at(q[i]).p;
     return grow_exact::size_sign(x, m_l_exact) >= 0;
 }
 

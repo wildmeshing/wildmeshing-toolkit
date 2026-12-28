@@ -62,15 +62,15 @@ const Growth2d::OptionalCut& Growth2d::root_cut_at_contact(const E2& e)
     return *x;
 }
 
-CutRule Growth2d::edge_rule(const E2& e)
+CutRule Growth2d::edge_rule(const E2& e, const bool dip)
 {
     const grow_exact::Side a = f_at(e[0]).side, b = f_at(e[1]).side;
     if (a != b && a != grow_exact::Side::OnLevelSet && b != grow_exact::Side::OnLevelSet)
         return CutRule::Root;
     if (root_cut_at_contact(e)) return CutRule::Root;
-    return rise_or_dip(e, true)    ? CutRule::Rise
-           : rise_or_dip(e, false) ? CutRule::Dip
-                                   : CutRule::None;
+    return rise_or_dip(e, true)           ? CutRule::Rise
+           : dip && rise_or_dip(e, false) ? CutRule::Dip
+                                          : CutRule::None;
 }
 
 std::pair<double, double> Growth2d::farthest_point(const E2& e)
@@ -117,8 +117,7 @@ bool Growth2d::cut_star(const size_t s)
         std::vector<E2> es;
         for (const size_t f : fids_at(s)) {
             for (const E2& e : edges_of(sorted_tri(f)))
-                if (const CutRule r = edge_rule(e); r == CutRule::Root || r == CutRule::Rise)
-                    es.push_back(e);
+                if (edge_rule(e, false) != CutRule::None) es.push_back(e);
         }
         if (es.empty()) return pass > 0;
         vector_unique(es);
@@ -132,9 +131,17 @@ void Growth2d::start_cut()
 {
     std::vector<E2> es = all_edges();
     std::sort(es.begin(), es.end());
-    bool cut = false;
+    // Per vertex: no face of I within delta + tau, so it is beyond and f is not read; with a
+    // forbidden set the cuts there have read it. to_double() cuts off less than 2.3e-16 of c.
+    std::vector<char> far(m_mesh.vert_capacity(), 0);
+    const double c = (m_cp.delta + m_cp.tau).to_double() * (1 + 1e-15);
+    for (const size_t v : all_vids())
+        far[v] =
+            !m_I0.has_forbidden() &&
+            m_I0.faces_within({grow_exact::lift(m_mesh.m_vertex_attribute[v].pos())}, c).empty();
     for (const E2& e : es) {
-        if (inO_e(e) || beyond(e[0]) || beyond(e[1])) continue;
+        if (far[e[0]] || far[e[1]] || inO_e(e) || beyond(e[0]) || beyond(e[1])) continue;
+        if (!m_no_start_cut.insert({e[0], e[1]}).second) continue;
         const double len = m_I0.lipschitz() * (position(e[0]) - position(e[1])).norm();
         if (0.5 * (dist(e[0]) + dist(e[1]) + len) < m_delta) continue; // f <= that on e
         const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
@@ -146,27 +153,25 @@ void Growth2d::start_cut()
             if (!(Rational(0) < x && x < Rational(1)) ||
                 !grow_exact::f_gt(m_I0.sq_dist(q), m_cp.delta + m_cp.tau))
                 continue;
+            m_no_start_cut.erase({e[0], e[1]});
             split_edge(e, x);
-            cut = true;
             break;
         }
     }
-    if (cut) copy_all();
 }
 
 void Growth2d::start_cut_beside_forbidden()
 {
     std::vector<E2> es = all_edges();
     std::sort(es.begin(), es.end());
-    bool cut = false;
     for (const E2& e : es) {
         if (inO_e(e) || !beyond(e[0]) || !beyond(e[1])) continue;
+        if (!m_no_start_cut.insert({e[0], e[1]}).second) continue;
         const auto x = grow_exact::forbidden_dip_on_edge(m_I0, f_at(e[0]).p, f_at(e[1]).p, m_cp);
         if (!x) continue;
+        m_no_start_cut.erase({e[0], e[1]});
         split_edge(e, x->t);
-        cut = true;
     }
-    if (cut) copy_all();
 }
 
 // At the nearest point of an edge nearer than `near` to the crossing, else at the crossing, by two
@@ -185,18 +190,19 @@ void Growth2d::cut_level_set_crossings()
                 return m_I0.on_crossing(x, m_delta, near);
             }))
             continue;
+        if (m_no_start_cut.count({q[0], q[1], q[2]})) continue;
         if (const auto w = m_I0.crossing(p, m_delta, crossing_accuracy * m_tau))
             crossings.push_back(
                 (*w)[0] * position(q[0]) + (*w)[1] * position(q[1]) + (*w)[2] * position(q[2]));
+        else
+            m_no_start_cut.insert({q[0], q[1], q[2]});
     }
-    bool cut = false;
     for (const Vector2d& x : crossings) {
         const auto [q, w] = triangle_at(x); // the splits before may have cut its triangle
         if (std::any_of(q.begin(), q.end(), [&](const size_t v) {
                 return (x - position(v)).norm() < near;
             }))
             continue;
-        cut = true;
         bool on_edge = false;
         size_t k = 0; // the vertex whose line through x cuts its opposite edge nearest its middle
         double from_middle = 2, t = 0; // how near, and where
@@ -220,7 +226,6 @@ void Growth2d::cut_level_set_crossings()
         const size_t m = split_edge({{q[(k + 1) % 3], q[(k + 2) % 3]}}, Rational(t));
         split_edge({{q[k], m}}, Rational(1 - w[k]));
     }
-    if (cut) copy_all();
 }
 
 // s reaches the simplices of Cl St(s) in O that a simplex of O at s holds.
