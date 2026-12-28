@@ -13,8 +13,26 @@ set(SRC_FILES
 	Optimize3d.cpp
 	FrontSmooth3d.cpp
 	Optimize2d.cpp
-	TOpsGrow2d.cpp
-	TOpsGrow3d.cpp
+	GrowthShared.hpp
+	GrowthShared.cpp
+	Growth2d.hpp
+	Growth2d.cpp
+	GrowthCondition2d.cpp
+	GrowthCuts2d.cpp
+	GrowthOperation2d.cpp
+	GrowthTrial2d.cpp
+	GrowthRemesh2d.cpp
+	GrowthExit2d.cpp
+	GrowthOutput2d.cpp
+	Growth3d.hpp
+	Growth3d.cpp
+	GrowthCondition3d.cpp
+	GrowthCuts3d.cpp
+	GrowthOperation3d.cpp
+	GrowthTrial3d.cpp
+	GrowthRemesh3d.cpp
+	GrowthExit3d.cpp
+	GrowthOutput3d.cpp
 	TrackedFeatures.hpp
 
 	TopoOffsetTriMesh.h

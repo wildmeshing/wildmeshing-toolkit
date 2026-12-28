@@ -183,6 +183,8 @@ public:
  * tetwild and simwild. Which class-0 faces an envelope holds is face_is_held()'s; only the
  * offset surface is driven toward target_distance.
  */
+class Growth3d;
+
 class TopoOffsetTetMesh : public wmtk::TetOptimizerMesh
 {
 public: // mode for splitting in marching tets
@@ -3555,6 +3557,7 @@ public:
      * mesh between rounds (R3). 3D, one Out entry, after construct_offset() without the march.
      */
     void t_ops_grow();
+    friend class Growth3d;
     /// Set by the grow loop around its smoothing pass (R3d, TOpsGrow3d.cpp), false elsewhere. The
     /// collapse hooks then keep the bookkeeping alone, and swap_before_surface() refuses every
     /// flip of a tracked surface (Optimize3d.cpp). As 2D's.

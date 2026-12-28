@@ -142,6 +142,8 @@ public:
  * labels differ, so label_offset_boundary() derives it rather than storing it. Class-0 edges may
  * move within their tubes; only the offset one is driven toward target_distance.
  */
+class Growth2d;
+
 class TopoOffsetTriMesh : public wmtk::TriOptimizerMesh
 {
 public: // mode for splitting in marching tets
@@ -3366,6 +3368,7 @@ public:
      * one Out entry, after construct_offset() without the march.
      */
     void t_ops_grow();
+    friend class Growth2d;
     /// Set by the grow loop around its smoothing pass (R3d, TOpsGrow2d.cpp), false elsewhere. The
     /// collapse hooks then keep the bookkeeping alone, and swap_edge_before() refuses a swap
     /// between faces of different labels or tags (Optimize2d.cpp).
