@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -60,9 +61,19 @@ bool f_lt(const Rational& f2, const Rational& c); ///< f < c
 enum class Side { Inside, OnLevelSet, Beyond };
 Side side(const Rational& f2, const CutParams& p);
 
+/// A simplex of the forbidden set W (InputComplex::add_forbidden()): its vertices by the mesh's
+/// ids, and whether it is in I_0.
+struct ForbiddenSimplex
+{
+    std::vector<size_t> v;
+    bool in_i = false;
+};
+
 /// The queue order (Implementation): "by the smallest f first, compared exactly through f^2,
 /// ..., then by the vertex index". True when (f2a, a) comes before (f2b, b).
 bool f_order_less(const Rational& f2a, int64_t a, const Rational& f2b, int64_t b);
+
+struct Cut;
 
 /**
  * I_0 as loaded: rational vertices and its simplices (a point, a segment, a triangle, and in 3D a
@@ -127,7 +138,68 @@ public:
     /// triangle, so f < c on all of it once all are settled. False decides nothing.
     bool below_on_parts(const std::vector<Vector3r>& pts, double c) const;
 
+    /**
+     * The forbidden set W, the simplices that the tags forbid to O, with a level set of its own at
+     * distance l: O is to cover the points with f_I <= delta and d_W >= l, f_I the distance to I_0
+     * and d_W that to W. After add_forbidden(), the f of every function here is
+     *     max(f_I, delta + g(l - d_W)),
+     * so the cut rules bring the front to W's level set as to that of I_0, and stop it there. Why:
+     * the front had no level set to reach beside W, only the gap cuts, which leave slits between O
+     * and W (wall, r2_sphere_convex_c, r2_sphere_convex_d).
+     *
+     * A connected part of W that touches I_0 and holds no simplex of I_0 is one the tags allow O to
+     * be in contact with, at I_0: its term is delta + g(min(l, f_I) - d_W), so the gap between O
+     * and W is 0 at the contact and grows to l at distance l from I_0.
+     *
+     * g gives W's level set the tolerance l / 2: a point is on it, |g| <= tau, exactly where its
+     * argument x has |x| <= l / 2. g(x) = x tau / (l / 2) there, and x -+ (l / 2 - tau) farther, so
+     * a depth compared with max_tol stays a distance. Why: with tau > l the vertices on W itself
+     * counted as on the level set (pocket, l = 0.02, tau = 0.03: 6 to 8 folds). g(x) = x where
+     * l = 2 tau.
+     *
+     * In doubles, not exact: W's term is read from the exact d_W^2 and f_I^2 with square roots in
+     * doubles, once per point, so two tests at one point agree; on an edge and on a triangle the
+     * dip rule searches a point in doubles and can miss one that is less than tau / 10 past its
+     * bound.
+     */
+    void add_forbidden(
+        const std::vector<ForbiddenSimplex>& W,
+        const std::function<Vector3r(size_t)>& pos,
+        const std::function<bool(size_t)>& on_i, ///< whether a vertex is in I_0
+        double l,
+        const CutParams& p);
+    bool has_forbidden() const { return m_w || m_w_touch; }
+    /// Whether x is on a part of W that touches I_0: a contact, if x is also on I_0.
+    bool on_touching_part(const Vector3r& x) const;
+    /// f(x) in doubles.
+    double value(const Vector3d& x) const;
+    /// Where W's term is the largest at x, sets g to minus the direction in which it grows.
+    void toward_forbidden(const Vector3d& x, Vector3d& g) const;
+    /// f is lipschitz()-Lipschitz: 1 without W.
+    double lipschitz() const;
+    /// W's term is at least c at x only if d_W(x) <= reach_of_forbidden(c); nowhere if that is < 0.
+    double reach_of_forbidden(double c) const;
+
 private:
+    friend std::optional<Cut> root_from_contact(
+        const InputComplex&,
+        const Vector3r&,
+        const Vector3r&,
+        const Rational&,
+        const CutParams&);
+    friend std::optional<Rational>
+    edge_reaches(const InputComplex&, const Vector3r&, const Vector3r&, const Rational&);
+    /// The point of the complex nearest to x, up to rounding, W left out.
+    Vector3d nearest(const Vector3d& x) const;
+    /// Whether W's term is below c on the convex hull of the np points p; x is p[0], exact.
+    bool clear_of_forbidden(const Vector3r& x, const Vector3d* p, int np, double c) const;
+    double g(double s) const; ///< delta + g(x) for s = delta + x
+    double g_inverse(double s) const;
+    std::shared_ptr<const InputComplex> m_w; ///< the parts of W that do not touch I_0
+    std::shared_ptr<const InputComplex> m_w_touch; ///< those that touch it
+    double m_w_l = 0; ///< l
+    double m_w_shift = 0; ///< delta + l
+    double m_w_tau = 0; ///< tau, or 0 where l = 2 tau: g(x) = x
     struct Near;
     void build(const std::vector<std::vector<int64_t>>& simplices);
     std::vector<Vector3r> m_V;
@@ -186,7 +258,7 @@ bool dip_ruled_out(
     const Rational& f2a,
     const Rational& f2b,
     const CutParams& p);
-/// nearest (CANDU_ROOT_NEAREST): the root nearest to the inside end: no point of the piece from that
+/// nearest: the root nearest to the inside end: no point of the piece from that
 /// end to the cut has f >= delta + tau, decided exactly by edge_reaches(). Without it any root is
 /// taken.
 std::optional<Cut> root_on_edge(
@@ -197,6 +269,16 @@ std::optional<Cut> root_on_edge(
     const Rational& f2b,
     const CutParams& p,
     const bool nearest = false);
+/// The root cut of an edge from a, a contact of I_0 with W that the tags allow, to b, beyond. a is
+/// on both sets, where f = delta, so the root is searched from the first point of the edge that is
+/// l from W on; if b is nearer than l to W, from the deepest point of the edge on. None if no such
+/// point is inside, or the edge has no root from there on.
+std::optional<Cut> root_from_contact(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2b,
+    const CutParams& p);
 std::optional<Cut> rise_on_edge(
     const InputComplex& I,
     const Vector3r& a,

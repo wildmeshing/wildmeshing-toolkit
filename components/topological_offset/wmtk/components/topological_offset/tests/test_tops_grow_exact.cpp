@@ -435,6 +435,87 @@ TEST_CASE("grow-exact-triangle-rules-agree-with-samples", "[grow_exact]")
 
 // ---- the size of a d-simplex against the guard l.
 
+// ---- The forbidden set's own level set (InputComplex::add_forbidden()).
+
+// I_0 is the point 0, delta = 2, tau = 1/8; W is the segment x = 3/2 or x = 0, l = 1/2.
+TEST_CASE("grow-exact-forbidden-set", "[grow_exact]")
+{
+    const CutParams p = params(Q(2), Q(1, 8), Q(1), Q(1, 16));
+    const std::vector<Vector2r> at{
+        P2(Q(3, 2), Q(-9)),
+        P2(Q(3, 2), Q(9)),
+        P2(Q(0), Q(0)),
+        P2(Q(0), Q(9))};
+    const auto pos = [&](const size_t v) { return lift(at[v]); };
+    const auto on_i = [](const size_t v) { return v == 2; };
+    const auto at_side = [&](const InputComplex& I, const Rational& x, const Rational& y) {
+        return side(I.sq_dist(P2(x, y)), p);
+    };
+
+    // Apart from I_0: the level set is at x = 1, with the tolerance l / 2 = 1/4.
+    InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
+    CHECK(I.lipschitz() == 1);
+    I.add_forbidden({{{0, 1}, false}}, pos, on_i, .5, p);
+    CHECK(at_side(I, Q(1, 2), Q(0)) == Side::Inside);
+    CHECK(at_side(I, Q(13, 16), Q(0)) == Side::OnLevelSet);
+    CHECK(at_side(I, Q(19, 16), Q(0)) == Side::OnLevelSet);
+    CHECK(at_side(I, Q(21, 16), Q(0)) == Side::Beyond);
+    CHECK(at_side(I, Q(3, 2), Q(0)) == Side::Beyond); // on W
+    CHECK(at_side(I, Q(-2), Q(0)) == Side::OnLevelSet); // far from W: f_I alone
+    CHECK_FALSE(I.on_touching_part(lift(at[0])));
+    // the bounds hold f, and below() knows W
+    for (int i = -12; i <= 12; ++i) {
+        const Vector3r x = lift(P2(Q(i, 8), Q(1, 3)));
+        const double f = std::sqrt(I.sq_dist(x).to_double());
+        CHECK(I.lower_bound(x) <= f);
+        CHECK(I.upper_bound(x) >= f);
+        CHECK(std::abs(I.value(Vector3d(i / 8., 1 / 3., 0)) - f) < 1e-12);
+    }
+    CHECK_FALSE(I.below({lift(P2(Q(1), Q(0)))}, 1.9));
+    CHECK(I.below({lift(P2(Q(1, 2), Q(0)))}, 1.9));
+    const Vector3r a = lift(P2(Q(0), Q(1))), b = lift(at[0]);
+    const auto r = root_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p, true);
+    REQUIRE(r.has_value());
+    CHECK(side(I.sq_dist(r->point), p) == Side::OnLevelSet);
+
+    // max_tol < l: a triangle whose middle is nearer to a vertex of W than l - max_tol, its edges
+    // not.
+    const CutParams fine = params(Q(2), Q(1, 8), Q(1, 4), Q(1, 16));
+    const std::vector<Vector3r> w3{P3(Q(0), Q(0), Q(1, 16)), P3(Q(0), Q(0), Q(9))};
+    InputComplex K(std::vector<Vector3r>{P3(Q(0), Q(0), Q(-1))}, {{0}});
+    K.add_forbidden(
+        {{{0, 1}, false}},
+        [&](const size_t v) { return w3[v]; },
+        [](size_t) { return false; },
+        .5,
+        fine);
+    const Vector3r u = P3(Q(-1), Q(-1, 2)), v = P3(Q(1), Q(-1, 2)), w = P3(Q(0), Q(1));
+    const auto c = rise_on_triangle(K, u, v, w, K.sq_dist(u), K.sq_dist(v), K.sq_dist(w), fine);
+    REQUIRE(c.has_value());
+    CHECK(f_ge(K.sq_dist(*c), fine.delta + fine.max_tol - fine.tau_p));
+
+    // In contact with I_0 at the point 0: the gap grows from 0 there to l at distance l.
+    InputComplex J(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
+    J.add_forbidden({{{2, 3}, false}}, pos, on_i, .5, p);
+    CHECK(J.on_touching_part(lift(at[2])));
+    CHECK(at_side(J, Q(0), Q(0)) == Side::OnLevelSet);
+    CHECK(at_side(J, Q(0), Q(1)) == Side::Beyond);
+    CHECK(at_side(J, Q(1, 2), Q(1)) == Side::OnLevelSet);
+    CHECK(at_side(J, Q(1), Q(1)) == Side::Inside);
+    const Vector3r o = lift(at[2]), e = lift(P2(Q(4), Q(1)));
+    const auto s = root_from_contact(J, o, e, J.sq_dist(e), p);
+    REQUIRE(s.has_value());
+    CHECK(side(J.sq_dist(s->point), p) == Side::OnLevelSet);
+    CHECK(s->t > Q(1, 4)); // the level set of I_0, not the contact itself
+    CHECK_FALSE(
+        root_from_contact(J, o, lift(at[3]), J.sq_dist(lift(at[3])), p).has_value()); // in W
+
+    // The same segment with a simplex of I_0 on it is no allowed contact.
+    InputComplex L(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
+    L.add_forbidden({{{2, 3}, false}, {{2}, true}}, pos, on_i, .5, p);
+    CHECK_FALSE(L.on_touching_part(lift(at[2])));
+}
+
 TEST_CASE("grow-exact-size", "[grow_exact]")
 {
     // The right triangle with legs 1: size 2 - sqrt 2 (about 0.586).

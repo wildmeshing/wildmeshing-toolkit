@@ -207,7 +207,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     // checked max_tol > tau and 0 < tau' < min(tau, max_tol - tau) exactly.
     const double tol = m_offset_params.t_ops_grow_tau;
     const auto P = [&](const size_t v) -> const Vector2d& { return m_vertex_attribute[v].m_posf; };
-    const auto dist = [&](const size_t v) { return bx->distance(P(v)); };
+    const grow_exact::InputComplex* f_w = nullptr; // I_0 once the forbidden set is added to it
+    const auto dist_at = [&](const Vector2d& x) {
+        return f_w ? f_w->value(Vector3d(x[0], x[1], 0)) : bx->distance(x);
+    };
+    const auto dist = [&](const size_t v) { return dist_at(P(v)); };
     // I_0, "the input complex at the start" (main.tex, sec:offset), read from the labels before
     // Growth changes the mesh: the simplices of label 1, at their exact positions.
     //
@@ -221,7 +225,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     //    outside (gd_circle()).
     // Every other rule reads the mesh alone: a simplex outside breaks no pre-condition, as it is
     // forbidden and a face of no allowed simplex, and it has no f, no size and no energy. As 3D's.
-    const grow_exact::InputComplex I0 = [&]() {
+    grow_exact::InputComplex I0 = [&]() {
         std::vector<Vector2r> V;
         std::vector<int64_t> at(vert_capacity(), -1);
         std::vector<std::vector<int64_t>> S;
@@ -275,7 +279,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
     }
     const auto dist_k = [&](const int k, const Vector2d& q) {
-        if (nb == 1) return bx->distance(q);
+        if (nb == 1) return dist_at(q);
         double d = std::numeric_limits<double>::infinity();
         for (const int r : pieces[size_t(k)]) d = std::min(d, band_exact_for(r)->distance(q));
         return d;
@@ -304,6 +308,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         Vector2r p;
         Rational f2;
         grow_exact::Side side = grow_exact::Side::OnLevelSet;
+        bool contact = false; // of I and on the forbidden set, where the tags allow it
     };
     std::deque<VtxF> vf_memo; // a deque: growing it keeps the references that vf() gave
     size_t vf_ids = 0;
@@ -327,6 +332,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             m.p = at.pos();
             m.f2 = I0.sq_dist(m.p);
             m.side = grow_exact::side(m.f2, cp);
+            m.contact = m_vertex_extra[v].label == 1 && I0.on_touching_part(grow_exact::lift(m.p));
         }
         return m;
     };
@@ -490,6 +496,48 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto allowed_vertex_k = [&](const int k, const size_t v) {
         const int id = feature_v(v);
         return forbidden_k[size_t(k)][size_t(id)] == 0;
+    };
+
+    // The forbidden set W gets a level set of its own at distance l, as 3D's. W: the forbidden
+    // vertices and edges of the allowed triangles.
+    const bool has_w = [&]() {
+        std::map<std::array<size_t, 2>, bool> se; // with whether it is in I
+        std::set<size_t> sv;
+        for (const Tuple& t : get_faces()) {
+            if (!allowed_face_k(0, t.fid(*this))) continue;
+            Tuple e = t;
+            for (int j = 0; j < 3; ++j) {
+                const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+                if (!allowed_edge_k(0, a, b))
+                    se[{{std::min(a, b), std::max(a, b)}}] = m_edge_extra[e.eid(*this)].label == 1;
+                if (!allowed_vertex_k(0, a)) sv.insert(a);
+                e = e.switch_vertex(*this).switch_edge(*this);
+            }
+        }
+        const auto on_i = [&](const size_t v) { return m_vertex_extra[v].label == 1; };
+        std::vector<grow_exact::ForbiddenSimplex> W;
+        for (const auto& [e, in_i] : se) W.push_back({{e[0], e[1]}, in_i});
+        for (const size_t v : sv) W.push_back({{v}, on_i(v)});
+        logger().info("\t[grow] forbidden set: vertices {}, edges {}", sv.size(), se.size());
+        if (W.empty()) return false;
+        I0.add_forbidden(
+            W,
+            [&](const size_t v) { return grow_exact::lift(m_vertex_attribute[v].pos()); },
+            on_i,
+            l_term,
+            cp);
+        f_w = &I0;
+        vf_memo.clear();
+        m_t_ops_grow_toward_forbidden = [i = I0](const Vector2d& x, Vector2d& g) {
+            Vector3d h(g[0], g[1], 0);
+            i.toward_forbidden(Vector3d(x[0], x[1], 0), h);
+            g = h.head<2>();
+        };
+        return true;
+    }();
+    // As 3D's: a vertex of I nearer than l to W is beyond and stays; it is not off the target.
+    const auto held_i = [&](const size_t v) {
+        return has_w && m_vertex_extra[v].label == 1 && beyond(v);
     };
 
     // Membership in O (labels, see the top).
@@ -1570,6 +1618,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     {
         int rule = 0;
         grow_exact::Cut cut; // t from the edge's first end
+        bool contact = false; // the root cut of an edge from a contact, as 3D's
     };
     struct CrKept
     {
@@ -1577,12 +1626,28 @@ void TopoOffsetTriMesh::t_ops_grow()
         CrT t;
     };
     std::map<std::array<size_t, 2>, CrKept> cr_memo;
+    const auto cr_contact = [&](const VtxF& a, const VtxF& b) {
+        std::optional<grow_exact::Cut> x;
+        if (a.contact == b.contact || (a.contact ? b : a).side != grow_exact::Side::Beyond)
+            return x;
+        const VtxF &from = a.contact ? a : b, &to = a.contact ? b : a;
+        x = grow_exact::root_from_contact(
+            I0,
+            grow_exact::lift(from.p),
+            grow_exact::lift(to.p),
+            to.f2,
+            cp);
+        if (x && b.contact) x->t = Rational(1) - x->t;
+        return x;
+    };
     const auto cr_run = [&](const VtxF& a, const VtxF& b) {
         CrT t;
         const Vector3r pa = grow_exact::lift(a.p), pb = grow_exact::lift(b.p);
         if (a.side != b.side && a.side != grow_exact::Side::OnLevelSet &&
             b.side != grow_exact::Side::OnLevelSet) {
             t.rule = 1;
+        } else if (const auto r = cr_contact(a, b)) {
+            t = {1, *r, true};
         } else if (const auto x = grow_exact::rise_on_edge(I0, pa, pb, a.f2, b.f2, cp)) {
             t = {2, *x};
         } else if (const auto y = grow_exact::dip_on_edge(I0, pa, pb, a.f2, b.f2, cp)) {
@@ -1664,7 +1729,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             cr_r.wall += get_incident_fids_for_edge(e[0], e[1]).size() == 1;
         }
         const VtxF &a = vf(e[0]), &b = vf(e[1]);
-        Rational top = t.rule > 1 ? t.cut.t : Rational(0);
+        const bool given = t.rule > 1 || t.contact; // the test gave the point
+        Rational top = given ? t.cut.t : Rational(0);
         if (!t_at && t.rule == 2) { // at the largest f, if the rule allows that point
             const Rational y(kc_top(e, top.to_double()).second);
             if (Rational(0) < y && y < Rational(1) &&
@@ -1673,17 +1739,17 @@ void TopoOffsetTriMesh::t_ops_grow()
                     cp.delta + cp.max_tol))
                 top = y;
         }
-        const Rational from_a = t_at         ? *t_at
-                                : t.rule > 1 ? top
-                                             : grow_exact::root_on_edge(
-                                                   I0,
-                                                   grow_exact::lift(a.p),
-                                                   grow_exact::lift(b.p),
-                                                   a.f2,
-                                                   b.f2,
-                                                   cp,
-                                                   true)
-                                                   ->t;
+        const Rational from_a = t_at    ? *t_at
+                                : given ? top
+                                        : grow_exact::root_on_edge(
+                                              I0,
+                                              grow_exact::lift(a.p),
+                                              grow_exact::lift(b.p),
+                                              a.f2,
+                                              b.f2,
+                                              cp,
+                                              true)
+                                              ->t;
         od_why = t.rule == 1 ? "root" : t.rule == 2 ? "rise" : "dip";
         split_mid(e[0], e[1], from_a);
     };
@@ -1880,11 +1946,34 @@ void TopoOffsetTriMesh::t_ops_grow()
             std::set<std::array<size_t, 2>> opp;
         };
         const auto breaking = [&]() {
+            // With W's level set, the tags of a simplex of an allowed triangle count only where
+            // none of its vertices is beyond, as 3D's.
+            const auto tags = [&](const auto& vs) {
+                if (!has_w) return true;
+                if (std::any_of(vs.begin(), vs.end(), beyond)) return false;
+                for (const size_t f : get_one_ring_fids_for_vertex(vs[0])) {
+                    if (!allowed_face_k(0, f)) continue;
+                    const auto q = oriented_tri_vids(f);
+                    if (std::all_of(vs.begin(), vs.end(), [&](const size_t v) {
+                            return std::find(q.begin(), q.end(), v) != q.end();
+                        }))
+                        return true;
+                }
+                return false;
+            };
+            const auto brk_v = [&](const size_t v) {
+                return forb_v(v) &&
+                       ((!self && inO_v(v) && !clst_o_v(v)) || tags(std::array<size_t, 1>{{v}}));
+            };
+            const auto brk_e = [&](const size_t a, const size_t b) {
+                return forb_e(a, b) && ((!self && inO_e(a, b) && !clst_o_e(a, b)) ||
+                                        tags(std::array<size_t, 2>{{a, b}}));
+            };
             Breaking br;
-            const bool forb_s = forb_v(s);
+            const bool forb_s = brk_v(s);
             for (const size_t x : link(s)) { // the edges (s, x)
-                const bool forb_x = forb_v(x);
-                if (!(forb_s || forb_x) || forb_e(s, x)) continue;
+                const bool forb_x = brk_v(x);
+                if (!(forb_s || forb_x) || brk_e(s, x)) continue;
                 const auto fs = get_incident_fids_for_edge(s, x);
                 if (std::none_of(fs.begin(), fs.end(), large)) continue;
                 ++br.n;
@@ -1898,8 +1987,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                     if (v != s) xy[j++] = v;
                 }
                 const auto [x, y] = xy;
-                const bool through = forb_s || forb_e(s, x) || forb_e(s, y);
-                const bool forb_x = forb_v(x), forb_y = forb_v(y), forb_xy = forb_e(x, y);
+                const bool through = forb_s || brk_e(s, x) || brk_e(s, y);
+                const bool forb_x = brk_v(x), forb_y = brk_v(y), forb_xy = brk_e(x, y);
                 if (!(through || forb_x || forb_y || forb_xy) || !large(f)) continue;
                 ++br.n;
                 if (through || forb_x || forb_xy) br.ws.insert(x);
@@ -2364,6 +2453,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         if (inO_f(f)) return false;
         if (!allowed_face_k(0, f)) return true;
         const auto t = oriented_tri_vids(f);
+        if (has_w && std::any_of(t.begin(), t.end(), beyond)) return false; // as 3D's
         for (size_t j = 0; j < 3; ++j)
             if (!allowed_edge_k(0, t[j], t[(j + 1) % 3]) || !allowed_vertex_k(0, t[j])) return true;
         return false;
@@ -3272,8 +3362,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
             ++x.verts;
-            const bool out = beyond(v);
-            const bool fails = out || breaks_c(v);
+            const bool out = beyond(v) && !held_i(v);
+            const bool fails = out || (!held_i(v) && breaks_c(v));
             x.v_beyond += out;
             x.v_fail += fails;
             if (out) x.beyond_vs.push_back(v);
@@ -3328,7 +3418,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (!on_front(v)) continue;
             ++nfront;
             nin += vf(v).side == grow_exact::Side::Inside;
-            const bool by = beyond(v), gd = !by && breaks_c(v);
+            const bool by = beyond(v) && !held_i(v);
+            const bool gd = !by && !held_i(v) && breaks_c(v);
             if (by || gd) {
                 ++nfail;
                 if (fail_list.size() < 600)
@@ -3678,6 +3769,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (kc_on && s < kc_v0 && !kc_zone.count(s) &&
                     (!kc_wide || vf(s).side == grow_exact::Side::OnLevelSet))
                     return false;
+                if (vf(s).contact) return true; // as 3D's
+                if (held_i(s)) return false;
                 if (vf(s).side != grow_exact::Side::OnLevelSet) {
                     if (kc_wide && s < kc_v0) kc_took.insert(s);
                     return true;
@@ -3809,7 +3902,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                 auto kc_od_f = od_f;
                 auto kc_od_v = od_v;
                 const auto kc_left = [&](const size_t v) { // a front vertex off the level set
-                    if (band_v(v) < 0 || vf(v).side == grow_exact::Side::OnLevelSet) return false;
+                    if (band_v(v) < 0 || vf(v).side == grow_exact::Side::OnLevelSet || held_i(v))
+                        return false;
                     for (const size_t f : get_one_ring_fids_for_vertex(v))
                         if (band_f(f) < 0) return true;
                     return false;
@@ -4059,13 +4153,23 @@ void TopoOffsetTriMesh::t_ops_grow()
                     for (const E2& e : es) {
                         ++n_e;
                         if (inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1])) continue;
-                        if (0.5 * (dist(e[0]) + dist(e[1]) + (P(e[0]) - P(e[1])).norm()) < delta)
+                        const double len = I0.lipschitz() * (P(e[0]) - P(e[1])).norm();
+                        if (0.5 * (dist(e[0]) + dist(e[1]) + len) < delta)
                             continue; // f <= that on e
-                        const Rational x(kc_top(e, 0.5).second);
-                        const Vector2r a = vf(e[0]).p, b = vf(e[1]).p, q = a + (b - a) * x;
-                        if (Rational(0) < x && x < Rational(1) &&
-                            grow_exact::f_gt(I0.sq_dist(q), cp.delta + cp.tau))
+                        const VtxF &a = vf(e[0]), &b = vf(e[1]);
+                        const Vector3r pa = grow_exact::lift(a.p), pb = grow_exact::lift(b.p);
+                        const auto t = grow_exact::edge_reaches(I0, pa, pb, cp.delta + cp.tau);
+                        if (!t) continue;
+                        // the farthest point from I, and t where W's term is what is beyond
+                        const auto far = grow_exact::edge_f_range(I0, pa, pb, a.f2, b.f2);
+                        for (const Rational& x : {far.ok ? far.t_max : *t, *t}) {
+                            const Vector2r q = a.p + (b.p - a.p) * x;
+                            if (!(Rational(0) < x && x < Rational(1)) ||
+                                !grow_exact::f_gt(I0.sq_dist(q), cp.delta + cp.tau))
+                                continue;
                             od_why = "start", split_mid(e[0], e[1], x), ++n_c;
+                            break;
+                        }
                     }
                     logger().info("\t[grow] round {} START_CUT: edges {}, cut {}", round, n_e, n_c);
                     if (n_c > 0) kc_all(), kc_all_folds();
@@ -4527,7 +4631,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     const size_t v = t.vid(*this);
                     if (!on_front(v)) continue;
                     const auto sd = vf(v).side;
-                    if (sd == grow_exact::Side::OnLevelSet) continue;
+                    if (sd == grow_exact::Side::OnLevelSet || held_i(v)) continue;
                     const std::string item = fmt::format(
                         " [v{} at {:.17g} {:.17g}: {}]",
                         v,
@@ -4583,7 +4687,8 @@ void TopoOffsetTriMesh::t_ops_grow()
                     for (const Tuple& vt :
                          get_vertices()) { // and at each front vertex off the level set
                         const size_t v = vt.vid(*this);
-                        if (!on_front(v) || vf(v).side == grow_exact::Side::OnLevelSet) continue;
+                        if (!on_front(v) || vf(v).side == grow_exact::Side::OnLevelSet || held_i(v))
+                            continue;
                         if (unreachable(v) && !breaks_c(v)) continue;
                         const std::vector<size_t> fs = get_one_ring_fids_for_vertex(v);
                         if (std::any_of(fs.begin(), fs.end(), [&](const size_t f) {

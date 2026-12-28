@@ -448,8 +448,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     // freed slot). MEASURED (macOS sample, n40 wall, round 1 R3b): 7% of the pass in the
     // distances of the claim probe's within(x).
     std::vector<std::array<double, 4>> dist_memo;
+    const grow_exact::InputComplex* f_w = nullptr; // I_0 once the forbidden set is added to it
     const auto dist = [&](const size_t v) {
         const Vector3d& p = P(v);
+        if (f_w) return f_w->value(p);
         if (v >= dist_memo.size()) {
             const double nan = std::numeric_limits<double>::quiet_NaN();
             dist_memo.resize(std::max(v + 1, 2 * dist_memo.size()), {{nan, nan, nan, nan}});
@@ -473,7 +475,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     //    outside, never in O (lk_shape()).
     // Every other rule reads the mesh alone: a simplex outside breaks no pre-condition, as it is
     // forbidden and a face of no allowed simplex, and it has no f, no size and no energy. As 2D's.
-    const grow_exact::InputComplex I0 = [&]() {
+    grow_exact::InputComplex I0 = [&]() {
         std::vector<Vector3r> V;
         std::vector<int64_t> at(vert_capacity(), -1);
         std::vector<std::vector<int64_t>> S;
@@ -572,10 +574,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     // A front vertex off the level set, or a fold, does not count in the above where the level set
     // cannot be reached (unreachable(), kc_folds_of()): the cells there that are not in O and have
     // no vertex beyond lie in a gap that touches two parts of O, which may not merge, or that holds
-    // a cell its tags forbid or a cell with a face, an edge or a vertex they forbid. Why:
+    // a cell its tags forbid or a cell with a face, an edge or a vertex they forbid, or that is a
+    // hole of O (un_gap()). Why:
     // two_segments (1.25 apart, delta 1): 76, 1051, 8702 vertices left at the plane between the two
-    // parts, the mesh finer without end. A gap cut that is due there is still made. Not covered:
-    // one part facing itself around a hole.
+    // parts, the mesh finer without end. A gap cut that is due there is still made.
     //
     // After (1) and (2), the sizing scalar is halved at the tets at every front edge and triangle
     // past max_tol and every front vertex off the level set, floored at l, and graded outward; the
@@ -611,7 +613,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     }
     const auto dist_k = [&](const int k, const Vector3d& q) {
         if (nb == 1) {
-            return bx->distance(q);
+            return f_w ? f_w->value(q) : bx->distance(q);
         }
         double d = std::numeric_limits<double>::infinity();
         for (const int r : pieces[size_t(k)]) d = std::min(d, band_exact_for(r)->distance(q));
@@ -643,6 +645,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         Vector3r p;
         Rational f2;
         grow_exact::Side side = grow_exact::Side::OnLevelSet;
+        bool contact = false; // of I and on the forbidden set, where the tags allow it
     };
     std::deque<VtxF> vf_memo; // a deque: growing it keeps the references that vf() gave
     size_t vf_ids = 0;
@@ -666,6 +669,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             m.p = at.pos();
             m.f2 = I0.sq_dist(m.p);
             m.side = grow_exact::side(m.f2, cp);
+            m.contact = m_vertex_extra[v].label == 1 && I0.on_touching_part(m.p);
         }
         return m;
     };
@@ -928,6 +932,58 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     const auto allowed_vertex_k = [&](const int k, const size_t v) {
         return forbidden_k[size_t(k)][size_t(feature_v(v))] == 0;
+    };
+
+    // The forbidden set W gets a level set of its own at distance l (TOpsGrowExact.hpp,
+    // add_forbidden()): the band's target is f_I <= delta and d_W >= l. So the front lands there by
+    // the root cuts, a simplex at W has a beyond vertex and is never claimed, and no gap cut is
+    // made towards W. W: the forbidden vertices, edges and faces of the allowed tets; the band is
+    // made of these tets, so it meets W only there. The inside of a forbidden region does not
+    // count, nor does its surface where the tags allow it, as where that surface is I.
+    const bool has_w = [&]() {
+        std::set<F3> sf;
+        std::set<E2> se;
+        std::set<size_t> sv;
+        for (const Tuple& t : get_tets()) {
+            if (!allowed_tet_k(0, t.tid(*this))) continue;
+            const T4 q = sorted_tet(t.tid(*this));
+            for (const F3& f : faces_of(q))
+                if (!allowed_face_k(0, f)) sf.insert(f);
+            for (const E2& e : edges_of_tet(q))
+                if (!allowed_edge_k(0, e[0], e[1])) se.insert(e);
+            for (const size_t v : q)
+                if (!allowed_vertex_k(0, v)) sv.insert(v);
+        }
+        const auto on_i = [&](const size_t v) { return m_vertex_extra[v].label == 1; };
+        std::vector<grow_exact::ForbiddenSimplex> W;
+        for (const F3& f : sf)
+            W.push_back({{f[0], f[1], f[2]}, m_face_extra[fid_of(f)].label == 1});
+        for (const E2& e : se)
+            W.push_back({{e[0], e[1]}, m_edge_attribute[eid_of(e[0], e[1])].label == 1});
+        for (const size_t v : sv) W.push_back({{v}, on_i(v)});
+        logger().info(
+            "\t[grow] forbidden set: vertices {}, edges {}, faces {}",
+            sv.size(),
+            se.size(),
+            sf.size());
+        if (W.empty()) return false;
+        I0.add_forbidden(
+            W,
+            [&](const size_t v) { return m_vertex_attribute[v].pos(); },
+            on_i,
+            l_term,
+            cp);
+        f_w = &I0;
+        vf_memo.clear();
+        m_t_ops_grow_toward_forbidden = [i = I0](const Vector3d& x, Vector3d& g) {
+            i.toward_forbidden(x, g);
+        };
+        return true;
+    }();
+    // A vertex of I nearer than l to W is beyond for the cuts and the claims, and stays, as O holds
+    // I: it is not off the target.
+    const auto held_i = [&](const size_t v) {
+        return has_w && m_vertex_extra[v].label == 1 && beyond(v);
     };
 
     // Membership in O (labels, see the top).
@@ -2402,7 +2458,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     struct CuEdge
     {
         std::array<size_t, 2> at{};
-        std::array<std::optional<CuCut>, 2> cut; // rise, dip; empty: not read
+        std::array<std::optional<CuCut>, 3> cut; // rise, dip, root from a contact; empty: not read
     };
     std::unordered_map<E2, CuEdge, SimplexHash> cu_e_memo;
     const auto cu_edge = [&](const E2& e, const bool hi) -> const CuCut& {
@@ -2416,11 +2472,29 @@ void TopoOffsetTetMesh::t_ops_grow()
                    : grow_exact::dip_on_edge(I0, a.p, b.p, a.f2, b.f2, cp);
         return *x;
     };
+    // The root cut of edge e (sorted) with one end at a contact and the other beyond, t from e[0].
+    const auto cu_contact = [&](const E2& e) -> const CuCut& {
+        static const CuCut none;
+        const VtxF &a = vf(e[0]), &b = vf(e[1]);
+        if (a.contact == b.contact || (a.contact ? b : a).side != grow_exact::Side::Beyond)
+            return none;
+        CuEdge& k = cu_e_memo[e];
+        const std::array<size_t, 2> at{{a.id, b.id}};
+        if (k.at != at) k = {at, {}};
+        std::optional<CuCut>& x = k.cut[2];
+        if (!x) {
+            const VtxF &from = a.contact ? a : b, &to = a.contact ? b : a;
+            x = grow_exact::root_from_contact(I0, from.p, to.p, to.f2, cp);
+            if (*x && b.contact) (*x)->t = Rational(1) - (*x)->t;
+        }
+        return *x;
+    };
     // The rule that applies to edge e (sorted), 0 if none.
     const auto cu_eclause = [&](const E2& e) {
         const grow_exact::Side a = vf(e[0]).side, b = vf(e[1]).side;
         if (a != b && a != grow_exact::Side::OnLevelSet && b != grow_exact::Side::OnLevelSet)
             return 1;
+        if (cu_contact(e)) return 1;
         return cu_edge(e, true) ? 2 : (cu_edge(e, false) ? 3 : 0);
     };
     // The rule that applies to triangle f (sorted) and to none of its edges, 0 if none, and the
@@ -2521,7 +2595,9 @@ void TopoOffsetTetMesh::t_ops_grow()
     const auto cu_split_e = [&](const E2& e, const int c) {
         const VtxF &a = vf(e[0]), &b = vf(e[1]);
         Rational from_a = c > 1 ? cu_edge(e, c == 2)->t
-                                : grow_exact::root_on_edge(I0, a.p, b.p, a.f2, b.f2, cp, true)->t;
+                          : cu_contact(e)
+                              ? cu_contact(e)->t
+                              : grow_exact::root_on_edge(I0, a.p, b.p, a.f2, b.f2, cp, true)->t;
         if (c == 2) { // at the largest f, if the rule allows that point
             const Rational y(kc_top(e, from_a.to_double()).second);
             const Vector3r q = a.p + (b.p - a.p) * y;
@@ -2730,6 +2806,33 @@ void TopoOffsetTetMesh::t_ops_grow()
             std::set<E2> opp;
         };
         const auto breaking = [&]() {
+            // With W's level set, the tags of a simplex of an allowed tet count only where none of
+            // its vertices is beyond (a contact the tags allow): any other is never claimed, and
+            // only the band itself can break the pre-condition there.
+            const auto tags = [&](const auto& vs) {
+                if (!has_w) return true;
+                if (std::any_of(vs.begin(), vs.end(), beyond)) return false;
+                for (const size_t t : get_one_ring_tids_for_vertex(vs[0])) {
+                    if (!allowed_tet_k(0, t)) continue;
+                    const T4 q = sorted_tet(t);
+                    if (std::all_of(vs.begin(), vs.end(), [&](const size_t v) {
+                            return std::find(q.begin(), q.end(), v) != q.end();
+                        }))
+                        return true;
+                }
+                return false;
+            };
+            const auto brk_v = [&](const size_t v) {
+                return forb_v(v) &&
+                       ((!self && inX_v(v) && !clst_o_v(v)) || tags(std::array<size_t, 1>{{v}}));
+            };
+            const auto brk_e = [&](const size_t a, const size_t b) {
+                return forb_e(a, b) &&
+                       ((!self && inX_e(a, b) && !clst_o_e(a, b)) || tags(E2{{a, b}}));
+            };
+            const auto brk_f = [&](const F3& f) {
+                return forb_f(f) && ((!self && inX_f(f) && !clst_o_f(f)) || tags(f));
+            };
             Breaking br;
             // Whether a simplex of Cl St(s) is forbidden is answered once per call, kept by its
             // place in the link of s: a link vertex v and the edge (s, v) in lk_v, a link edge and
@@ -2760,16 +2863,16 @@ void TopoOffsetTetMesh::t_ops_grow()
             const auto at_e = [&](const E2& e) {
                 return size_t(std::lower_bound(lk_e.begin(), lk_e.end(), e) - lk_e.begin());
             };
-            const bool forb_s = forb_v(s);
+            const bool forb_s = brk_v(s);
             std::vector<char> f_v(lk_v.size()), f_sv(lk_v.size());
             for (size_t i = 0; i < lk_v.size(); ++i) {
-                f_v[i] = forb_v(lk_v[i]);
-                f_sv[i] = forb_e(s, lk_v[i]);
+                f_v[i] = brk_v(lk_v[i]);
+                f_sv[i] = brk_e(s, lk_v[i]);
             }
             std::vector<char> f_e(lk_e.size()), f_se(lk_e.size());
             for (size_t i = 0; i < lk_e.size(); ++i) {
-                f_e[i] = forb_e(lk_e[i][0], lk_e[i][1]);
-                f_se[i] = forb_f(fkey({{s, lk_e[i][0], lk_e[i][1]}}));
+                f_e[i] = brk_e(lk_e[i][0], lk_e[i][1]);
+                f_se[i] = brk_f(fkey({{s, lk_e[i][0], lk_e[i][1]}}));
             }
             std::vector<signed char> f_large(
                 lk_f.size(),
@@ -2807,7 +2910,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (size_t i = 0; i < lk_f.size(); ++i) { // the tets (s, x, y, z)
                 const auto& [f, t] = lk_f[i];
                 if (forb_t(t)) continue;
-                const bool forb_xyz = forb_f(f);
+                const bool forb_xyz = brk_f(f);
                 bool through = forb_s;
                 std::array<bool, 3> w{{forb_xyz, forb_xyz, forb_xyz}};
                 std::array<size_t, 3> iv, ie; // ie[j]: the edge (f[j], f[(j + 1) % 3])
@@ -3376,6 +3479,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         if (inO_t(t)) return false;
         if (!allowed_tet_k(0, t)) return true;
         const T4 q = sorted_tet(t);
+        if (has_w && std::any_of(q.begin(), q.end(), beyond))
+            return false; // the front has W's level set to reach there
         for (const F3& f : faces_of(q))
             if (!allowed_face_k(0, f)) return true;
         for (const E2& e : edges_of_tet(q))
@@ -3385,7 +3490,10 @@ void TopoOffsetTetMesh::t_ops_grow()
         });
     };
     // The gap at the open tet t0: 0 nothing, 1 it touches two components, 2 it has a tet of
-    // un_forb().
+    // un_forb(). 1 also where V - E + F - T of its simplices not in O is not 0: to claim all of it
+    // changes O's topology (one part of O that faces itself around a hole), as 2D's. In 3D this
+    // does not find every such gap: the sum can be 0 where the topology changes. Why: point, 12
+    // passes from I undone, 67 s, against 6, 18 s.
     const auto un_gap = [&](const size_t t0) -> char {
         if (const auto it = un_t.find(t0); it != un_t.end()) return it->second;
         std::vector<size_t> q{t0};
@@ -3411,7 +3519,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             for (const F3& f : faces_of(x))
                 if (!inO_f(f) && nf.insert(f).second) add(tids_at_face(f));
         }
-        if (g == 0 && comps.size() > 1) g = 1;
+        if (g == 0 && (comps.size() > 1 || nv.size() + nf.size() != ne.size() + T.size())) g = 1;
         for (const size_t t : T) un_t[t] = g;
         return g;
     };
@@ -4607,8 +4715,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
             ++x.verts;
-            const bool out = beyond(v);
-            const bool fails = out || breaks_c(v);
+            const bool out = beyond(v) && !held_i(v);
+            const bool fails = out || (!held_i(v) && breaks_c(v));
             x.v_beyond += out;
             x.v_fail += fails;
             if (out) x.beyond_vs.push_back(v);
@@ -4675,7 +4783,8 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (!on_front(v)) continue;
             ++nfront;
             nin += vf(v).side == grow_exact::Side::Inside;
-            const bool by = beyond(v), gd = !by && breaks_c(v);
+            const bool by = beyond(v) && !held_i(v);
+            const bool gd = !by && !held_i(v) && breaks_c(v);
             if (by || gd) {
                 ++nfail;
                 if (fail_list.size() < 600)
@@ -4945,6 +5054,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                 if (kc_on && s < kc_v0 && !kc_zone.count(s) &&
                     (!kc_wide || vf(s).side == grow_exact::Side::OnLevelSet))
                     return false;
+                if (vf(s).contact) return true; // it grows as every vertex of I
+                if (held_i(s)) return false;
                 if (vf(s).side != grow_exact::Side::OnLevelSet) {
                     if (kc_wide && s < kc_v0) kc_took.insert(s);
                     return true;
@@ -5114,7 +5225,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                 auto kc_od_t = od_t;
                 auto kc_od_v = od_v;
                 const auto kc_left = [&](const size_t v) { // a front vertex off the level set
-                    if (band_v(v) < 0 || vf(v).side == grow_exact::Side::OnLevelSet) return false;
+                    if (band_v(v) < 0 || vf(v).side == grow_exact::Side::OnLevelSet || held_i(v))
+                        return false;
                     for (const size_t tid : get_one_ring_tids_for_vertex(v))
                         if (band_t(tid) < 0) return true;
                     return false;
@@ -5390,13 +5502,22 @@ void TopoOffsetTetMesh::t_ops_grow()
                     size_t n_c = 0;
                     for (const E2& e : es) {
                         if (inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1])) continue;
-                        if (0.5 * (dist(e[0]) + dist(e[1]) + (P(e[0]) - P(e[1])).norm()) < delta)
+                        const double len = I0.lipschitz() * (P(e[0]) - P(e[1])).norm();
+                        if (0.5 * (dist(e[0]) + dist(e[1]) + len) < delta)
                             continue; // f <= that on e
-                        const Rational x(kc_top(e, 0.5).second);
-                        const Vector3r a = vf(e[0]).p, b = vf(e[1]).p, q = a + (b - a) * x;
-                        if (Rational(0) < x && x < Rational(1) &&
-                            grow_exact::f_gt(I0.sq_dist(q), cp.delta + cp.tau))
+                        const VtxF &a = vf(e[0]), &b = vf(e[1]);
+                        const auto t = grow_exact::edge_reaches(I0, a.p, b.p, cp.delta + cp.tau);
+                        if (!t) continue;
+                        // the farthest point from I, and t where W's term is what is beyond
+                        const auto far = grow_exact::edge_f_range(I0, a.p, b.p, a.f2, b.f2);
+                        for (const Rational& x : {far.ok ? far.t_max : *t, *t}) {
+                            const Vector3r q = a.p + (b.p - a.p) * x;
+                            if (!(Rational(0) < x && x < Rational(1)) ||
+                                !grow_exact::f_gt(I0.sq_dist(q), cp.delta + cp.tau))
+                                continue;
                             split_mid(e[0], e[1], x), ++n_c;
+                            break;
+                        }
                     }
                     logger().info(
                         "\t[grow] round {} START_CUT: edges {}, cut {}",
@@ -5898,7 +6019,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                     const size_t v = t.vid(*this);
                     if (!on_front(v)) continue;
                     const auto sd = vf(v).side;
-                    if (sd == grow_exact::Side::OnLevelSet) continue;
+                    if (sd == grow_exact::Side::OnLevelSet || held_i(v)) continue;
                     const std::string item = fmt::format(
                         " [v{} at {:.17g} {:.17g} {:.17g}: {}]",
                         v,
@@ -5961,7 +6082,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                 for (const Tuple& vt :
                      get_vertices()) { // and at each front vertex off the level set
                     const size_t v = vt.vid(*this);
-                    if (!on_front(v) || vf(v).side == grow_exact::Side::OnLevelSet) continue;
+                    if (!on_front(v) || vf(v).side == grow_exact::Side::OnLevelSet || held_i(v))
+                        continue;
                     if (unreachable(v) && !breaks_c(v)) continue;
                     const std::vector<size_t> ts = tids_at(v);
                     if (std::any_of(ts.begin(), ts.end(), [&](const size_t t) {

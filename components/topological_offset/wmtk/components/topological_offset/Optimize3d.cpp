@@ -5200,6 +5200,7 @@ double TopoOffsetTetMesh::front_face_angle_to_field(
     if (prim < 0) return nan;
     Vector3d g;
     env.primitive_distance(prim, x, &g);
+    if (m_t_ops_grow_toward_forbidden) m_t_ops_grow_toward_forbidden(x, g);
     if (!(g.norm() > 0.)) return nan;
     // atan2 of the cross and dot products: accurate at every angle, unlike acos near 0 and 180.
     return std::atan2(n.cross(g).norm(), n.dot(g)) * 180. / M_PI;

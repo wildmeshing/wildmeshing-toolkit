@@ -3644,6 +3644,10 @@ public:
     /// the mesh as the operation left it; false refuses the operation, which the engine rolls back
     /// (connectivity and the attribute groups, labels included). As 2D's.
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
+    /// Set by the grow loop where the tags forbid something to the band: turns g, minus the
+    /// direction in which the distance to the input grows at x, into that of the forbidden set's
+    /// term where this one is the larger (TOpsGrowExact.hpp, add_forbidden()).
+    std::function<void(const Vector3d&, Vector3d&)> m_t_ops_grow_toward_forbidden;
     /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): the grow loop's
     /// own collapse rules on the engine's collapse (v1 removed onto v2), null elsewhere.
     /// collapse_edge_before() asks the first (O's faces at v1, the level set, O's order) after the

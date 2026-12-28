@@ -3467,6 +3467,8 @@ public:
     bool m_t_ops_grow_checked = false;
     size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
     std::function<bool(size_t, const Vector2d&)> m_t_ops_grow_side_ok;
+    /// As 3D's.
+    std::function<void(const Vector2d&, Vector2d&)> m_t_ops_grow_toward_forbidden;
     /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
     /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
     /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move

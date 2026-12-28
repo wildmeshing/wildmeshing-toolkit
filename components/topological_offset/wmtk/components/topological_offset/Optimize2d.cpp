@@ -4479,6 +4479,7 @@ double TopoOffsetTriMesh::front_edge_field_angle_in(
     const std::array<size_t, 2> e{{a, b}};
     Vector2d g;
     band_exact_for(place_piece(e.data(), 2))->distance(x, g);
+    if (m_t_ops_grow_toward_forbidden) m_t_ops_grow_toward_forbidden(x, g);
     if (!(g.norm() > 0.)) return nan;
     // atan2 of the cross and dot products: accurate at every angle, unlike acos near 0 and 180.
     return std::atan2(std::abs(n.x() * g.y() - n.y() * g.x()), n.dot(g)) * 180. / M_PI;

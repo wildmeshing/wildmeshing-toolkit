@@ -455,6 +455,114 @@ std::vector<int> InputComplex::faces_within(const std::vector<Vector3r>& pts, co
     return out;
 }
 
+void InputComplex::add_forbidden(
+    const std::vector<ForbiddenSimplex>& W,
+    const std::function<Vector3r(size_t)>& pos,
+    const std::function<bool(size_t)>& on_i,
+    const double l,
+    const CutParams& p)
+{
+    // the connected parts of W: a union-find on the vertices
+    std::map<size_t, size_t> up;
+    const auto root = [&](size_t v) {
+        while (up[v] != v) v = up[v];
+        return v;
+    };
+    for (const ForbiddenSimplex& s : W)
+        for (const size_t v : s.v) up.emplace(v, v), up[root(v)] = root(s.v[0]);
+    std::map<size_t, bool> touches, holds; // by root: a vertex of I_0, a simplex of I_0
+    for (const ForbiddenSimplex& s : W) {
+        const size_t r = root(s.v[0]);
+        holds[r] = holds[r] || s.in_i;
+        for (const size_t v : s.v) touches[r] = touches[r] || on_i(v);
+    }
+    std::array<std::vector<Vector3r>, 2> V;
+    std::array<std::map<size_t, int64_t>, 2> at;
+    std::array<std::vector<std::vector<int64_t>>, 2> S;
+    for (const ForbiddenSimplex& s : W) {
+        const size_t r = root(s.v[0]), k = touches[r] && !holds[r];
+        S[k].emplace_back();
+        for (const size_t v : s.v) {
+            const auto [it, added] = at[k].emplace(v, int64_t(V[k].size()));
+            if (added) V[k].push_back(pos(v));
+            S[k].back().push_back(it->second);
+        }
+    }
+    if (!S[0].empty()) m_w = std::make_shared<const InputComplex>(std::move(V[0]), S[0]);
+    if (!S[1].empty()) m_w_touch = std::make_shared<const InputComplex>(std::move(V[1]), S[1]);
+    m_w_l = l;
+    m_w_shift = l + p.delta.to_double();
+    m_w_tau = p.tau == Rational(.5 * l) ? 0 : p.tau.to_double();
+}
+
+bool InputComplex::on_touching_part(const Vector3r& x) const
+{
+    return m_w_touch && sgn(m_w_touch->sq_dist(x)) == 0;
+}
+
+double InputComplex::g(const double s) const
+{
+    if (m_w_tau == 0) return s;
+    const double x = s - (m_w_shift - m_w_l), h = .5 * m_w_l;
+    return m_w_shift - m_w_l +
+           (std::abs(x) <= h ? x * m_w_tau / h : std::copysign(std::abs(x) - h + m_w_tau, x));
+}
+
+double InputComplex::g_inverse(const double s) const
+{
+    if (m_w_tau == 0) return s;
+    const double y = s - (m_w_shift - m_w_l), h = .5 * m_w_l;
+    return m_w_shift - m_w_l +
+           (std::abs(y) <= m_w_tau ? y * h / m_w_tau : std::copysign(std::abs(y) - m_w_tau + h, y));
+}
+
+double InputComplex::lipschitz() const
+{
+    return (m_w_touch ? 2. : 1.) * (has_forbidden() ? std::max(1., 2 * m_w_tau / m_w_l) : 1.);
+}
+
+double InputComplex::reach_of_forbidden(const double c) const
+{
+    return m_w_shift - g_inverse(c);
+}
+
+Vector3d InputComplex::nearest(const Vector3d& x) const
+{
+    Vector3d q;
+    double d2;
+    m_near->tree.nearest_facet(x, q, d2);
+    return q;
+}
+
+double InputComplex::value(const Vector3d& x) const
+{
+    const double f = (nearest(x) - x).norm();
+    double v = m_w ? std::max(f, g(m_w_shift - (m_w->nearest(x) - x).norm())) : f;
+    if (m_w_touch)
+        v = std::max(
+            v,
+            g(m_w_shift - m_w_l + std::min(m_w_l, f) - (m_w_touch->nearest(x) - x).norm()));
+    return v;
+}
+
+void InputComplex::toward_forbidden(const Vector3d& x, Vector3d& dir) const
+{
+    const Vector3d to_i = nearest(x) - x;
+    const double f = to_i.norm();
+    double best = f;
+    if (m_w) {
+        const Vector3d w = m_w->nearest(x) - x;
+        if (g(m_w_shift - w.norm()) > best) best = g(m_w_shift - w.norm()), dir = w;
+    }
+    if (m_w_touch) {
+        const Vector3d w = m_w_touch->nearest(x) - x;
+        if (g(m_w_shift - m_w_l + std::min(m_w_l, f) - w.norm()) > best) {
+            dir = w.normalized();
+            if (f < m_w_l && f > 0) dir -= to_i / f;
+        }
+    }
+}
+
 double InputComplex::upper_bound(const Vector3r& x) const
 {
     // The tree gives a point of |I_0|, up to rounding, near x; bound_error() covers its rounding.
@@ -462,7 +570,18 @@ double InputComplex::upper_bound(const Vector3r& x) const
     Vector3d q;
     double d2;
     m_near->tree.nearest_facet(p, q, d2);
-    return (p - q).norm() + bound_error(std::max(m_near->M, coord_max(&p, 1)));
+    const double u = (p - q).norm() + bound_error(std::max(m_near->M, coord_max(&p, 1)));
+    // W's term, the rounding of its sum and of g() added
+    const double g_err = m_w_tau ? 4e-15 * m_w_shift : 0;
+    double w = u;
+    if (m_w) w = std::max(w, g(up(m_w_shift - m_w->lower_bound(x)) + 1e-15 * m_w_shift) + g_err);
+    if (m_w_touch)
+        w = std::max(
+            w,
+            g(up(m_w_shift - m_w_l + std::min(m_w_l, u) - m_w_touch->lower_bound(x)) +
+              2e-15 * m_w_shift) +
+                g_err);
+    return w;
 }
 
 double InputComplex::lower_bound(const Vector3r& x) const
@@ -470,9 +589,31 @@ double InputComplex::lower_bound(const Vector3r& x) const
     const Vector3d p = to_d(x);
     const double err = bound_error(std::max(m_near->M, coord_max(&p, 1)));
     double lo = kInf;
-    for (const int i : faces_within({x}, upper_bound(x)))
+    for (const int i : faces_within({x}, upper_bound(x))) // with W, more faces than needed
         lo = std::min(lo, separation_lb(&p, 1, m_near->s[i], err));
-    return lo;
+    const double g_err = m_w_tau ? 4e-15 * m_w_shift : 0; // as upper_bound()'s
+    double w = lo;
+    if (m_w) w = std::max(w, g(dn(m_w_shift - m_w->upper_bound(x)) - 1e-15 * m_w_shift) - g_err);
+    if (m_w_touch)
+        w = std::max(
+            w,
+            g(dn(m_w_shift - m_w_l + std::min(m_w_l, lo) - m_w_touch->upper_bound(x)) -
+              2e-15 * m_w_shift) -
+                g_err);
+    return w;
+}
+
+bool InputComplex::clear_of_forbidden(
+    const Vector3r& x,
+    const Vector3d* p,
+    const int np,
+    const double c) const
+{
+    double r = 0;
+    for (int i = 1; i < np; ++i) r = std::max(r, (p[i] - p[0]).norm());
+    for (const auto& w : {m_w, m_w_touch})
+        if (w && !(w->lower_bound(x) - r > reach_of_forbidden(c))) return false;
+    return true;
 }
 
 bool InputComplex::below(const std::vector<Vector3r>& pts, const double c) const
@@ -484,6 +625,7 @@ bool InputComplex::below(const std::vector<Vector3r>& pts, const double c) const
         p[i] = to_d(pts[i]);
         mid += p[i] / np;
     }
+    if (!clear_of_forbidden(pts[0], p.data(), np, c)) return false;
     const double err = bound_error(std::max(m_near->M, coord_max(p.data(), np)));
     const auto all_below = [&](const auto& ub) {
         for (int i = 0; i < np; ++i)
@@ -515,6 +657,7 @@ bool InputComplex::below_on_parts(const std::vector<Vector3r>& pts, const double
     // part is settled only where dist_ub() < c, so only where this is sure.
     std::array<Vector3d, 3> p;
     for (int i = 0; i < 3; ++i) p[i] = to_d(pts[i]);
+    if (!clear_of_forbidden(pts[0], p.data(), 3, c)) return false;
     const double err = bound_error(std::max(m_near->M, coord_max(p.data(), 3)));
     std::vector<int> near;
     for (const int f : faces_within(pts, c))
@@ -549,6 +692,17 @@ Rational InputComplex::sq_dist(const Vector3r& p) const
         any = true;
     }
     if (!any) throw std::logic_error("grow_exact: no face of I_0 is active at the point");
+    if (!has_forbidden()) return best;
+    const Rational f2 = best;
+    const auto raise = [&](const double v) { // W's term, in doubles
+        if (v > 0 && best < Rational(v) * Rational(v)) best = Rational(v) * Rational(v);
+    };
+    if (m_w && m_w->lower_bound(p) < m_w_shift)
+        raise(g(m_w_shift - std::sqrt(m_w->sq_dist(p).to_double())));
+    if (m_w_touch && m_w_touch->lower_bound(p) < m_w_shift)
+        raise(
+            g(m_w_shift - m_w_l + std::min(m_w_l, std::sqrt(f2.to_double())) -
+              std::sqrt(m_w_touch->sq_dist(p).to_double())));
     return best;
 }
 
@@ -1029,10 +1183,110 @@ std::optional<Cut> root_on_edge(
     return x;
 }
 
+// With W (InputComplex::add_forbidden()): the barycentric coordinates of a point of the open
+// simplex v (2 or 3 vertices) with f <= c, or with f >= c if high, in doubles. The simplex is
+// halved until a part's middle is such a point, or none is on any part, as f is
+// lipschitz()-Lipschitz, or the parts are smaller than eps: a point missed is less than lipschitz()
+// eps past c. With least, the point is one whose f is the smallest on the simplex up to eps.
+static std::optional<std::array<double, 3>> search(
+    const InputComplex& I,
+    const std::vector<Vector3r>& v,
+    double c,
+    const double eps,
+    const bool high,
+    const bool least = false)
+{
+    std::optional<std::array<double, 3>> found;
+    const double lip = I.lipschitz();
+    std::array<Vector3d, 3> p;
+    for (size_t i = 0; i < v.size(); ++i) p[i] = to_d(v[i]);
+    using B = std::array<double, 3>;
+    const auto at = [&](const B& w) {
+        Vector3d x = Vector3d::Zero();
+        for (size_t i = 0; i < v.size(); ++i) x += w[i] * p[i];
+        return x;
+    };
+    const auto mid = [](const B& a, const B& b) {
+        return B{{(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2}};
+    };
+    std::vector<std::array<B, 3>> q{{{B{{1, 0, 0}}, B{{0, 1, 0}}, B{{0, 0, 1}}}}};
+    for (size_t k = 0; k < q.size(); ++k) { // breadth first: the large parts before the small
+        const auto t = q[k];
+        B m{{0, 0, 0}};
+        for (size_t i = 0; i < v.size(); ++i)
+            for (int j = 0; j < 3; ++j) m[j] += t[i][j] / double(v.size());
+        const Vector3d x = at(m);
+        double r = 0;
+        for (size_t i = 0; i < v.size(); ++i) r = std::max(r, (at(t[i]) - x).norm());
+        const double f = I.value(x);
+        if (least && f <= c)
+            found = m, c = f - eps;
+        else if (high ? f >= c : f <= c)
+            return m;
+        if ((high ? f + lip * r < c : f - lip * r > c) || r < eps) continue;
+        if (v.size() == 2) {
+            const B h = mid(t[0], t[1]);
+            q.push_back({{t[0], h, t[2]}}), q.push_back({{h, t[1], t[2]}});
+        } else {
+            const B ab = mid(t[0], t[1]), bc = mid(t[1], t[2]), ca = mid(t[2], t[0]);
+            q.push_back({{t[0], ab, ca}}), q.push_back({{ab, t[1], bc}});
+            q.push_back({{ca, bc, t[2]}}), q.push_back({{ab, bc, ca}});
+        }
+    }
+    return found;
+}
+
+std::optional<Cut> root_from_contact(
+    const InputComplex& I,
+    const Vector3r& a,
+    const Vector3r& b,
+    const Rational& f2b,
+    const CutParams& p)
+{
+    CutParams w = p; // W's level set as that of a complex: distance l, tolerance l / 2
+    w.delta = Rational(I.m_w_l);
+    if (I.m_w_tau) w.tau = Rational(.5 * I.m_w_l), w.tau_p = std::min(p.tau_p, w.tau / Rational(2));
+    const Rational in(0), w2 = I.m_w_touch->sq_dist(b);
+    if (!root_applies(in, w2, w)) {
+        // b is nearer than l to W too. Why: pocket, the edge from its input point, an end of W, to
+        // another vertex of W was not cut, so the claims at the point left it in two fans and the
+        // manifold rule refused them.
+        const auto m =
+            search(I, {a, b}, (p.delta - p.tau).to_double(), .1 * p.tau.to_double(), false, true);
+        if (!m || !((*m)[1] > 0 && (*m)[1] < 1)) return std::nullopt;
+        const Cut q = edge_cut(a, b, Rational((*m)[1]));
+        const Rational f2q = I.sq_dist(q.point);
+        if (!root_applies(f2q, f2b, p)) return std::nullopt;
+        return edge_cut(
+            a,
+            b,
+            q.t + (Rational(1) - q.t) * root_on_edge(I, q.point, b, f2q, f2b, p, true)->t);
+    }
+    const Cut x = *root_on_edge(*I.m_w_touch, a, b, in, w2, w, true);
+    if (side(I.sq_dist(x.point), p) == Side::Beyond) return std::nullopt;
+    const Cut r = *root_on_edge(I, x.point, b, in, f2b, p, true);
+    return edge_cut(a, b, x.t + (Rational(1) - x.t) * r.t);
+}
+
 std::optional<Rational>
 edge_reaches(const InputComplex& I, const Vector3r& a, const Vector3r& b, const Rational& bound)
 {
     if (sgn(bound) <= 0) return Rational(0);
+    if (const double r = I.reach_of_forbidden(bound.to_double()); I.has_forbidden() && r > 0) {
+        if (I.m_w_touch && std::sqrt(simplex_min_sq(*I.m_w_touch, {a, b}).first.to_double()) <= r) {
+            if (const auto w = search(I, {a, b}, bound.to_double(), 1e-3 * I.m_w_l, true))
+                return Rational((*w)[1]);
+        }
+        if (I.m_w) { // the point of the edge nearest to W
+            const auto [q2, pt] = simplex_min_sq(*I.m_w, {a, b});
+            if (std::sqrt(q2.to_double()) <= r) {
+                int k = 0;
+                for (int i = 1; i < 3; ++i)
+                    if (abs(b[i] - a[i]) > abs(b[k] - a[k])) k = i;
+                return (pt[k] - a[k]) / (b[k] - a[k]);
+            }
+        }
+    }
     const auto c = bracket(bound);
     const Rational zero(0), one(1), c2 = bound * bound;
     const auto left = [](const Part&) { return true; };
@@ -1061,7 +1315,7 @@ std::optional<Cut> rise_on_edge(
     const CutParams& p)
 {
     if (side(f2a, p) == Side::Beyond || side(f2b, p) == Side::Beyond) return std::nullopt;
-    if (rise_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
+    if (I.lipschitz() == 1 && rise_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
     auto t = edge_reaches(I, a, b, p.delta + p.max_tol);
     if (!t) return std::nullopt;
     // A point with f >= c is in the open edge, as the ends are not beyond and max_tol > tau.
@@ -1079,8 +1333,13 @@ std::optional<Cut> dip_on_edge(
     const CutParams& p)
 {
     if (side(f2a, p) == Side::Inside || side(f2b, p) == Side::Inside) return std::nullopt;
-    if (dip_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
     const Rational c = p.delta - p.max_tol;
+    if (I.has_forbidden()) {
+        const auto w = search(I, {a, b}, c.to_double(), .1 * p.tau.to_double(), false);
+        if (!w) return std::nullopt;
+        return edge_cut(a, b, Rational((*w)[1]));
+    }
+    if (dip_ruled_out(a, b, f2a, f2b, p)) return std::nullopt;
     const auto m = min_sq_over(I, I.faces_within({a, b}, bracket(c).second), {a, b});
     if (!m || !f_le(m->first, c)) return std::nullopt;
     const Vector3r& pt = m->second;
@@ -1759,8 +2018,14 @@ std::optional<Vector3r> rise_on_triangle(
     // f is 1-Lipschitz, so at x = sum w_i v_i it is at most sum w_i (f(v_i) + |x - v_i|), and
     // (sum w_i |x - v_i|)^2 <= sum w_i |x - v_i|^2 = sum_{i<j} w_i w_j |v_i - v_j|^2 <= L^2 / 3, L
     // the longest edge.
-    if (up(sqrt_ub(top) + sqrt_ub(longest_sq(a, b, c) / Rational(3))) < bracket(bound).first)
+    if (I.lipschitz() == 1 &&
+        up(sqrt_ub(top) + sqrt_ub(longest_sq(a, b, c) / Rational(3))) < bracket(bound).first)
         return std::nullopt;
+    // W's term can be that large only at a distance >= 0 from W: where max_tol < l.
+    if (I.has_forbidden() && I.reach_of_forbidden(bound.to_double()) > 0) {
+        if (const auto w = search(I, {a, b, c}, bound.to_double(), .1 * p.tau.to_double(), true))
+            return affine(a, sub(b, a), sub(c, a), Rational((*w)[1]), Rational((*w)[2]));
+    }
     return triangle_reaches(I, a, b, c, bound, p.tau_p);
 }
 
@@ -1778,6 +2043,11 @@ std::optional<Vector3r> dip_on_triangle(
     if (side(low, p) == Side::Inside) return std::nullopt;
     const Rational bound = p.delta - p.max_tol;
     if (sgn(bound) < 0) return std::nullopt;
+    if (I.has_forbidden()) {
+        const auto w = search(I, {a, b, c}, bound.to_double(), .1 * p.tau.to_double(), false);
+        if (!w) return std::nullopt;
+        return affine(a, sub(b, a), sub(c, a), Rational((*w)[1]), Rational((*w)[2]));
+    }
     // f^2 - |x|^2 is concave (dip_ruled_out()), so at x = sum w_i v_i
     //   f(x)^2 >= sum w_i f(v_i)^2 - sum_{i<j} w_i w_j |v_i - v_j|^2 >= min_i f(v_i)^2 - L^2 / 3.
     if (low - longest_sq(a, b, c) / Rational(3) > bound * bound) return std::nullopt;
