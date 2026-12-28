@@ -88,8 +88,9 @@ void warn_of_faults(
     if (claimed == 0) logger().warn("\t[grow] no offset was made: no cell was claimed");
     if (front.off + front.left_out > 0)
         logger().warn(
-            "\t[grow] {} of {} front vertices are off the level set; {} of them are left out of "
-            "the exit test: on this mesh the level set cannot be reached there",
+            "\t[grow] {} of {} front vertices are off the level set: the exit test leaves out {} "
+            "that cannot reach it on this mesh, and accepts the others only where the mesh is at "
+            "its smallest size",
             front.off + front.left_out,
             front.vertices,
             front.left_out);
