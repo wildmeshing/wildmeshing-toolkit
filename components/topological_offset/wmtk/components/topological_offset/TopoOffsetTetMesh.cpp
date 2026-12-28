@@ -3858,7 +3858,7 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(
                     // the claimed tets, so the frames before the first claim drew no front
                     // (Uday 12-18: "can out_off also have the input or the initialization of
                     // the offset shown, currently that frame is empty"). Growth's front is O's
-                    // boundary (on_front(), TOpsGrow3d.cpp): also drawn are a face between a tet
+                    // boundary (on_front(), Growth3d): also drawn are a face between a tet
                     // of O and a tet not of O, and a face of O on no tet of O. As 2D's frames.
                     bool off = face_is_offset_surface_live(f);
                     if (!off && m_offset_params.t_ops_grow) {

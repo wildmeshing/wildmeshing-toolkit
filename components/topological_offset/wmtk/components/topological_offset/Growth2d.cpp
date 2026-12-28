@@ -21,22 +21,18 @@ Growth2d::Growth2d(TopoOffsetTriMesh& mesh)
     , m_tol(mesh.m_offset_params.t_ops_grow_tau)
     , m_I0(input_complex())
 {
-    // l_k: EXPERIMENTAL_t_ops_growth_termination_len, explicit and separate from the trace's
-    // tolerance (Uday 12-13; before, l_k was the tolerance: at sphere_trace_target_rel_tol 0.1
-    // every front vertex facing allowed space ended in [0.90, 1.10] delta, 64/64 page cases).
+    // l: EXPERIMENTAL_t_ops_growth_termination_len, apart from the trace's tolerance. Why: with l
+    // the tolerance, every front vertex facing allowed space ended in [0.90, 1.10] delta.
     m_l_term = read_termination_len(m_mesh.m_offset_params);
     m_l_exact = Rational(m_l_term); // the guard l of the pre-condition
-    // max_tol > tau, the tolerance of the exit test and of the rise and dip cut rules, one value
-    // fixed for the run (main.tex, sec:brief), read by the cut rules (cr_at()), by the rise side
-    // of the exit's in_band() and by IL1's (ii) and (iii).
+    // max_tol > tau, the tolerance of the exit test and of the rise and dip cut rules, fixed for
+    // the run: read by the cut rules (cut_star()) and by the exit test.
     m_max_tol = m_mesh.m_offset_params.t_ops_grow_max_tol;
-    // f^2 at a vertex, exact: "At a vertex they compare f^2, a rational number (lem:exact-edge),
-    // with the square of the rational bound when the bound is positive; a bound that is not
-    // positive decides alone" (main.tex, Implementation). Kept with the exact position it was read
-    // at, the side of the level set there, and an id that no other vertex and no other position
-    // has: what depends on the positions of some vertices alone is kept with their ids. cp: the
-    // constants of the tests, exact values of the numbers given. dist(), in doubles,
-    // is for the log and the pictures.
+    // f^2 at a vertex, exact: a vertex test compares the rational f^2 with the square of a
+    // positive rational bound; a bound that is not positive decides alone. Kept with the exact
+    // position it was read at, the side of the level set there, and an id that no other vertex or
+    // position has, so what depends on some vertices' positions alone is kept with their ids. cp:
+    // the tests' constants, exact. dist(), in doubles, is for the log and frames.
     m_cp = grow_exact::CutParams{
         Rational(m_delta),
         Rational(m_tol),
@@ -92,11 +88,11 @@ Growth2d::Growth2d(TopoOffsetTriMesh& mesh)
     }();
 
 
-    // Task A2 (12-23): the cuts are made in passes per offset growth operation (cr_at(), before the
-    // take), and lem:steps-fair proves that order fair.
+    // The cuts are made in passes per offset growth operation (cut_star(), before the take), an
+    // order that is fair, so the cuts end.
 
     if (std::getenv("WMTK_GROW_OP_DUMP") != nullptr)
-        m_od_o.open(m_mesh.m_offset_params.output_path + "_operations.txt");
+        m_dump.open(m_mesh.m_offset_params.output_path + "_operations.txt");
 
 
     m_frames = m_mesh.m_offset_params.debug_output;
@@ -114,13 +110,11 @@ Growth2d::Growth2d(TopoOffsetTriMesh& mesh)
     for (const size_t fid : all_fids()) {
         if (m_mesh.m_face_extra[fid].label != 0) m_mesh.m_face_extra[fid].label = 1;
     }
-    // The rule on the envelope for I: "after a collapse, a swap or a smoothing move, every point of
-    // |I| is within env of |I_0|" (main.tex, Implementation). The engine holds a tracked edge in
-    // the envelopes around the start of the boundaries whose labels it carries. So the rule holds
-    // at an edge of I with a label that no tracked edge off I carries, as every point of that
-    // boundary is in |I_0|, and at one between two triangles of I, where f = 0. Any other edge of I
-    // (I an intersection or a difference of tags) gets one more label, whose envelope is around the
-    // tracked edges of I_0. As 3D's.
+    // After a collapse, a swap or a smoothing move every point of |I| is within env of |I_0|. The
+    // engine holds a tracked edge to the envelopes of the start boundaries whose labels it carries,
+    // so this holds at an edge of I with a label no tracked edge off I carries, and between two
+    // triangles of I, where f = 0. Any other edge of I (I an intersection or a difference of tags)
+    // gets one more label, whose envelope is around the tracked edges of I_0. As 3D's.
     {
         const LabelId l_I = LabelId(m_mesh.m_tag_label_envelopes.size());
         std::vector<char> off(l_I, 0); // per label: a tracked edge off I carries it
@@ -217,29 +211,19 @@ void Growth2d::run()
 
     // ---- Rounds.
     m_max_rounds = m_mesh.m_offset_params.max_rounds;
-    // The round (R1 and R2, below): the two queues of main.tex, Implementation. queue1 (Q1) starts
-    // with the front and holds the vertices where the operation runs if the pre-condition holds,
-    // queue2 (Q2) those where it does not; each is taken by the smallest f first, compared through
-    // f^2, then by the vertex index. Why every operation that can run without a gap cut runs
-    // before any gap cut: in the scene at delta 1.0, round 1, take 6
-    // (runs_12-13/C_frames/takes5_6_red_green.png), (x, s, w) broke (C) at s = 90 but lay in D(w)
-    // for w = 256, which had joined O at take 3 of the same round and so waited for round 2; the
-    // restoring pass at s left pieces no take could claim, and the slit grew from them. Claimed
-    // first by w, (x, s, w) puts x in Cl St_O(s), and s claims (x, s, y) with no split.
-    // Remeshing between rounds (12-13). A round: R1 and R2; then the exit test's conditions on
-    // Growth's work; then R3, in every round; then the exit test's quality clause. R3 is the
-    // remeshing of the whole mesh at the target length l s: length splits (R3a), length collapses
-    // (R3b), swaps (R3c) and one smoothing pass (R3d), below. The round logs how many front
-    // vertices break (C) with a simplex not smaller than l_k after R3.
+    // Q1 starts with the front and holds the vertices where the operation runs if the pre-condition
+    // holds, Q2 those where it does not; each is taken by the smallest f first (compared through
+    // f^2), then by vertex id. Every operation that can run without a gap cut runs before any gap
+    // cut. Why: a simplex that breaks (C) at s may lie in D(w) for a w that joins O later in the
+    // round; a gap cut at s first left pieces no operation could claim, and a slit grew from them.
     logger().info(
         "\t[grow] tau {:.6g}, tau' {:.6g}, max_tol {:.6g}",
         m_tol,
         m_mesh.m_offset_params.t_ops_grow_tau_prime,
         m_max_tol);
-    // settle_mark: the tested points of the exit test's max_tol clause, "the front vertices, and
-    // optionally the midpoints of the front edges or the centroids of the front faces" (main.tex,
-    // Implementation): "vertex", "edge" or "face". For d = 2 the front has no faces. As 3D's.
-    // The spec's default, "vertex_edge", is the offset loop's, so a growth config must set the key.
+    // settle_mark: the tested points of the exit test's max_tol clause: the front vertices, and
+    // optionally the midpoints of the front edges ("edge"); in 2D the front has no faces. The
+    // spec's default, "vertex_edge", is the offset loop's, so a growth config must set the key.
     m_mark = m_mesh.m_offset_params.settle_mark;
     m_settle_level = read_settle_level(m_mesh.m_offset_params);
     set_remesh_hooks();
@@ -247,20 +231,10 @@ void Growth2d::run()
     check_input();
     for (m_round = 1; m_round <= m_max_rounds; ++m_round) {
         grow();
-        // stop_energy ends at max_rounds, not converged. MEASURED (runs_12-15/elast64/qgap,
-        // without it): 7 of 64 converged with a triangle above stop_energy, every quality split
-        // there refused by the remesh separation test, all 21 such triangles caps (an angle of
-        // 147 to 180 degrees) outside O. With triangles above stop_energy after Growth, the
-        // engine's stall refinement, as 3D's (step 10; TOpsGrow3d.cpp says why): if the worst
-        // AMIPS stalled since the last such check (optimization_stalled()) and the cooldown is
-        // over, refine_sizing_around_worst() (Optimize2d.cpp, which ranks the triangles by
-        // their stored quality, refreshed first) lowers the sizing scalars at the worst
-        // triangles' vertices (stuck_refine_* parameters) and queues each one's longest edge
-        // for this round's R3a (split_all_edges()). MEASURED (the 65 cases, step 10): with the
-        // quality step it refines nowhere (outputs byte-identical); without the quality step
-        // and without step 10's other rules, dd_d, which without both reaches the cap (one
-        // triangle at AMIPS 161.4 from round 2 on, which no R3 operation changes), refines at
-        // round 3 (3 vertices, 1 edge) and exits at round 4 (worst AMIPS 79.5).
+        // A run that cannot get every triangle under stop_energy ends at max_rounds, not converged.
+        // With triangles above stop_energy after growth, the engine's stall refinement lowers the
+        // sizing at the worst ones once their AMIPS has stalled and the cooldown is over
+        // (refine_sizing_around_worst()).
         if (!m_stopped) {
             exit_test();
             if (!m_stopped) { // the sizing at what is left, as 3D's
@@ -272,9 +246,9 @@ void Growth2d::run()
         m_left_last = m_st.left;
         log_round();
         band_frame(m_round);
-        nf_tally(m_round, "at the round's end", false); // log only
+        log_folds(m_round, "at the round's end", false); // log only
         if (m_stopped) break;
-        // Stop when the exit test passed (G after Growth, quality after R3).
+        // Stop when the exit test passed.
         if (m_round_stop) {
             m_converged = true;
             break;
@@ -307,8 +281,7 @@ void Growth2d::run()
     m_mesh.consolidate_mesh();
 }
 
-// One offset entry: O is the set of simplices with a label other than 0, so a simplex is in
-// O or not and there is no second band to tell apart.
+// One offset: O is the simplices with a label other than 0.
 TopoOffsetTriMesh& Growth2d::checked(TopoOffsetTriMesh& mesh)
 {
     if (mesh.m_offset_params.offsets.size() != 1)
@@ -340,19 +313,8 @@ double Growth2d::dist(const size_t v)
     return dist_at(P(v));
 }
 
-// I_0, "the input complex at the start" (main.tex, sec:offset), read from the labels before
-// Growth changes the mesh: the simplices of label 1, at their exact positions.
-//
-// The outside of the domain is forbidden: O may lie on the boundary of the domain, dOmega (the
-// edges in exactly one triangle, with their vertices), and may not cross it, by the same rules
-// as at any forbidden simplex. The mesh has no triangle outside, so the places that read one
-// say so themselves:
-//  - a vertex or an edge of O on dOmega is on the front whatever the triangles at it are
-//    (on_front(), exit_front(), count_folds());
-//  - the link of a vertex of dOmega, an arc of the mesh, is closed to a circle by two edges
-//    outside (gd_circle()).
-// Every other rule reads the mesh alone: a simplex outside breaks no pre-condition, as it is
-// forbidden and a face of no allowed simplex, and it has no f, no size and no energy. As 3D's.
+// I_0, the input complex at the start: the simplices of label 1 at their exact positions, read
+// before Growth changes the mesh.
 grow_exact::InputComplex Growth2d::input_complex()
 {
     std::vector<Vector2r> V;
@@ -389,9 +351,8 @@ const Growth2d::VtxF& Growth2d::vf(const size_t v)
     if (v >= m_vf_memo.size()) m_vf_memo.resize(v + 1);
     VtxF& m = m_vf_memo[v];
     const VertexAttributes& at = m_mesh.m_vertex_attribute[v];
-    // Two positions held as doubles are equal exactly when their doubles are. Why: the rational
-    // of each coordinate, made for this comparison alone, was a third of 3D's collapses
-    // (TOpsGrow3d.cpp).
+    // Two positions stored as doubles are equal exactly when their doubles are. Why: making the
+    // rationals for this comparison alone took a third of the collapses in 3D.
     const bool in_d = !at.m_exact.stored();
     bool same = m.id != 0;
     if (same && in_d && m.in_d)
@@ -416,8 +377,7 @@ Rational Growth2d::f2(const size_t v)
     return vf(v).f2;
 }
 
-// "A point is beyond if f > delta + tau, on the level set if |f - delta| <= tau, and inside if
-// f < delta - tau" (main.tex, sec:offset).
+// Beyond if f > delta + tau, on the level set if |f - delta| <= tau, inside if f < delta - tau.
 bool Growth2d::beyond(const size_t v)
 {
     return vf(v).side == grow_exact::Side::Beyond;
@@ -441,7 +401,7 @@ std::array<size_t, 3> Growth2d::fkey(const size_t fid)
     return k;
 }
 
-// Membership in O (labels, see the top).
+// Membership in O (the labels; the class comment).
 size_t Growth2d::eid_of(const size_t a, const size_t b)
 {
     return m_mesh.edge_id_from_simplex(simplex::Edge(a, b));
@@ -468,7 +428,7 @@ std::vector<size_t> Growth2d::all_fids()
 }
 
 // As 3D's: a vertex of I nearer than l to W is beyond and stays; it is not off the target.
-bool Growth2d::held_i(const size_t v)
+bool Growth2d::fixed_input_vertex(const size_t v)
 {
     return m_has_w && m_mesh.m_vertex_extra[v].label == 1 && beyond(v);
 }
@@ -489,7 +449,7 @@ bool Growth2d::inO_f(const size_t fid)
 }
 
 // A front vertex: a vertex of O whose star holds a simplex not in O. A vertex of O on dOmega
-// is one whatever its star, as the outside of the domain is forbidden (the comment at I0). The
+// is one whatever its star, as the outside of the domain is forbidden (the class comment). The
 // engine's box sides tell dOmega: the domain is a box (require_box_boundary()).
 bool Growth2d::on_front(const size_t v)
 {
@@ -507,20 +467,20 @@ bool Growth2d::on_front(const size_t v)
 void Growth2d::grow()
 {
     m_t_round = elapsed();
-    m_od_round = m_round, m_od_pass = 0, m_od_s = -1, m_od_op = 0;
-    if (m_round == 1) od_ev("start");
+    m_dump_round = m_round, m_dump_pass = 0, m_dump_vertex = -1, m_dump_op = 0;
+    if (m_round == 1) dump_operation("start");
     // The round's R3 counts.
     m_rs = RemeshStats();
-    m_round_stop = false; // the exit test passed: G after Growth, quality after R3
+    m_round_stop = false;
     m_t_r3 = 0;
     // The cut tests kept from earlier rounds stay, and only those of edges with a vertex no
     // longer in the mesh are dropped, to bound the memory: a kept answer is read only where
     // both ends are where they were when the test ran. As 3D's (the comment there).
-    for (auto it = m_cr_memo.begin(); it != m_cr_memo.end();) {
+    for (auto it = m_edge_rule_memo.begin(); it != m_edge_rule_memo.end();) {
         const bool gone = std::any_of(it->first.begin(), it->first.end(), [&](const size_t v) {
             return v >= m_mesh.vert_capacity() || !m_mesh.tuple_from_vertex(v).is_valid(m_mesh);
         });
-        it = gone ? m_cr_memo.erase(it) : std::next(it);
+        it = gone ? m_edge_rule_memo.erase(it) : std::next(it);
     }
     m_F = std::vector<size_t>(); // the front vertices at the round's start
     for (const Tuple& t : m_mesh.get_vertices())
@@ -541,43 +501,41 @@ void Growth2d::grow()
     for (const size_t v : m_F) m_queue1.insert(key(v));
     m_pre_ring = std::vector<size_t>();
     m_pre_vcap = 0;
-    // "For each s in Q1 ... check if the pre-condition is satisfied. If yes, perform the
-    // local growth operation and, if it changed the mesh or O, insert in queue Q1 [the
-    // three sets]. If not, insert the vertex s in queue Q2. Keep repeating until Q1 is
-    // empty" (main.tex, Implementation). Q1 is taken by the queue key, a vertex off the
-    // front dropped. thm:round-ends proves that a round ends (d <= 3); more than 100 x the
-    // vertex slots taken from Q1 in one round contradicts it and throws.
+    // Q1: for each s, if the pre-condition holds, make the offset growth operation and, if it
+    // changed the mesh or O, insert the front vertices around it in Q1 (after_take()); if not,
+    // insert s in Q2. Until Q1 is empty. Q1 is taken by the queue key, a vertex off the front
+    // dropped. A round ends (d <= 3); more than 100 x the vertex slots taken from Q1 in one round
+    // contradicts that and throws.
     m_q1_pops = 0;
-    // R2 (below) re-checks a vertex of queue2 without restoring first (the take, if (C) now
-    // holds), else restores (C) and takes (none if (C) still breaks after the pass). Every
-    // take that can be done goes before any restoring (Uday 12-13; measured: round 1,
-    // takes 137 and 138 left vertices that could take without restoring while the
-    // restoring takes went on).
+    // A vertex of Q2 is checked again first: the operation if the pre-condition now holds, else the
+    // gap cut and then the operation (none if it still fails). Every operation that can run without
+    // a gap cut goes first.
     m_n_nothing = 0;
     {
         m_first = m_redo_first;
         m_redo_vs.clear();
         if (!m_first) first_pass();
-        // kc is the mesh and O as they were before the cut on trial, a copy
+        // trial_copy is the mesh and O as they were before the cut on trial, a copy
         // kept up to date over the stars that a kept cut changed. As 3D's.
-        m_kc = KcCopy();
-        m_kc_off =
+        m_trial_copy = TrialCopy();
+        m_off_before =
             std::unordered_set<size_t>(); // the front vertices off the level set before the cut
-        m_kc_t0 = 0, m_kc_kept = 0, m_kc_undone = 0, m_kc_skipped = 0, m_kc_far_n = 0;
+        m_trial_first_cell = 0, m_trials_kept = 0, m_trials_undone = 0, m_trials_skipped = 0,
+        m_undone_past = 0;
         // The undone cuts: the edge, and the triangles (index, O or not) at its ends then.
-        m_kc_tried = std::map<std::vector<size_t>, std::vector<size_t>>();
-        m_kc_od_f = m_od_f;
-        m_kc_od_v = m_od_v;
-        m_un_t.clear(), m_un_c.clear();
-        if (!m_stopped) kc_all();
-        m_kc_far_memo = std::map<E2, double>(),
-        m_kc_far_t = std::map<E2, double>(); // kc_far_t: where on the edge, the rise side
-        m_kc_d = 0; // of the edge cut
-        m_kc_s = -1; // the front vertex a trial of the first part is for
-        m_kc_s_off = 0; // |f - delta| there before the trial
-        m_kc_folds = std::set<size_t>(); // the fold vertices before the cut
-        m_kc_fold_n = 0, m_kc_deep_n = 0, m_kc_short_n = 0;
-        kc_all_folds();
+        m_undone_cuts = std::map<std::vector<size_t>, std::vector<size_t>>();
+        m_dump_cells_before = m_dump_cells;
+        m_dump_vertices_before = m_dump_vertices;
+        m_gap_memo.clear(), m_component_memo.clear();
+        if (!m_stopped) copy_all();
+        m_past_on_edge_memo = std::map<E2, double>(),
+        m_rise_point = std::map<E2, double>(); // rise_point: where on the edge, the rise side
+        m_trial_distance = 0; // of the edge cut
+        m_trial_vertex = -1; // the front vertex a trial of the first part is for
+        m_trial_vertex_off = 0; // |f - delta| there before the trial
+        m_folds_before = std::set<size_t>(); // the fold vertices before the cut
+        m_undone_fold = 0, m_undone_deeper = 0, m_undone_short = 0;
+        read_folds();
         if (m_first) {
             if (m_has_w) {
                 start_cut_beside_forbidden();
@@ -616,20 +574,20 @@ void Growth2d::grow()
         "\t[grow] GD2D round {}: Rule 1 (purity): take candidates dropped, edges of "
         "tracked curves {}, vertices {}; removed by give-ups, edges 0, vertices 0",
         m_round,
-        m_st.gd_drop_e,
-        m_st.gd_drop_v);
+        m_st.purity_drop_e,
+        m_st.purity_drop_v);
     for (size_t j = 0; j < 2; ++j)
         logger().info(
             "\t[grow] LINKS round {} {}: tested {}, made {}, refused: by the manifold rule "
             "(links) at s {}, at another vertex only {}, by the meeting set only {}",
             m_round,
             j == 0 ? "claims" : "give-ups",
-            m_st.lk_op[j][0],
-            m_st.lk_op[j][1],
-            m_st.lk_op[j][2],
-            m_st.lk_op[j][3],
-            m_st.lk_op[j][4]);
-    // Log only: this round's cut rules (the comment at cr_at()).
+            m_st.refusals[j][0],
+            m_st.refusals[j][1],
+            m_st.refusals[j][2],
+            m_st.refusals[j][3],
+            m_st.refusals[j][4]);
+    // Log only: this round's cut rules (cut_star()).
     logger().info(
         "\t[grow] CUTS1 round {}: tau {:.6g}, tau' {:.6g}, max_tol {:.6g}; steps that ran "
         "the cut rules {}; cuts root {}, rise {}, dip {}, of them of edges of tracked "
@@ -638,37 +596,21 @@ void Growth2d::grow()
         m_tol,
         m_mesh.m_offset_params.t_ops_grow_tau_prime,
         m_max_tol,
-        m_cr_r.calls,
-        m_cr_r.cut[0],
-        m_cr_r.cut[1],
-        m_cr_r.cut[2],
-        m_cr_r.tracked,
-        m_cr_r.wall);
-    m_cr_r = CrRound();
+        m_cut_counts.calls,
+        m_cut_counts.cut[0],
+        m_cut_counts.cut[1],
+        m_cut_counts.cut[2],
+        m_cut_counts.tracked,
+        m_cut_counts.wall);
+    m_cut_counts = CutCounts();
     logger().info(
         "\t[grow] round {}: vertices taken from Q2 {} (changed nothing {})",
         m_round,
         m_q2_takes,
         m_n_nothing);
     m_queue1.clear();
-    nf_tally(m_round, "after Growth", true); // log only
+    log_folds(m_round, "after Growth", true); // log only
     m_queue2.clear();
-    // The exit test, read where each part is certified (Uday 12-24): its conditions on
-    // Growth's work, settle_mark's tests on the front (G: every front vertex within tau of
-    // delta or exempt, no tested point past max_tol, no gap cut due), on the state after
-    // the Growth phase; its quality clause (no triangle has AMIPS above stop_energy, by
-    // amips_q) on the mesh after R3, which runs in every round. The loop stops after the
-    // first round with both. Why: Growth cuts to make its claims, and R3 moves the front
-    // only under the rule on the front (front_collapse_ok()): within eps = l / 4 of where
-    // R3 started, collapses making no front vertex, a moved front vertex not leaving the
-    // band nor getting further from it. So what G certifies at the front vertices holds
-    // after R3, except at the front vertices R3's splits make; a tested midpoint
-    // (settle_mark "edge") can end up to eps above where G read it. The quality is the
-    // result's. MEASURED (remesh_minimal, 18 runs, the front fixed in
-    // R3): 14 converge, against 11 with the whole test read before R3 and 13 with it read
-    // again after R3; none lost. The quality test (Uday 12-15 night: "We need this
-    // guarantee on the result that the amips < stop energy"; the only path since 12-17,
-    // before it env WMTK_GROW_QUALITY_EXIT=1): a run that cannot get every triangle under
 }
 
 Key Growth2d::key(const size_t v)
@@ -681,16 +623,14 @@ void Growth2d::note_pre(const size_t s)
     m_pre_ring = link(s);
     m_pre_ring.push_back(s);
     m_pre_vcap = m_mesh.vert_capacity();
-    if (m_kc_on) m_kc_vs.insert(m_pre_ring.begin(), m_pre_ring.end());
+    if (m_trial_on) m_trial_vertices.insert(m_pre_ring.begin(), m_pre_ring.end());
 }
 
-// After an operation (or a gap cut and an operation) at s that changed the mesh or O:
-// "insert in queue Q1 the front vertices in the closed stars of s, of the vertices of
-// Lk(s) before the operation, and of the vertices that the operation made"; after a
-// vertex of Q2, Lk(s) is read before the gap cut (main.tex, Implementation). pre_ring
-// holds s and Lk(s) as note_pre() read them; the vertices made have indices from
-// pre_vcap on. Q2 is left as it is. Nothing is inserted after an operation that changed
-// nothing.
+// After an operation (or a gap cut and an operation) at s that changed the mesh or O, insert
+// in Q1 the front vertices in the closed stars of s, of the vertices of Lk(s) before it, and of
+// the vertices it made; after a vertex of Q2, Lk(s) is read before the gap cut. pre_ring holds
+// s and Lk(s) as note_pre() read them; the vertices made have ids from pre_vcap on. Q2 is left
+// as it is; nothing is inserted after an operation that changed nothing.
 void Growth2d::after_take(const size_t s, const size_t splits0)
 {
     ++m_batches;
@@ -709,14 +649,14 @@ void Growth2d::after_take(const size_t s, const size_t splits0)
     }
 }
 
-// A take without restoring at s; false (nothing happens) if a simplex of St(s) breaks
-// (C) with diameter >= l_k.
+// The operation at s without a gap cut; false (nothing happens) if a simplex of St(s) breaks
+// (C) with diameter >= l.
 bool Growth2d::take_no_split(const size_t s)
 {
     m_claimed_vs.clear();
     const size_t splits0 = m_st.splits();
     note_pre(s);
-    m_od_op = m_batches + 1, m_od_s = long(s);
+    m_dump_op = m_batches + 1, m_dump_vertex = long(s);
     if (!take(s, m_st, TAKE_NO_SPLIT, m_claimed_vs)) return false;
     if (m_q2_pushed.count(s)) m_q2_no_restore.insert(s);
     after_take(s, splits0);
@@ -726,27 +666,27 @@ bool Growth2d::take_no_split(const size_t s)
 // Growth takes a front vertex, from either queue or in a sweep of max_tol cuts, only if
 // it is not on the level set (within tau) or a front edge at it is past max_tol; during
 // a trial, only one of the trial's. As 3D's.
-bool Growth2d::qr_takes(const size_t s)
+bool Growth2d::may_take(const size_t s)
 {
-    if (m_kc_on && s < m_kc_v0 && !m_kc_zone.count(s) &&
-        (!m_kc_wide || vf(s).side == grow_exact::Side::OnLevelSet))
+    if (m_trial_on && s < m_trial_first_vertex && !m_cut_zone.count(s) &&
+        (!m_trial_takes_all || vf(s).side == grow_exact::Side::OnLevelSet))
         return false;
     if (vf(s).contact) return true; // as 3D's
-    if (held_i(s)) return false;
+    if (fixed_input_vertex(s)) return false;
     if (vf(s).side != grow_exact::Side::OnLevelSet) {
-        if (m_kc_wide && s < m_kc_v0) m_kc_took.insert(s);
+        if (m_trial_takes_all && s < m_trial_first_vertex) m_trial_took.insert(s);
         return true;
     }
     // The pass from I takes only vertices off the level set, as 3D's.
-    if (m_kc_buf) return false;
+    if (m_dump_to_trial) return false;
     for (const size_t x : link(s))
-        if (front_edge(s, x) && cr_test(ekey(s, x)).rule > 1) return true;
+        if (front_edge(s, x) && edge_rule(ekey(s, x)).rule > 1) return true;
     return false;
 }
 
 void Growth2d::drain()
 {
-    m_od_queue = "Q1", ++m_od_pass;
+    m_dump_queue = "Q1", ++m_dump_pass;
     while (!m_queue1.empty() && !m_stopped) {
         if (++m_q1_pops > 100 * m_mesh.vert_capacity())
             log_and_throw_error(
@@ -758,7 +698,7 @@ void Growth2d::drain()
         const size_t s = m_queue1.begin()->second;
         m_queue1.erase(m_queue1.begin());
         if (!on_front(s)) continue;
-        if (!qr_takes(s)) continue;
+        if (!may_take(s)) continue;
         // A beyond front vertex is taken as every other: the offset growth operation at
         // it cuts, then gives up (take()).
         if (take_no_split(s)) {
@@ -775,30 +715,23 @@ void Growth2d::drain()
 void Growth2d::swp_passes()
 {
     drain();
-    // While Q2 holds a front vertex, one is taken and Q1 is emptied again. A vertex
-    // may be taken from Q2 more than once in a round: after a gap cut at s, s goes
-    // in Q1 again, and from there in Q2 if the pre-condition still fails, so the
-    // gap cut is repeated at s until every simplex that breaks the pre-condition at
-    // s is smaller than l. No cap: at one vertex the gap cuts stop after at most
-    // 1 + log2(longest edge at s / l), because each gap cut splits the edges at s before
-    // the others. Why: with at most one gap cut per vertex in a round, a remeshing
-    // without a rule on Psi can undo that gap cut in every round (a 2D example: one
-    // gap cut at s, three collapses give back the same state), and no round ends
-    // with no gap cut due. take(TAKE_RESTORED) checks again, makes the gap cut if
-    // the pre-condition still fails, and the operation if it then holds.
+    // While Q2 holds a front vertex, one is taken and Q1 is drained again. A vertex may be taken
+    // from Q2 more than once: after a gap cut s goes to Q1 again and back to Q2 while the
+    // pre-condition fails, until every simplex that breaks it at s is smaller than l, at most
+    // 1 + log2(longest edge at s / l) times. Why no cap of one per round: three collapses can undo
+    // a single gap cut every round, and no round would end with none due.
     logger().info(
         "\t[grow] round {} R1 pass 1: claims {}, cuts {}; queue2 {}",
         m_round,
         m_st.n_claimed,
         m_st.cuts,
         m_queue2.size());
-    // Q2, one vertex at a time, the first by the queue key, and only while Q1 is
-    // empty (Uday 12-27): so a gap cut is made only where no front vertex can
-    // claim.
+    // Q2, one vertex at a time, the first by the queue key, only while Q1 is empty: so a gap cut
+    // is made only where no front vertex can claim.
     while (!m_stopped && !m_queue2.empty()) {
         const size_t s = m_queue2.begin()->second;
         m_queue2.erase(m_queue2.begin());
-        if (!on_front(s) || !qr_takes(s)) continue;
+        if (!on_front(s) || !may_take(s)) continue;
         ++m_q2_takes;
         m_claimed_vs.clear();
         const size_t splits0 = m_st.splits(), passes0 = m_st.passes;
@@ -808,7 +741,7 @@ void Growth2d::swp_passes()
             m_gap_cuts_at[s] = {0, longest};
         }
         note_pre(s);
-        m_od_queue = "Q2", m_od_op = m_batches + 1, m_od_s = long(s);
+        m_dump_queue = "Q2", m_dump_op = m_batches + 1, m_dump_vertex = long(s);
         take(s, m_st, TAKE_RESTORED, m_claimed_vs);
         m_gap_cuts_at[s].first += m_st.passes - passes0;
         m_n_nothing += m_claimed_vs.empty() && m_st.splits() == splits0;
@@ -825,17 +758,17 @@ void Growth2d::first_pass()
 
 void Growth2d::first_pass_from_input()
 {
-    kc_begin(all_fids(), std::numeric_limits<double>::infinity());
-    m_kc_on = false;
-    m_kc_buf = true;
+    trial_begin(all_fids(), std::numeric_limits<double>::infinity());
+    m_trial_on = false;
+    m_dump_to_trial = true;
     first_pass();
-    m_kc_buf = false;
+    m_dump_to_trial = false;
     std::string l;
-    m_un_t.clear();
+    m_gap_memo.clear();
     size_t n_unr = 0;
     if (!m_stopped)
-        for (size_t v = 0; v < m_kc_v0; ++v)
-            if (!kc_V()[v].m_is_removed && kc_left(v)) {
+        for (size_t v = 0; v < m_trial_first_vertex; ++v)
+            if (!vertex_connectivity()[v].m_is_removed && off_level_set(v)) {
                 if (unreachable(v)) {
                     ++n_unr;
                     continue;
@@ -850,11 +783,11 @@ void Growth2d::first_pass_from_input()
             }
     std::vector<Vector2d> mid; // the fold vertices
     if (!m_stopped)
-        for (const size_t v : kc_folds_of(kc_live()))
-            if (!m_kc_folds.count(v)) mid.push_back(P(v));
+        for (const size_t v : folds_of(live_vertices()))
+            if (!m_folds_before.count(v)) mid.push_back(P(v));
     if ((!m_redo_vs.empty() || !mid.empty()) && m_redo_n < 12) {
         ++m_redo_n;
-        kc_end(false, true);
+        trial_end(false, true);
         for (const Vector2d& p : mid) { // the triangle with the largest smallest
                                         // barycentric coordinate
             double best = -std::numeric_limits<double>::infinity();
@@ -873,9 +806,9 @@ void Growth2d::first_pass_from_input()
     } else {
         m_redo_vs.clear();
         m_redo_first = false;
-        if (m_od_o.is_open()) m_od_o << m_kc_dump;
-        kc_all();
-        kc_all_folds();
+        if (m_dump.is_open()) m_dump << m_trial_dump;
+        copy_all();
+        read_folds();
     }
     logger().info(
         "\t[grow] round {} REDO: the pass from I {}, vertices where the level set "
@@ -886,25 +819,7 @@ void Growth2d::first_pass_from_input()
         l);
 }
 
-// EXPERIMENTAL_t_ops_grow: the growth loop of offset-runs/loop_v01_cpp_2026-12-06/vertex_take/
-// DESIGN.md (D relative to the take at s, agreed with Uday 12-12; precondition (C), agreed 12-13,
-// PRECONDITION_C.md; termination open). Remeshing is out of this loop. Each rule below is
-// labelled framework (topology, fullness, tags) or contract (f, delta, distances).
-//
-// Terms (DESIGN.md's table): O = the band's simplices, I = where it starts (the input complex).
-// St(s) = the simplices that contain s; Cl St(s) = St(s) and their faces; Cl St_O(s) = the
-// simplices of O containing s, and their faces. Forbidden / allowed: per simplex, for the take at
-// s. D(s), D'(s) = the largest subcomplexes of allowed and of forbidden simplices in Cl St(s).
-// Breaks (C) = an allowed simplex of St(s) with a forbidden face, so not in D(s). Gray = a simplex
-// with allowed and forbidden vertices. f_k, delta_k = the contract's metric and its target; l_k =
-// the guard of (C), EXPERIMENTAL_t_ops_growth_termination_len (one absolute length for every band):
-// a simplex smaller than l_k (diameter, its longest edge, < l_k) need not satisfy (C).
-//
-// Membership in O is per simplex: the vertex, edge and face labels, 1 on I, 2 on the rest of O,
-// 0 off O. Every split carries a simplex's label to its pieces (the marching split hooks,
-// EdgeSplittingTri.cpp) and its tags (a face's region tags go to its pieces, an edge's curve tags
-// to its halves, a split's new interior edge has none, a new vertex is no input point), so a new
-// simplex takes the membership in O and the permission of the simplex it splits.
+// The growth loop on triangle meshes (Growth2d, which says the method).
 void TopoOffsetTriMesh::t_ops_grow()
 {
     Growth2d(*this).run();

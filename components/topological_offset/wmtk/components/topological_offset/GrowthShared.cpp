@@ -36,18 +36,15 @@ void read_allow_contact(
             if (out_ids.count(i1->second)) forbid_names.insert(n2);
             continue;
         }
-        // The band may touch itself iff an entry pairs its output tags (a pair (x, x): x's
-        // boundary may touch itself): two parts of the band merge.
+        // O may touch itself iff an entry pairs its output tags (a pair (x, x): x's boundary may
+        // touch itself): two parts of O merge.
         const auto i2 = tag_name_to_id.find(n2);
         bool read = false;
         if (i2 != tag_name_to_id.end()) {
-            // The weld pair (output tag, selection) that EXPERIMENTAL_t_ops_no_march adds
-            // (Parameters.h) says only that I is in O from the start, also when the output tag is
-            // the selection itself. Read as a pair of two output tags it let the band touch
-            // itself unasked (Uday 12-15: "self-contact should never be allowed, unless
-            // explicitly asked"; MEASURED 12-15, m6 with output tag = selection "balls": the
-            // log's "may touch itself: yes" with no contact entry, and the 40 balls' bands
-            // merged). A self pair written in the config ("through" unless typed) still counts.
+            // The pair (output tag, selection) that EXPERIMENTAL_t_ops_no_march adds says only that
+            // I is in O from the start, also when the output tag is the selection itself; it does
+            // not let O touch itself. Self-contact only when asked: a self pair written in the
+            // config ("through" unless typed) still counts.
             if (type == "weld" && out_ids.count(i1->second) && n2 == p.offsets[0].selection) {
                 read = true;
             } else {

@@ -51,11 +51,10 @@ bool Growth2d::take(
     std::vector<size_t>& claimed_vs)
 {
     const auto within = [&](const size_t v) { return !beyond(v); };
-    // Framework, the permission for this take: a simplex is forbidden if a tagged object
-    // forbids it to the band (the tag part above), or if the band has no contact with itself
-    // and the simplex is in O but not in Cl St_O(s); everything else is allowed. Cl St_O(s)
-    // holds its faces: without them the far ends of s's own edges of O would be forbidden, and
-    // s could not grow beside its own band.
+    // The permission for this operation: a simplex is forbidden if its tags forbid it, or if O may
+    // not touch itself and the simplex is in O but not in Cl St_O(s); everything else is allowed.
+    // Cl St_O(s) holds its faces: else the far ends of s's own edges of O would be forbidden, and s
+    // could not grow beside its own part of O.
     const bool self = m_self_touch;
     const auto has_s = [&](const size_t f) {
         const auto vs = m_mesh.oriented_tri_vids(f);
@@ -90,24 +89,18 @@ bool Growth2d::take(
             const auto vs = m_mesh.oriented_tri_vids(f);
             return !forb_f(f) && ds_e(vs[0], vs[1]) && ds_e(vs[1], vs[2]) && ds_e(vs[0], vs[2]);
         }};
-    // "The pre-condition at s: every allowed simplex of St(s) of dimension at most g has all
-    // its faces allowed"; "with the guard l > 0, the pre-condition holds at s when every
-    // breaking simplex of St(s) of dimension at most g is smaller than l"; "the size of a
-    // d-simplex is the diameter of its inscribed ball; a lower-dimensional simplex is smaller
-    // than l when every d-simplex that contains it is" (main.tex, sec:brief). A breaking
-    // simplex is "through s if a forbidden face of it contains s" (sec:enforcement); that face
-    // is s itself "at a front vertex s that its tags forbid". This one reading serves the
-    // operation, the gap cut and the exit test. Why the size is not the length of the longest
-    // edge: a triangle long along a forbidden segment keeps a long edge while its height goes
-    // to 0, and the gap cuts never end.
+    // The pre-condition at s: every allowed simplex of St(s) has all its faces allowed; with the
+    // guard l > 0, every breaking simplex of St(s) is smaller than l (a d-simplex's size: its
+    // inscribed ball's diameter; a lower one is smaller when every d-simplex at it is). It serves
+    // the operation, the gap cut and the exit test. Not the longest edge: a triangle along a
+    // forbidden segment keeps a long edge while its height goes to 0, and the gap cuts never end.
     struct Breaking
     {
         size_t n = 0; // the breaking simplices of St(s) not smaller than l
-        // "The gap cut splits edges, each once, at its midpoint: for a simplex of B through s,
+        // The gap cut splits edges, each once, at its midpoint: for a simplex of B through s,
         // every edge (s, w); for any other simplex of B, the edges (s, w) with w a vertex of a
-        // forbidden face of it; and every edge of a simplex of B that does not contain s, is
-        // not forbidden, and has a forbidden end" (sec:enforcement): the w, and the edges off
-        // s.
+        // forbidden face of it; and every edge of a simplex of B that does not contain s, is not
+        // forbidden, and has a forbidden end. Here: the w, and the edges off s.
         std::set<size_t> ws;
         std::set<std::array<size_t, 2>> opp;
     };
@@ -165,19 +158,16 @@ bool Growth2d::take(
         }
         return br;
     };
-    // "Where it fails, one gap cut, made each time s is taken from Q2"; "the edges at s are
-    // split first" (main.tex, sec:brief). A split of a link edge also splits the triangle
-    // beyond
-    // it, which is why a batch's closed stars are disjoint. Why the midpoint: a cut at min(l / 2,
-    // |s w| / 2) from w leaves thin pieces next to w, which the remeshing leaves. MEASURED
-    // (runs_12-13/gap2d_64_lk0.02): 25 triangles above AMIPS 100 with that cut, 0 without.
+    // Where the pre-condition fails, one gap cut each time s is taken from Q2, the edges at s split
+    // first. A split of a link edge also splits the triangle beyond it. Why the midpoint: a cut
+    // near w left thin pieces the remeshing kept (25 triangles above AMIPS 100, against 0).
     {
         const Breaking br = breaking();
         if (mode == TAKE_CHECK) return br.n > 0;
         if (br.n > 0 && mode == TAKE_NO_SPLIT) return false;
         if (br.n > 0) {
             const Rational half(0.5);
-            m_od_why = "gap";
+            m_dump_why = "gap";
             for (const size_t w : br.ws) split_mid(s, w, half);
             for (const auto& [a, b] : br.opp) split_mid(a, b, half);
             ++st.passes;
@@ -185,19 +175,18 @@ bool Growth2d::take(
         }
         if (mode == TAKE_GAP) return br.n > 0;
     }
-    // "One gap cut if the pre-condition still fails, then the operation if it holds" (main.tex,
-    // sec:brief).
+    // One gap cut if the pre-condition still fails, then the operation if it holds.
     const size_t left = breaking().n;
     st.left += left;
     if (mode == TAKE_RESTORED && left > 0) {
         ++st.no_take;
         return true;
     }
-    // Task A2: the cut rules at s (cr_at())
-    const size_t n = cr_at(s);
-    st.cr_cuts += n;
-    // "Every new simplex takes the permission of the open simplex it lies in"
-    // (sec:enforcement), so a cut leaves the pre-condition as it was at s.
+    // the cut rules at s (cut_star())
+    const size_t n = cut_star(s);
+    st.rule_cuts += n;
+    // Every new simplex takes the permission of the open simplex it lies in, so a cut leaves the
+    // pre-condition as it was at s.
     const size_t after = n > 0 && left == 0 ? breaking().n : 0;
     if (after > 0)
         log_and_throw_error(
@@ -205,11 +194,9 @@ bool Growth2d::take(
             "smaller than l, where the pre-condition held before the cuts",
             s,
             after);
-    // The claim: every simplex of St(s) in D(s) (framework) and in no band, with every vertex
-    // at f_k <= delta_k (contract), with its faces not in O; no join test. Without self-touch
-    // every such claim meets O only in Cl St_O(s) and satisfies the cone condition, so O's
-    // topology cannot change (DESIGN.md, PROVEN); with self-touch the old join test refused
-    // every merge (12-12: 5 of 5 merge claims in the two-point run).
+    // The claim: every simplex of St(s) in D(s) and not in O, with every vertex at f <= delta, with
+    // its faces not in O; no join test. Without self-touch such a claim meets O only in Cl St_O(s)
+    // and is a cone from s, so O's topology cannot change.
     std::set<std::vector<size_t>> C;
     const auto in_OC = [&](const std::vector<size_t>& t) {
         if (C.count(t)) return true;
@@ -240,23 +227,18 @@ bool Growth2d::take(
             if (!in_OC(f) && allowed_s(f) && !in_any(f)) C.insert(f);
         }
     };
-    // Contract, which simplices of D(s) the star claims (Uday 12-13, "for volume tags, it
-    // selects faces, for edge tags ... edge simplices, and for points, points"): a simplex is
-    // claimed on its own only where its tracked feature has its dimension, a triangle (always
-    // in a region), an edge of a curve; every other simplex joins only as a face of a claimed
-    // one. A vertex is never claimed alone (a point joins with the edge or triangle reaching
-    // it, so each claim stays a cone from s). MEASURED before (runs_12-13/page, l_k = 0.1
-    // delta): edges inside region ambient claimed alone beside small triangles left out of
-    // D(s) by the l_k guard or the self clause, 1 in point, 1 in two_points, 2 in two_segments;
-    // the hair's and the wall's edges (curves) are claimed alone as before.
-    std::vector<std::vector<size_t>> gd_dropped; // Task GD2D, Rule 1: curve edges not claimed
+    // A simplex of D(s) is claimed on its own only where its tracked feature has its dimension (a
+    // triangle, an edge of a curve); any other joins only as a face of a claimed one, and a vertex
+    // never alone (a point joins with the edge or triangle reaching it), so each claim is a cone
+    // from s. Why: else edges inside a region were claimed alone beside triangles left out of D(s).
+    std::vector<std::vector<size_t>> purity_dropped; // purity: curve edges not claimed
     if (within(s)) {
         std::vector<std::vector<size_t>> cand;
         for (const size_t x : link(s)) {
             if (!inO_e(s, x) && ds_e(s, x) && within(x) &&
                 m_tfs.dims[size_t(feature_e(s, x))] == 1) {
                 // Rule 1 (purity): nothing below a triangle is claimed alone
-                gd_dropped.push_back({std::min(s, x), std::max(s, x)});
+                purity_dropped.push_back({std::min(s, x), std::max(s, x)});
                 continue;
             }
         }
@@ -273,42 +255,40 @@ bool Growth2d::take(
         cand.insert(cand.end(), tris.begin(), tris.end());
         for (const auto& sigma : cand) claim(sigma);
     }
-    // Task GD2D, Rule 1 (purity), log only: of the dropped curve edges, those no claimed
-    // triangle brings in as a face, and the far vertex each would have brought in (claim()'s
-    // own face test, so the counts are exactly what the claim without the rule adds).
-    for (const auto& e : gd_dropped) {
+    // Purity, log only: of the dropped curve edges, those no claimed triangle brings in as a face,
+    // and the far vertex each would have brought in.
+    for (const auto& e : purity_dropped) {
         if (C.count(e)) continue;
-        ++st.gd_drop_e;
+        ++st.purity_drop_e;
         const size_t x = e[0] == s ? e[1] : e[0];
         const std::vector<size_t> xv{x};
-        if (!in_OC(xv) && allowed_s(xv) && !in_any(xv)) ++st.gd_drop_v;
+        if (!in_OC(xv) && allowed_s(xv) && !in_any(xv)) ++st.purity_drop_v;
     }
-    // Task LINKS2D: the manifold rule (links) and the meeting set on the claim (the comment at
-    // lk_rule2); C becomes exactly the tested state: the triangles made and their faces not
-    // in O. lk_T: the triangles to claim; lk_o: the tested state after.
-    std::vector<size_t> lk_T;
-    LkState lk_o;
+    // The manifold rule and the meeting set on the claim (links_ok()); C is exactly the tested
+    // state: the triangles made and their faces not in O. claimed: the triangles to claim;
+    // claimed_state: the tested state after.
+    std::vector<size_t> claimed;
+    LabelState claimed_state;
     for (const auto& t : C)
-        if (t.size() == 3) lk_T.push_back(fid_of(t[0], t[1], t[2]));
-    if (!lk_T.empty()) {
-        if (!lk_operation(s, lk_T, true, self, st, lk_o)) od_ev("claim-refused");
+        if (t.size() == 3) claimed.push_back(fid_of(t[0], t[1], t[2]));
+    if (!claimed.empty()) {
+        if (!pre_condition(s, claimed, true, self, st, claimed_state))
+            dump_operation("claim-refused");
         std::set<std::vector<size_t>> C2;
-        for (const size_t f : lk_o.f_on) {
+        for (const size_t f : claimed_state.f_on) {
             const auto vs = m_mesh.oriented_tri_vids(f);
             std::vector<size_t> t{vs[0], vs[1], vs[2]};
             std::sort(t.begin(), t.end());
             C2.insert(t);
         }
-        for (const GdE& e : lk_o.e_on) C2.insert({e[0], e[1]});
-        for (const size_t v : lk_o.v_on) C2.insert({v});
+        for (const LinkEdge& e : claimed_state.e_on) C2.insert({e[0], e[1]});
+        for (const size_t v : claimed_state.v_on) C2.insert({v});
         C.swap(C2);
     }
-    // Give up: "If s is beyond, it gives up, if this is allowed and satisfies the manifold
-    // rule, all d-simplices of GD(s) at s that are in O" (main.tex, sec:offset), after the cuts
-    // above; Definition (purity): a give-up "removes from T k-simplices of GD(s) that contain s
-    // and are not in I". Made in full or not at all; the writes are exactly the tested state
-    // (lk_after()): the triangles, and the simplices of O at s and on Lk(s) that no triangle
-    // of O contains after it, leave O.
+    // Give up, if s is beyond and it is allowed and passes the manifold rule: every triangle of O
+    // at s that is not in I, after the cuts above, in full or not at all. The writes are exactly
+    // the tested state (state_after()): the triangles, and the simplices of O at s and on Lk(s)
+    // that no triangle of O then contains, leave O.
     if (!within(s)) {
         std::vector<size_t> gv;
         for (const size_t fid : m_mesh.get_one_ring_fids_for_vertex(s))
@@ -317,17 +297,17 @@ bool Growth2d::take(
             ++st.n_nothing;
             return true;
         }
-        LkState gv_o;
-        if (!lk_operation(s, gv, false, self, st, gv_o)) {
-            od_ev("give-up-refused");
+        LabelState gv_o;
+        if (!pre_condition(s, gv, false, self, st, gv_o)) {
+            dump_operation("give-up-refused");
             ++st.n_nothing;
             return true;
         }
         for (const size_t f : gv_o.f_off) m_mesh.m_face_extra[f].label = 0;
-        for (const GdE& e : gv_o.e_off) m_mesh.m_edge_extra[eid_of(e[0], e[1])].label = 0;
+        for (const LinkEdge& e : gv_o.e_off) m_mesh.m_edge_extra[eid_of(e[0], e[1])].label = 0;
         for (const size_t v : gv_o.v_off) m_mesh.m_vertex_extra[v].label = 0;
         ++st.releases;
-        od_ev("give-up");
+        dump_operation("give-up");
         claimed_vs = link(s);
         claimed_vs.push_back(s);
         return true;
@@ -344,20 +324,20 @@ bool Growth2d::take(
     }
     for (const auto& t : C) {
         if (t.size() == 1) {
-            if (inO_v(t[0])) ++m_in_two_bands;
+            if (inO_v(t[0])) ++m_claimed_twice;
             m_mesh.m_vertex_extra[t[0]].label = 2;
         } else if (t.size() == 2) {
-            if (inO_e(t[0], t[1])) ++m_in_two_bands;
+            if (inO_e(t[0], t[1])) ++m_claimed_twice;
             m_mesh.m_edge_extra[eid_of(t[0], t[1])].label = 2;
         } else {
             const size_t fid = fid_of(t[0], t[1], t[2]);
-            if (inO_f(fid)) ++m_in_two_bands;
+            if (inO_f(fid)) ++m_claimed_twice;
             m_mesh.m_face_extra[fid].label = 2;
         }
     }
     ++st.n_claimed;
     st.simplices += C.size();
-    od_ev("claim");
+    dump_operation("claim");
     for (const auto& t : C) claimed_vs.insert(claimed_vs.end(), t.begin(), t.end());
     return true;
 }

@@ -1024,7 +1024,7 @@ public:
     /// The tags edge `e` carries itself: the curve group (on_curve) and its edge tags
     /// (edge_has_tag()), as edge_bounds_regions() reads them.
     CellTag edge_own_tags_held(const Tuple& e) const;
-    /// The tracked features (EXPERIMENTAL_t_ops_grow, 12-13; TOpsGrow2d.cpp): the ones simwild
+    /// The tracked features (EXPERIMENTAL_t_ops_grow, 12-13; Growth2d): the ones simwild
     /// tracks. A region = the faces of one tag set; an edge is tracked if it carries an edge tag or
     /// its two sides differ (faces of unlike tag sets, or a face and the outside of the mesh), and
     /// a curve = the tracked edges with the same sides and edge tags; a point = a vertex with a
@@ -3357,7 +3357,7 @@ public:
     //// overriden splits/invariants
 
     /**
-     * EXPERIMENTAL_t_ops_grow (12-11, TOpsGrow2d.cpp): the growth loop of
+     * EXPERIMENTAL_t_ops_grow (12-11, Growth2d): the growth loop of
      * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md (the current design; precondition
      * (C), PRECONDITION_C.md). Each simplex is allowed or forbidden, by permission per tracked
      * feature; the band O grows from the input complex I by takes at its front vertices, each
@@ -3369,27 +3369,27 @@ public:
      */
     void t_ops_grow();
     friend class Growth2d;
-    /// Set by the grow loop around its smoothing pass (R3d, TOpsGrow2d.cpp), false elsewhere. The
+    /// Set by the grow loop around its smoothing pass (R3d, Growth2d), false elsewhere. The
     /// collapse hooks then keep the bookkeeping alone, and swap_edge_before() refuses a swap
     /// between faces of different labels or tags (Optimize2d.cpp).
     bool m_t_ops = false;
-    /// EXPERIMENTAL_t_ops_grow (TOpsGrow2d.cpp): set around its remeshing
+    /// EXPERIMENTAL_t_ops_grow (Growth2d): set around its remeshing
     /// operations, null elsewhere. invariants() asks it last, with the triangles the operation
     /// made, on the mesh as the operation left it; false refuses the operation, which the engine
     /// rolls back (connectivity and the attribute groups, labels included).
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
-    /// EXPERIMENTAL_t_ops_grow (TOpsGrow2d.cpp): the grow loop's
+    /// EXPERIMENTAL_t_ops_grow (Growth2d): the grow loop's
     /// own collapse rules on the engine's collapse (v1 removed onto v2), null elsewhere.
     /// collapse_edge_before() asks the first (O's boundary and one-dimensional part at v1, the
     /// level set) after the base's rules, and the second (O's link condition) last, after the
     /// link condition with the curves. False
     /// refuses; the loop counts its own refusals. As 3D's.
     std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
-    /// EXPERIMENTAL_t_ops_grow (TOpsGrow2d.cpp): the grow loop's own swap
+    /// EXPERIMENTAL_t_ops_grow (Growth2d): the grow loop's own swap
     /// rules on the engine's swap of t's edge, null elsewhere: asked first in swap_edge_before().
     /// False refuses; the loop counts its own refusals. As 3D's (there with the ring's tets).
     std::function<bool(const Tuple&)> m_t_ops_grow_swap_hook;
-    /// EXPERIMENTAL_t_ops_grow, its smoothing pass (R3d, TOpsGrow2d.cpp):
+    /// EXPERIMENTAL_t_ops_grow, its smoothing pass (R3d, Growth2d):
     /// set around the pass, null elsewhere. In place of the loop's face-label sides (t_ops_side()),
     /// which do not see O's one- and zero-dimensional parts: how vertex vid moves (0 frozen,
     /// 1 the engine's move), read by smooth_before() and smooth_after(); and whether position p keeps vid on its side of the

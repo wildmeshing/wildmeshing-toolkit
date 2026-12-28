@@ -20,12 +20,10 @@ double Growth3d::sizing(const size_t a, const size_t b)
                   m_mesh.m_vertex_attribute[b].m_sizing_scalar);
 }
 
-// The domain wall: the faces with one tet (untracked in the engine, as 2D's wall edges; the
-// envelope check, below). R3's substructure for O and for I ("the substructure of I, defined
-// as that of O with I in place of O", main.tex, Implementation): the faces of the complex in at
-// most one of its tets (its boundary, the wall included, and its two-dimensional part) and its
-// edges in none of its faces (its one-dimensional part); 2D's sub_edge() (the edges in at most
-// one triangle) one dimension up. of_i: I, the label 1, else O, any label.
+// The domain wall: the faces with one tet (untracked in the engine). The substructure of O, and
+// of I with I in place of O (of_i: label 1, else any label): the faces of the complex in at most
+// one of its tets (its boundary, the wall included, and its two-dimensional part) and its edges in
+// no face of it (its one-dimensional part); 2D's sub_edge() one dimension up.
 bool Growth3d::wall_f(const F3& f)
 {
     return tids_at_face(f).size() == 1;
@@ -110,19 +108,10 @@ void Growth3d::sub_install(const SubFn& sub, SubKept& kept)
     };
 }
 
-// Exact (12-16 night): R3b keeps the answers through its pass
-// (nothing but its collapses changes the mesh there), and a collapse a -> b drops only those
-// it can change. Each answer reads the closed star of its simplex alone: a vertex's order and
-// whether it is on a face of the substructure read the faces, edges and tets at it; an edge's
-// order the faces at it and the tets at those; a face's the tets at it (O's labels). The
-// collapse changes the stars of the vertices, edges and faces of the tets it removes, and of
-// the edges and faces with b of the tets it makes (the removed ones with a renamed b, some
-// there before it). A refused collapse rolls the mesh back to what the kept answers read
-// (their keys are sorted vertex ids, not tet ids), so it drops none.
-// MEASURED (macOS sample, n44 wall, round 1 R3b): the link conditions 19% of the pass, most
-// of it reading again, after each collapse, answers far from it. It also keeps O's vertex
-// order (sub_order_v(): St(v) alone; MEASURED, n42 wall, round 1 R3b: compute_vertex_order()
-// 16% of the pass, inside O's link condition).
+// The collapse pass keeps the answers through its pass, and a collapse a -> b drops only those it
+// can change: of the simplices of the tets it removes, and those with b of the tets it makes. A
+// refused collapse rolls back to what they read (keyed by sorted vertex ids), so it drops none.
+// Why: the link conditions were 19 % of the pass and O's vertex order 16 %, mostly re-reading.
 void Growth3d::kept_drop(Kept2& k, const std::vector<T4>& removed, const size_t a, const size_t b)
 {
     std::vector<size_t> vs;
@@ -167,23 +156,11 @@ bool Growth3d::link_ok_with(const size_t a, const size_t b, const SubFn& sub, Su
     return ok;
 }
 
-// The engine's after-check of every R3 operation (m_t_ops_grow_check, from invariants(),
-// which rolls a refusal back): the band maps of the tets the operation made, and the rule "No
-// remeshing operation leaves a d-simplex of O that is not in I and that its tags forbid or
-// that has a face its tags forbid" (main.tex, Implementation). The pre-condition at the front
-// vertices is not read (A18). As 2D's.
-// The feature memo (feature_t() and the others, above) holds only while nothing but splits
-// changes the mesh. A collapse or a swap changes the closed stars of the simplices of the tets
-// it removes and of the tets it makes, and nothing else: their entries go (memo_forget())
-// before (C) is read on the new mesh, and again after a refusal, whose rollback brings the old
-// closed stars back (and may give a refused split's vertex id to a later one).
-// The hooks' state (the collapse hooks and the swap hook, below), for the operation under
-// way: the counts and kept answers of the running pass or try (null elsewhere: try_collapse()
-// and try_swap() set them around their engine call, R3b's and R3c's engine passes around the
-// pass); hook_refused / swap_hook_refused: a hook refused it (counted there, not as the
-// engine's); the collapse the vertex hook let through (hook_a onto hook_b, hook_pending),
-// whose kept answers the (C) check's accept path drops; flip_pending, a surface flip the hook
-// let through, counted (n_flips) in the accept path.
+// The engine checks every remeshing operation after it (m_t_ops_grow_check, rolled back if
+// refused): no d-simplex of O that is not in I is forbidden or has a forbidden face. The
+// pre-condition at the front vertices is not read. The feature memo holds only while nothing but
+// splits changes the mesh, so a collapse's or a swap's entries go (memo_forget()) before the check
+// reads the new mesh, and again after a refusal, whose rollback brings the old stars back.
 void Growth3d::set_remesh_hooks()
 {
     RemeshStats* hook_rs = nullptr;
@@ -205,21 +182,21 @@ void Growth3d::set_remesh_hooks()
         m_hook_refused =
             !(o_rules_front(a, b, *m_hook_rs) && rules_sub(true, a, b, *m_hook_rs) &&
               (!on_front(a) || front_collapse_ok(a, b, *m_hook_rs)));
-        // The try, for the (C) check (r3_removed: the engine's hook forgets their entries,
+        // The try, for the (C) check (removed_cells: the engine's hook forgets their entries,
         // memo_forget()) and its accept path (the kept answers).
         if (!m_hook_refused) {
-            m_r3_removed.clear();
+            m_removed_cells.clear();
             for (const size_t t : tids_at(a))
-                m_r3_removed.push_back(tkey(m_mesh.oriented_tet_vids(t)));
-            m_r3_images.clear();
-            for (T4 t : m_r3_removed) {
+                m_removed_cells.push_back(tkey(m_mesh.oriented_tet_vids(t)));
+            m_collapse_images.clear();
+            for (T4 t : m_removed_cells) {
                 if (std::find(t.begin(), t.end(), b) != t.end()) continue;
                 for (size_t& w : t) {
                     if (w == a) w = b;
                 }
-                m_r3_images.push_back(tkey(t));
+                m_collapse_images.push_back(tkey(t));
             }
-            m_r3_made.clear();
+            m_made_cells.clear();
             m_hook_a = a;
             m_hook_b = b;
             m_hook_pending = true;
@@ -233,35 +210,11 @@ void Growth3d::set_remesh_hooks()
               rules_link(true, a, b, *m_hook_rs, *m_hook_kept));
         return !m_hook_refused;
     };
-    // R3c's rule for O (nothing the swap removes in O's substructure: the
-    // edge of O's order 0, the face not O's) and the order-0 rule (an edge removed of stored order
-    // 0, off the box) run in the engine's swap through m_t_ops_grow_swap_hook (first in
-    // swap_before_interior() and in swap_before_surface()), counting into swap_hook_rs. The hook
-    // reads the removed edge (two common vertices) or face (three) from the ring, and records the
-    // swap (r3_removed) for the (C) check. MEASURED (u8a against u8, the same rules ahead of the
-    // engine's call, the 8 cases): outputs identical in all 8.
-    //
-    // No swap changes a front face (m_t_ops_grow_collapse_vertex): a front face (a face of O in a
-    // tet not in O, or on dOmega: exit_front()'s) is a face of O's substructure, so a face swap
-    // removing one is refused, and so is an edge swap at one (the edge's order is not 0). A swap
-    // makes no front face: with no front face at the removed edge or face the ring's tets are all
-    // in O or all not, and the new tets take the ring's label (swap_capture_tag()) or, in a
-    // surface flip, the label of a ring vertex's tet (swap_capture_surface_sides()). MEASURED
-    // (remesh_minimal, 407 remeshings of 18 runs, 2D and 3D, the front fixed in the remeshing): no
-    // swap made a front simplex. As 2D's.
-    //
-    // An edge on a tracked surface is not refused in swap_before_surface(): the engine's surface
-    // flip decides (prepare_surface_flip(), the component's swap_before_surface(), both new faces
-    // in their envelopes); the rule for O still runs there. MEASURED in R3c's pass (u9 against
-    // u8b, the hook refusing such an edge, the 8 cases): outputs identical in point, one_edge,
-    // two_segments (no flip), different in the others; surface flips per round: wall 5/13/0,
-    // double_sphere_through 58/12/5, r10_sphere_convex_a_in 11/3, r10_sphere_convex_d_in
-    // 99/27/13/4, r2_sphere_convex_c 443/92/40/22. Each converges, in the same rounds but
-    // double_sphere_through (4 -> 3); final worst AMIPS the same but double_sphere_through (86.44
-    // -> 83.74) and r10_sphere_convex_a_in (36.84 -> 36.54); tracked faces outside their labels'
-    // envelopes 0 after every R3 phase; every anchored tracked point keeps a vertex within its
-    // radius (feature_retention()); the qclaim refusals of swaps 5498 -> 5525
-    // (r10_sphere_convex_d_in), 7133 -> 7208 (r2_sphere_convex_c).
+    // The swap hook (m_t_ops_grow_swap_hook) runs the rule for O (nothing the swap removes is in
+    // O's substructure) and the order-0 rule (no removed edge of stored order 0 off the box), and
+    // records the swap for the check. So no swap changes a front face, and none makes one: the
+    // ring's tets are all in O or all not. An edge on a tracked surface is left to the engine's
+    // surface flip.
     m_mesh.m_t_ops_grow_swap_hook = [&](const std::vector<size_t>& tids, const bool surface) {
         if (m_swap_hook_rs == nullptr) return true;
         m_flip_pending = false;
@@ -280,13 +233,11 @@ void Growth3d::set_remesh_hooks()
                 ++m_swap_hook_rs->s_tracked;
                 return false;
             }
-            // "for d = 3 a swap may instead replace two triangles of a tracked surface, both in I
-            // or both not, by the other two triangles on their four vertices, which are in I
-            // exactly when the replaced ones are"; "Membership in every tracked complex follows
-            // these rules for I, with that complex in place of I" (main.tex, Implementation). The
-            // engine gives both new triangles the union of the replaced ones' tags, so the two must
-            // carry the same: the face tags here; I's own label, and the tag sets of the tets on
-            // the two sides, in swap_before_surface().
+            // For d = 3 a swap may replace two triangles of a tracked surface, both in I or both
+            // not, by the other two on their four vertices, in I exactly when the replaced ones
+            // were; the same for every tracked complex. The engine gives both new triangles the
+            // union of the old ones' tags, so the two must carry the same: the face tags here; I's
+            // label and the tet tag sets on the two sides in swap_before_surface().
             if (surface) {
                 std::vector<CellTag> own; // of the tracked triangles at the edge, the two replaced
                 for (const F3& f : faces_at_edge(common[0], common[1])) {
@@ -303,11 +254,10 @@ void Growth3d::set_remesh_hooks()
                 ++m_swap_hook_rs->s_o;
                 return false;
             }
-            // "A swap removes no simplex of the substructure of I, except that, for d = 3, in a
-            // replacement of two triangles of a tracked surface, it may remove two triangles uvx,
-            // uvy of the substructure of I and their edge (u,v), if it removes no other simplex of
-            // the substructure of I and (x,y) is not an edge of I before the swap" (main.tex,
-            // Implementation). A swap of (u,v) removes the edge and the triangles at it.
+            // A swap removes no simplex of I's substructure, except that a replacement of two
+            // triangles uvx, uvy of a tracked surface may remove them and (u,v) if it removes
+            // nothing else of it and (x,y) is not an edge of I. A swap of (u,v) removes the edge
+            // and the triangles at it.
             if (sub_order_e(true, common[0], common[1]) != 0) {
                 std::vector<size_t> xy; // the apexes of the substructure's triangles at (u,v)
                 bool replaced = surface; // each of them one of the two tracked triangles
@@ -339,9 +289,9 @@ void Growth3d::set_remesh_hooks()
                 return false;
             }
         }
-        m_r3_removed.clear();
-        for (const size_t t : tids) m_r3_removed.push_back(sorted_tet(t));
-        m_r3_made.clear();
+        m_removed_cells.clear();
+        for (const size_t t : tids) m_removed_cells.push_back(sorted_tet(t));
+        m_made_cells.clear();
         m_flip_pending = surface;
         return true;
     };
@@ -364,7 +314,7 @@ bool Growth3d::front_face(const F3& f)
     return n == 1;
 }
 
-std::vector<Growth3d::E2> Growth3d::nfr_edges(const std::vector<T4>& ts)
+std::vector<Growth3d::E2> Growth3d::edges_of_cells(const std::vector<T4>& ts)
 { // the edges of the front faces of ts
     std::vector<E2> es;
     for (const T4& t4 : ts)
@@ -376,80 +326,69 @@ std::vector<Growth3d::E2> Growth3d::nfr_edges(const std::vector<T4>& ts)
     return es;
 }
 
-void Growth3d::r3_begin()
+void Growth3d::remesh_begin()
 {
     std::vector<T4> all;
     for (const Tuple& t : m_mesh.get_tets()) all.push_back(sorted_tet(t.tid(m_mesh)));
-    m_nfr_now = nf_folds(nfr_edges(all));
-    m_nfr_refused = 0, m_nfr_split = 0, m_nfr_start = m_nfr_now.size();
+    m_folds_now = folds_among(edges_of_cells(all));
+    m_fold_refused = 0, m_fold_splits = 0, m_folds_at_start = m_folds_now.size();
 
     m_mesh.m_t_ops_grow_check = [&](const std::vector<Tuple>& tets) {
-        m_r3_made.clear();
-        for (const Tuple& t : tets) m_r3_made.push_back(sorted_tet(t.tid(m_mesh)));
-        // Exact: R3d's moves (fd_phase 3) change positions only, and a feature reads the tags
-        // and simplices of a closed star, never a position, so a move leaves every entry
-        // true, its rollback too. Why: MEASURED (macOS sample, r10_sphere_convex_d, the run
-        // sampled): tracked_feature_v() 6.2% of the run inside R3d, the entries each move
-        // dropped read again. With the rule, side by side (step 7 off): R3d 38.7 -> 24.1 s
-        // there, 30.4 -> 23.4 s summed over SUBSET9, every out.msh md5-identical. 2D's memo
-        // keeps its entries through R3d's moves the same way (r3_moves, TOpsGrow2d.cpp).
+        m_made_cells.clear();
+        for (const Tuple& t : tets) m_made_cells.push_back(sorted_tet(t.tid(m_mesh)));
+        // A move (fd_phase 3) changes positions only, and a feature reads tags and simplices, never
+        // a position, so a move and its rollback leave every entry true. Why: dropping them took
+        // R3d from 24.1 s to 38.7 s.
         const bool forget = m_fd_phase != 3;
-        // Exact: a collapse changes the closed stars of the faces of the tets it removes
-        // (r3_removed) and of the tets it makes (r3_images) alone; the other tets the engine
-        // hands here, St(b)'s, keep theirs, and a feature reads only its simplex's closed star
-        // (tracked_feature_*()), so their entries stay. Other operations hand only the tets
-        // they make. Why: MEASURED (log only, par_2026-12-18 runs/L3b: wall, two_segments,
-        // r2_sphere_convex_c, checkpoint 10): 55-57% of the memo's misses in the collapse
-        // checks were entries of closed stars the collapse did not change, and none of the
-        // 6.6M entries so kept would have read differently. Side by side (checkpoint 11
-        // candidate): SUBSET9 and the 2D 65 md5-identical; CPU time wall 47.1 -> 44.8 s,
-        // two_segments 28.1 -> 27.4 s, r2_sphere_convex_c 3.8% less.
-        const std::vector<T4>& r3_new = m_hook_pending ? m_r3_images : m_r3_made;
+        // A collapse changes the closed stars of the faces of the tets it removes (removed_cells)
+        // and of those it makes (collapse_images) alone; the other tets of St(b) that the engine
+        // hands here keep theirs, and so their entries. Other operations hand only the tets they
+        // make. Why: 55 to 57 % of the memo's misses in the collapse checks were entries the
+        // collapse did not change.
+        const std::vector<T4>& made_cells = m_hook_pending ? m_collapse_images : m_made_cells;
         if (forget) {
-            memo_forget(m_r3_removed);
-            memo_forget(r3_new);
+            memo_forget(m_removed_cells);
+            memo_forget(made_cells);
         }
-        // Uday 12-17: R3 keeps the take's rule (claimed_forbidden() says it): an operation that
-        // leaves a claimed tet with a face its band forbids is refused. Why: MEASURED (log
-        // only, r2_sphere_convex_c and r10_sphere_convex_c, checkpoint 8 settings) R3b's
-        // collapses made 560 and 586 such tets in round 1 and R3c's swaps 35 each; R1, R2,
-        // R3a, the quality step and R3d made none; 143 and 154 were left after round 1's R3.
-        for (const T4& t4 : m_r3_made) {
+        // The remeshing keeps the operation's rule (claimed_forbidden()): an operation that leaves
+        // a claimed tet with a face the tags forbid is refused. Why: else round 1's collapses made
+        // 560 such tets.
+        for (const T4& t4 : m_made_cells) {
             if (!claimed_forbidden(tid_of(t4))) continue;
-            ++m_r3_forb_refused[size_t(m_fd_phase)];
+            ++m_forbidden_refused[size_t(m_fd_phase)];
             if (forget) {
-                memo_forget(m_r3_removed);
-                memo_forget(r3_new);
+                memo_forget(m_removed_cells);
+                memo_forget(made_cells);
             }
             return false;
         }
-        // the comment at nfr_on
-        const std::vector<E2> es = nfr_edges(m_r3_made);
-        const std::set<E2> now = nf_folds(es);
+        // no new fold (folds_now)
+        const std::vector<E2> es = edges_of_cells(m_made_cells);
+        const std::set<E2> now = folds_among(es);
         const bool col = m_hook_pending;
         for (const E2& e : now) {
-            bool had = m_fd_phase == 0 || m_nfr_now.count(e) > 0;
+            bool had = m_fd_phase == 0 || m_folds_now.count(e) > 0;
             if (!had && col && (e[0] == m_hook_b || e[1] == m_hook_b)) {
                 const size_t x = e[0] == m_hook_b ? e[1] : e[0];
-                had = m_nfr_now.count(ekey(m_hook_a, x)) > 0;
+                had = m_folds_now.count(ekey(m_hook_a, x)) > 0;
             }
-            if (m_fd_phase == 0 && m_nfr_now.count(e) == 0) ++m_nfr_split; // log only
+            if (m_fd_phase == 0 && m_folds_now.count(e) == 0) ++m_fold_splits; // log only
             if (had) continue;
-            ++m_nfr_refused;
+            ++m_fold_refused;
             if (forget) {
-                memo_forget(m_r3_removed);
-                memo_forget(r3_new);
+                memo_forget(m_removed_cells);
+                memo_forget(made_cells);
             }
             return false;
         }
-        for (const E2& e : es) m_nfr_now.erase(e);
-        m_nfr_now.insert(now.begin(), now.end());
+        for (const E2& e : es) m_folds_now.erase(e);
+        m_folds_now.insert(now.begin(), now.end());
 
-        // The collapse is accepted (no check runs after this one), so the kept answers it
-        // changes go.
+        // The collapse is accepted (no check runs after this one), so the kept answers it changes
+        // go.
         if (m_hook_pending) {
             m_hook_pending = false;
-            kept_drop(*m_hook_kept, m_r3_removed, m_hook_a, m_hook_b);
+            kept_drop(*m_hook_kept, m_removed_cells, m_hook_a, m_hook_b);
         }
         if (m_flip_pending) {
             m_flip_pending = false;
@@ -459,48 +398,39 @@ void Growth3d::r3_begin()
     };
 }
 
-// The end of R3: the hook off; the band maps from the labels. As 2D's.
-void Growth3d::r3_end()
+// The end of the remeshing: the check off, the refusal counts logged. As 2D's.
+void Growth3d::remesh_end()
 {
     m_mesh.m_t_ops_grow_check = nullptr;
     logger().info(
         "\t[grow] round {} (R3): operations refused for leaving a claimed tet with a face its "
         "band forbids: splits {}, collapses {}, swaps {}, moves {}",
         m_round,
-        m_r3_forb_refused[0],
-        m_r3_forb_refused[1],
-        m_r3_forb_refused[2],
-        m_r3_forb_refused[3]);
-    m_r3_forb_refused = {};
+        m_forbidden_refused[0],
+        m_forbidden_refused[1],
+        m_forbidden_refused[2],
+        m_forbidden_refused[3]);
+    m_forbidden_refused = {};
     logger().info(
         "\t[grow] round {} (R3) NF_REMESH: fold edges at the start {}, operations "
         "refused for a new fold {}, fold edges at the end {}, counted first after a split "
         "{}",
         m_round,
-        m_nfr_start,
-        m_nfr_refused,
-        m_nfr_now.size(),
-        m_nfr_split);
+        m_folds_at_start,
+        m_fold_refused,
+        m_folds_now.size(),
+        m_fold_splits);
 }
 
-// R3a, length splits: the engine's pass
-// (split_all_edges()), longest first until no edge has length >= 4/3 l s
-// (split_edge_is_due()), through the engine's split (EdgeSplitMode::Optimization,
-// TetOptimizerMesh::split_edge_before() / _after()), which keeps the stored state R3 reads:
-// the vertex order (the split edge's), the surface flag, the box planes, the tags; the labels
-// as the marching split leaves them where O is closed (split_after_cells(), close_labels()).
-// It brings the component's longest-edge wait (TopoOffsetTetMesh::split_edge_before()): a
-// split is refused while a tet at its edge has a strictly longer edge over the split gate.
-// Why: MEASURED (double_sphere_through, stall refinement in every round, no quality step, at
-// the midpoint without the wait), R3a never ended: its longest edge was refused every time,
-// the shorter due edges of the same tets were split, their new vertices tended to the longest
-// edge's points at 1/3 and 2/3, and the new edges, under the lowered sizing, stayed over the
-// gate. It also brings the engine's containment check on a tracked face's halves, which
-// throws. Returns the splits. As 2D's.
-unsigned long Growth3d::r3a_split()
+// R3a, length splits: the engine's pass (split_all_edges()), longest first until no edge has
+// length >= 4/3 l s, through the engine's split (EdgeSplitMode::Optimization), which keeps the
+// stored state the remeshing reads; the labels as the marching split leaves them. A split waits
+// while a tet at its edge has a strictly longer edge over the split gate (split_edge_before()).
+// Why: else the longest edge was refused every time and the pass never ended. Returns the splits.
+unsigned long Growth3d::split_long_edges()
 {
     m_mesh.m_edge_split_mode = EdgeSplitMode::Optimization;
-    m_r3_removed.clear();
+    m_removed_cells.clear();
     const size_t before = m_mesh.get_vertices().size();
     const long waits0 = m_mesh.m_split_order_waits.load();
     m_mesh.split_all_edges();
@@ -515,11 +445,10 @@ unsigned long Growth3d::r3a_split()
 // returns false and counts the rule that refused. As 2D's.
 bool Growth3d::o_rules_front(const size_t a, const size_t b, RemeshStats& rs)
 {
-    // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
-    // only if it was already a vertex of O with f > delta + tau before the operation, and the
-    // operation did not raise f at it" (main.tex, Implementation). A collapse of (a, b) into b
-    // moves no vertex, and the only vertex whose membership in O it can change is b, which
-    // is in O after it exactly when a or b was before.
+    // The rule on f: after a smoothing move or a collapse, a vertex of O may have f > delta + tau
+    // only if it was a vertex of O with f > delta + tau before and the operation did not raise f
+    // there. A collapse of (a, b) into b moves no vertex, and only b can change membership: it is
+    // in O after exactly when a or b was before.
     if (inO_v(a) && !inO_v(b) && beyond(b)) {
         ++rs.c_join;
         return false;
@@ -529,21 +458,11 @@ bool Growth3d::o_rules_front(const size_t a, const size_t b, RemeshStats& rs)
 
 bool Growth3d::rules_sub(const bool of_i, const size_t a, const size_t b, RemeshStats& rs)
 {
-    // The rules on a collapse of (a, b) into b (main.tex, Implementation): it "does not remove
-    // a vertex a of O that lies on no edge of O"; "If a is in the substructure, then (a,b) is
-    // an edge of the substructure, and a curve edge if a lies on one; the curve edges at a are
-    // none, or two that lie in the same number of triangles of the substructure; and the
-    // triangles of the substructure at a are connected through their edges at a". The
-    // substructure of O: its faces in at most one tet of O (sub_face()) and its simplices in
-    // no tet of O, with their faces; an edge of O in no tet of O lies in a face of the
-    // substructure or in no face of O (sub_edge1()). Its curve edges: its edges in a number of
-    // its triangles other than two. Every curve edge at a is counted, those of O's
-    // one-dimensional part and those on its faces alike. "A collapse also satisfies the rules
-    // above on a collapse with I in place of O" (of_i). For O they are read only where a is a
-    // front vertex (m_t_ops_grow_collapse_vertex): a vertex of O off the front is off dOmega
-    // with every tet at it in O, so each face at it lies in two tets of O and each edge at it
-    // in faces of O, and it is on no simplex of O's substructure, and they cannot refuse. The
-    // substructure link condition is rules_link(). As 2D's.
+    // The rules on a collapse of (a, b) into b, for O and for I (of_i): no vertex a of O on no edge
+    // of O is removed; if a is in the substructure, (a,b) is an edge of it (a curve edge if a is on
+    // one), the curve edges at a are none or two in as many of its triangles, and its triangles at
+    // a are connected through their edges at a (curve edges: in other than two of its triangles).
+    // For O read only at a front vertex a, elsewhere they cannot refuse. As 2D's.
     const auto refuse = [&](size_t& n) {
         ++(of_i ? rs.c_i : n);
         return false;
@@ -708,76 +627,12 @@ bool Growth3d::front_collapse_ok(const size_t a, const size_t b, RemeshStats& rs
     return true;
 }
 
-// R3b, length collapses: the engine's collapse pass (collapse_all_edges(true)), as TetWild's
-// loop calls it: the edges shorter than 4/5 l s (collapsing_l2), shortest first, both
-// directions, the new tets' edges queued again, a refused try retried where the mesh changed.
-// Its rules are TetWild's: m_t_ops off (the component's collapse hooks run their rules, not
-// the bookkeeping alone), TetWild's rules (m_op_rules), limit_collapse_length on
-// (step 9), the engine's after-check on the tracked faces; the loop's own
-// rules run as the collapse hooks (above).
-//
-// The AMIPS rule is TetWild's (TetOptimizerMesh::collapse_quality_allowed()): each new tet no
-// worse than the worst tet at a before, on the stored quality, refreshed where R3b starts
-// (the operations keep it after that), and no test where a is un-rounded.
-// Why: decided (Uday, step 4), the AMIPS rule per dimension, each its engine's: 3D's has no
-// stop_energy term, 2D's (TriWild's) has. MEASURED (s43 against s42, TriWild's allowance up to
-// stop_energy^3, the 8 cases, every output changed): R3b's last pass refuses 10k-65k
-// directions per round for the AMIPS rise (171-4137 before), and leaves 1.06x (point) to 2.9x
-// (r10_sphere_convex_a_in) the short edges; rounds the same but two_segments 3 -> 4,
-// r10_sphere_convex_a_in 8 -> 2; the final worst AMIPS lower in 7 cases (r2_sphere_convex_c
-// 94.5 -> 60.2), higher in one_edge (38.1 -> 41.7); wall time within 10% but
-// r10_sphere_convex_a_in 33.5 -> 15.0 s.
-//
-// The engine's rules in place of the same tests ahead of its call (the wall's planes, the
-// curve tubes, an inverted tet, an edge left long, the link condition of the tracked
-// features): MEASURED (s44 against s43, the 8 cases): outputs identical in 6, different in
-// r10_sphere_convex_d_in and r2_sphere_convex_c (rounds and final worst AMIPS the same), from
-// two engine-only refusals that read stale state: app_leaves_input (a vertex of I with
-// m_is_on_input unset) and the AMIPS rule on a stale stored quality. The grow path's splits
-// keep that state since (marching_split_edge_after(), which gives the counts): with it (u4
-// against u3, the tests ahead of the call) outputs identical in all 8; the stored quality is
-// stale only at round 1's R3 start, from the construction (21417-43032 tets), so the refresh
-// where R3b starts matters in round 1 alone.
-//
-// No order rule holds the tracked features (a tracked point never removed; a vertex of order 1
-// or 2 only along an edge of its order); the engine's rules for them decide: the point ball
-// (collapse_breaks_feature_point()), the curves' tubes, every tracked face left at b in its
-// labels' envelopes (the hold, above), the order-2 chord, the link condition of the tracked
-// features, and the component's app_leaves_region and app_order2. Why: decided (Uday, step 4),
-// the engine's tracked-feature rules in place of the order rule. MEASURED (u6 against u5, the
-// order rule, the 8 cases): the order rule's refusals (R3b's last pass, summed over rounds:
-// 33-1376 tracked point, 24-81955 off its feature) are 0, and the engine's rules refuse in
-// their place (over R3b and the quality step: feature_point 39-43 in one_edge and
-// double_sphere_through, surface_leaves_envelope 92-7108, app_order2 5-723, app_leaves_region
-// 173-276, app_leaves_input 7-28, edge_leaves_envelope 11-102, feature_leaves_tube 10,
-// substructure_link 8). Outputs identical in 7; double_sphere_through differs (rounds 5, final
-// worst AMIPS 83.95, R3b's collapses per round the same). Every anchor kept within its radius
-// (feature_retention()), the tracked curve edges and surface faces counted as with the order
-// rule, the volume of I as with it (double_sphere_through 1.33764 -> 1.33710 against 1.33707,
-// r2_sphere_convex_c 0.45633 -> 0.45584 both), the outside count 0 at every R3 start. Wall
-// time within 5%.
-//
-// The engine's pass in place of R3b's own passes (each short edge tried a -> b, then b -> a,
-// passes until one collapses none, a refused edge skipped until a collapse came within 3 edges
-// of it): MEASURED (u8 against u7, the 8 cases, every one changed): each converges, in the
-// same rounds but two_segments (4 -> 5); final worst AMIPS higher in wall (47.49 -> 53.01),
-// two_segments (63.81 -> 72.62), r10_sphere_convex_d_in (73.34 -> 78.15), r2_sphere_convex_c
-// (60.16 -> 70.3), lower in point, one_edge, r10_sphere_convex_a_in, the same in
-// double_sphere_through. The edges still shorter than 4/5 l s after R3b within 1% of u7's
-// (higher by 0.6-1.0% in every round of r10_sphere_convex_d_in and r2_sphere_convex_c, lower
-// in the others); front vertices breaking (C) after R3 as u7. R3b slower in every round after
-// the first (wall time 180.6 -> 225.5 s in r10_sphere_convex_d_in, 202.7 -> 236.4 s in
-// r2_sphere_convex_c): the tries the geometry tests (flat, inverted, the AMIPS rule) refused
-// ahead of the engine's call now reach the engine's rules that run before its AMIPS rule and
-// the hooks, surface_leaves_envelope among them (r10_sphere_convex_d_in, round 2: 31339
-// refusals against 985). Called once: the pass retries a refused try only where an end of it
-// changed, and some of the rules read up to 3 edges away (the link conditions, O's order,
-// (C)), but MEASURED (u8r against u8, the pass called again while the last call collapsed an
-// edge, the 8 cases): in round 1 the later calls collapse 0-19 edges; rounds the same, final
-// worst AMIPS the same but wall's (53.01 -> 52.98); the edges still shorter than 4/5 l s after
-// R3b fewer by 0-0.2%; R3b 1.2-2.3 times slower (wall time 225.5 -> 305.2 s and 236.4 ->
-// 309.7 s in the two largest). The localized retry misses little.
-void Growth3d::r3b_collapse(RemeshStats& rs)
+// R3b, length collapses: the engine's pass (collapse_all_edges(true)) as TetWild calls it, edges
+// shorter than 4/5 l s, under TetWild's rules and limit_collapse_length, the loop's rules as hooks.
+// AMIPS rule: each new tet no worse than the worst at a before, on the stored quality refreshed
+// where R3b starts. The tracked features by the engine's rules (point ball, tubes, envelopes,
+// order-2 chord, link condition). Called once: a repeat collapsed 0 to 19 more edges.
+void Growth3d::collapse_short_edges(RemeshStats& rs)
 {
     Kept2 kept; // through the pass
     m_hook_rs = &rs;
@@ -812,23 +667,11 @@ bool Growth3d::edge_free(const size_t a, const size_t b)
            !m_mesh.is_edge_on_bbox(m_mesh.tuple_from_edge({{a, b}}));
 }
 
-// R3c, swaps: the engine's swap passes, once each, as TetWild's loop calls them, on the
-// refreshed stored quality, under TetWild's rules: swap_all_edges_all(), then
-// swap_all_faces(), each to convergence, longest first, with the swap hook (above). The ring
-// of one tag set and one label is the engine's (swap_capture_tag()). MEASURED (u8b against
-// u8, R3c's own pass over the edges, longest first, then one over the faces, each by its
-// longest edge, the 8 cases, every one changed): each converges; rounds fewer in
-// double_sphere_through (5 -> 4) and two_segments (5 -> 3), one more in r2_sphere_convex_c (3
-// -> 4, its worst AMIPS 70.3 in each of the last three), the same in the others; final worst
-// AMIPS 13.52-86.44 (u8: 14.2-83.95), higher in one_edge (32.8 -> 44.18), two_segments (72.62
-// -> 79.45), r10_sphere_convex_d_in (78.15 -> 80.61). Round 1 makes more edge swaps (point
-// 874 -> 1838, r10_sphere_convex_d_in 7269 -> 11580, r2_sphere_convex_c 12173 -> 19724) and
-// fewer face swaps (30 -> 0, 470 -> 337, 749 -> 528). The swaps refused for (C) and the
-// qclaim refusals of swaps rise, the latter over the run 484 -> 915 (wall), 3077 -> 5498
-// (r10_sphere_convex_d_in), 3367 -> 7133 (r2_sphere_convex_c). R3c 1.2-1.7 times slower in
-// round 1 (r10_sphere_convex_d_in 5.5 -> 7.3 s, r2_sphere_convex_c 7.9 -> 10.8 s), about as
-// fast after it.
-void Growth3d::r3c_swap(RemeshStats& rs)
+// R3c, swaps: the engine's swap passes, once each, as TetWild calls them, on the refreshed
+// stored quality under TetWild's rules: swap_all_edges_all(), then swap_all_faces(), each to
+// convergence, longest first, with the swap hook. The ring of one tag set and one label is the
+// engine's rule (swap_capture_tag()).
+void Growth3d::swap_edges(RemeshStats& rs)
 {
     for (const Tuple& t : m_mesh.get_tets()) {
         m_mesh.m_tet_attribute[t.tid(m_mesh)].m_quality = m_mesh.get_quality(t);
@@ -850,38 +693,18 @@ void Growth3d::r3c_swap(RemeshStats& rs)
         m_n_flips - f0);
 }
 
-// R3d, one smoothing pass: the engine's pass
-// (smooth_all_vertices(1)) under TetWild's rules, AMIPS, the stored quality refreshed first,
-// the frames off, m_t_ops on. The vertex rules read the grow loop's O
-// (on_front(), the labels) through m_t_ops_grow_smooth_role and m_t_ops_grow_side_ok, not
-// cell-label sides, as 2D's (which says what measured each):
-//  - the domain wall frozen; a tracked point moves inside its anchor's ball; a
-//    vertex of a tracked curve or surface moves by the engine's held move, inside its tube or
-//    envelope;
-//  - a vertex of O off the front may not end with f above max(delta + tol, f where it
-//    started) (side[v] 1); a front vertex moves under the rule on f at a front vertex, with
-//    its lower side, and the rule on the front (side[v] 2, as 2D's). A vertex off O has no
-//    such rule
-//    (Uday 12-17): its rule (f not below min(delta - tol, f where it started)) existed only
-//    to keep the next round's growth quiet, which the exit no longer asks. MEASURED (side by
-//    side, the exit without quiet growth, no claim test, no quality step; with the rule and
-//    without): rounds the same in all 9 of SUBSET9 and the 65 2D cases, outputs different in 4
-//    and 5, worst AMIPS the same in SUBSET9 and lower in 3 2D cases (dd_d_in 60.3 -> 54.9);
-//    R3d's side refusals over SUBSET9 2888 -> 1674 (the rest by the rule for O);
-//  - every move refused if a tet inverts, by the engine's quality veto, or by the after-check
-//    (invariants(), m_t_ops_grow_check: the forbidden-face rule); a move off the tracked
-//    surfaces and curves whose full step is refused tries shorter steps.
-// Its moves are not changes for convergence (of R3's changes the exit test reads only the
-// quality). R3 reads the engine's stored state: a vertex's feature dimension is 3 minus its
-// stored order (TetOptimizerMesh::substructure_order_of_vertex()), and the wall is the box
-// rule's planes alone (on_bbox_faces; the engine's smooth_before() refuses those vertices too).
+// R3d, one smoothing pass: the engine's pass (smooth_all_vertices(1)) under TetWild's rules. The
+// vertex rules read O (m_t_ops_grow_smooth_role, m_t_ops_grow_side_ok): the wall frozen; a point
+// in its anchor's ball, a curve or surface vertex by the engine's constrained move; a vertex of O
+// off the front: f not above max(delta + tol, f before) (side 1); a front vertex also by the rule
+// on the front (side 2). Refused if a tet inverts, by the quality veto, or by the after-check.
 int Growth3d::feature_dim_v(const size_t v)
 {
     return 3 - int(m_mesh.substructure_order_of_vertex(v));
 }
 
 // Log only: vert_capacity() where the last R3 started and ended (new vertices since).
-void Growth3d::r3d_smooth(RemeshStats& rs)
+void Growth3d::smooth_vertices(RemeshStats& rs)
 {
     const double t0 = elapsed();
     const auto front_off = [&]() {
@@ -905,14 +728,13 @@ void Growth3d::r3d_smooth(RemeshStats& rs)
         if (wall) {
             ++rs.d_wall;
         } else {
-            // A smoothing move answers to the rules on smoothing moves of main.tex,
-            // Implementation (the rule on f below, the forbidden-face rule and the inversion
-            // test in the after-check, the engine's envelopes and anchors); on a tracked curve
-            // or surface by the engine's held move. As 2D's.
+            // A smoothing move answers to the rule on f, the forbidden-face rule and the inversion
+            // test in the after-check, and the engine's envelopes and anchors; on a tracked curve
+            // or surface by the engine's constrained move. As 2D's.
             role[v] = 1;
             side[v] = on_front(v) ? 2 : inO_v(v) ? 1 : 0;
             if (side[v]) f2_was[v] = f2(v);
-            rs.d_ball += feature_dim_v(v) == 0; // a tracked point, held in its anchor's ball
+            rs.d_ball += feature_dim_v(v) == 0; // a tracked point, kept in its anchor's ball
         }
     }
     m_mesh.m_t_ops_grow_smooth_role = [&](const size_t v) { // called where the move of v starts
@@ -939,7 +761,7 @@ void Growth3d::r3d_smooth(RemeshStats& rs)
         rs.d_side += up_ok ? 0 : 1;
         return up_ok;
     };
-    m_r3_removed.clear();
+    m_removed_cells.clear();
     for (const Tuple& t : m_mesh.get_tets()) {
         m_mesh.m_tet_attribute[t.tid(m_mesh)].m_quality = m_mesh.get_quality(t);
     }
@@ -950,15 +772,10 @@ void Growth3d::r3d_smooth(RemeshStats& rs)
     m_mesh.m_params.debug_output = false;
     // R3d's moves of vertices off the input take 2D's tries (Optimize3d.cpp smooth_after()).
     m_mesh.smooth_all_vertices(1);
-    // The engine's rounding sweep (round_all_vertices()), as TetWild's local_operations()
-    // follows every smoothing pass with it (TetOptimizerMesh::mesh_improvement()). Without it
-    // a vertex rounds only where smooth_before() visits it, before its move, so one whose
-    // rounding inverted a tet there stays exact although the moves after it may have made its
-    // rounding possible. A rounding moves no double position (it sets the exact position to
-    // it) and is refused if a tet at the vertex inverts; it asks no invariants(). MEASURED (s41
-    // against s40, the 8 cases, 30 rounds): the sweep rounded 0 vertices in every round, the
-    // outputs byte-identical to the loop without it; every vertex was rounded where R3b starts
-    // and after R3d's smoothing (s40).
+    // The engine's rounding sweep (round_all_vertices()) after the smoothing pass, as TetWild does:
+    // else a vertex rounds only where its move starts, and one whose rounding inverted a tet stays
+    // exact although later moves may allow it. A rounding moves no double position and is refused
+    // if a tet inverts.
     rs.d_rounded = m_mesh.round_all_vertices();
     rs.ur_left = m_mesh.count_unrounded();
     m_mesh.m_params.debug_output = frames_on;
@@ -1030,10 +847,8 @@ void Growth3d::r3d_smooth(RemeshStats& rs)
     }
 }
 
-// The worst AMIPS of the mesh. get_quality() is its cube (the engine's energy, which the
-// collapse and swap rules compare); the log gives AMIPS itself (3 on a regular tet), as 2D's
-// gives AMIPS2D_energy(). MEASURED (runs3d_grow_12-14/s4, plain_point): the logged 2827 was
-// 14.14 cubed, AMIPS from the positions.
+// The worst AMIPS of the mesh: get_quality() is its cube (the energy the collapse and swap rules
+// compare); the log gives AMIPS itself (3 on a regular tet).
 double Growth3d::worst_amips()
 {
     double q = 0.;
@@ -1042,10 +857,10 @@ double Growth3d::worst_amips()
     return std::cbrt(q);
 }
 
-void Growth3d::remesh_r3(RemeshStats& rs)
+void Growth3d::remesh_passes(RemeshStats& rs)
 {
-    od_ev("-", 0, -1, "end-of-growth");
-    r3_begin();
+    dump_operation("-", 0, -1, "end-of-growth");
+    remesh_begin();
     {
         std::vector<FrontTri> g;
         for (const F3& f : all_faces())
@@ -1059,7 +874,7 @@ void Growth3d::remesh_r3(RemeshStats& rs)
         m_l_term);
     rs.q_start = worst_amips();
     double t0 = elapsed();
-    rs.splits = r3a_split();
+    rs.splits = split_long_edges();
     rs.t_a = elapsed() - t0;
     if (m_frames) m_mesh.write_debug_frame(fmt::format("r{}S1_split", m_round));
     rs.q_a = worst_amips();
@@ -1069,14 +884,14 @@ void Growth3d::remesh_r3(RemeshStats& rs)
         // 44 vertices left; with the swaps 3 passes undone, no fold and no vertex left).
         for (const Tuple& t : m_mesh.get_tets())
             m_mesh.m_tet_attribute[t.tid(m_mesh)].m_quality = m_mesh.get_quality(t);
-        r3c_swap(rs);
-        r3_end();
-        od_ev("-", 0, -1, "remeshing");
+        swap_edges(rs);
+        remesh_end();
+        dump_operation("-", 0, -1, "remeshing");
         m_front_F.reset();
         return;
     }
-    // The stored quality the engine's AMIPS rule reads, fresh (r3b_collapse()); the engine's
-    // collapse refusals in R3b, by reason.
+    // The stored quality the engine's AMIPS rule reads, fresh (collapse_short_edges()); the
+    // engine's collapse refusals in R3b, by reason.
     const auto refresh_quality = [&]() {
         for (const Tuple& t : m_mesh.get_tets()) {
             m_mesh.m_tet_attribute[t.tid(m_mesh)].m_quality = m_mesh.get_quality(t);
@@ -1087,7 +902,7 @@ void Growth3d::remesh_r3(RemeshStats& rs)
     for (size_t i = 0; i < rej0.size(); ++i) rej0[i] = m_mesh.m_collapse_reject[i].load();
     t0 = elapsed();
     m_fd_phase = 1;
-    r3b_collapse(rs);
+    collapse_short_edges(rs);
     m_fd_phase = 0;
     if (m_frames) m_mesh.write_debug_frame(fmt::format("r{}S2_collapse", m_round));
     rs.t_b = elapsed() - t0;
@@ -1110,17 +925,17 @@ void Growth3d::remesh_r3(RemeshStats& rs)
     }
     t0 = elapsed();
     m_fd_phase = 2;
-    r3c_swap(rs);
+    swap_edges(rs);
     m_fd_phase = 0;
     if (m_frames) m_mesh.write_debug_frame(fmt::format("r{}S3_swap", m_round));
     rs.t_c = elapsed() - t0;
     rs.q_c = worst_amips();
     m_fd_phase = 3;
-    r3d_smooth(rs);
+    smooth_vertices(rs);
     m_fd_phase = 0;
     if (m_frames) m_mesh.write_debug_frame(fmt::format("r{}S4_smooth", m_round));
-    r3_end();
-    od_ev("-", 0, -1, "remeshing");
+    remesh_end();
+    dump_operation("-", 0, -1, "remeshing");
     m_front_F.reset();
     logger().info(
         "\t[grow] round {} (R3): the rule on the front, eps = l = {:.6g}: collapses of "
@@ -1144,10 +959,9 @@ void Growth3d::remesh_r3(RemeshStats& rs)
 }
 
 // The sizing field starts from the input mesh: at every vertex, the scalar at which its longest
-// edge is just not split. So the remeshing splits an edge for its length only where the front
-// asked for a finer mesh. Why: clipped
-// screw out, 2550 tets: the first remeshing split every edge longer than 4/3 l in the whole box, 6662
-// splits, 24966 tets, and every later pass went over all of them.
+// edge is just not split. So the remeshing splits an edge for its length only where the front asked
+// for a finer mesh. Why: clipped screw out, 2550 tets: the first remeshing split every edge longer
+// than 4/3 l in the whole box, 6662 splits, 24966 tets, and every later pass went over all of them.
 void Growth3d::init_sizing()
 {
     for (const Tuple& t : m_mesh.get_edges()) {
@@ -1181,20 +995,16 @@ void Growth3d::init_sizing()
 
 void Growth3d::remesh()
 {
-    // Log only: the front vertices R3's splits of front edges made, counted at the stop
-    // as the front vertices with an index >= r3_first. In R3 only splits make
-    // vertices, a split's vertex takes an index larger than that of every other vertex
-    // of the mesh (main.tex, Implementation; the engine renumbers only in
-    // consolidate_mesh(), which R3 does not call), and a front vertex is made only by a
-    // split of a front edge. MEASURED: comparing positions instead also counted the
-    // front vertices R3's smoothing moves (since 1fefe54e81): 493 against 12 over the
-    // stops of the 9 3D cases.
-    const size_t r3_first = m_mesh.vert_capacity();
+    // Log only: the front vertices the remeshing's splits made, counted at the stop as the front
+    // vertices with an id >= first_new_vertex: only splits make vertices, with ids above every
+    // other (the engine renumbers only in consolidate_mesh(), not called here), and a front vertex
+    // only by a split of a front edge.
+    const size_t first_new_vertex = m_mesh.vert_capacity();
     const double t0 = elapsed();
     if (m_eag_stop) { // no remeshing; the dump's picture
-        od_ev("-", 0, -1, "end-of-growth");
+        dump_operation("-", 0, -1, "end-of-growth");
     } else {
-        remesh_r3(m_rs);
+        remesh_passes(m_rs);
     }
     m_t_r3 = elapsed() - t0;
     size_t q_bad = 0;
@@ -1216,13 +1026,13 @@ void Growth3d::remesh()
         m_worst,
         q_bad,
         q_worst,
-        m_sr_what,
+        m_stall_note,
         m_round_stop ? "yes" : "no");
     if (m_round_stop) {
         size_t made = 0, made_beyond = 0;
         for (const Tuple& t : m_mesh.get_vertices()) {
             const size_t v = t.vid(m_mesh);
-            if (v < r3_first || !on_front(v)) continue;
+            if (v < first_new_vertex || !on_front(v)) continue;
             ++made;
             made_beyond += beyond(v);
         }

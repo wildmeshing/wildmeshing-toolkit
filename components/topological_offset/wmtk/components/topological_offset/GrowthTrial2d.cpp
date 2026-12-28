@@ -12,7 +12,8 @@
 #include <tuple>
 
 namespace {
-// As 3D's (TOpsGrow3d.cpp).
+// The mesh's connectivity, private in the engine, read and written back when a trial is put back.
+// An explicit instantiation may name a private member.
 auto kc_members_2d();
 template <auto V, auto T>
 struct KcMembers2d
@@ -26,19 +27,19 @@ template struct KcMembers2d<
 
 namespace wmtk::components::topological_offset {
 
-SlotPool<TriMesh::VertexConnectivity>& Growth2d::kc_V()
+SlotPool<TriMesh::VertexConnectivity>& Growth2d::vertex_connectivity()
 {
     return m_mesh.*kc_members_2d().first;
 }
 
-SlotPool<TriMesh::TriangleConnectivity>& Growth2d::kc_T()
+SlotPool<TriMesh::TriangleConnectivity>& Growth2d::cell_connectivity()
 {
     return m_mesh.*kc_members_2d().second;
 }
 
-// The fold vertices among vs, read exactly as count_folds() reads one vertex: the live front
-// edges at it with a normal out of the band, exactly two of them, sorted by fold_test().
-std::set<size_t> Growth2d::nf_folds(const std::vector<size_t>& vs)
+// The fold vertices among vs, read as count_folds() reads one vertex: the live front edges at it
+// with a normal out of O, exactly two of them, sorted by fold_test().
+std::set<size_t> Growth2d::folds_among(const std::vector<size_t>& vs)
 {
     std::set<size_t> out;
     for (const size_t v : vs) {
@@ -70,7 +71,7 @@ std::set<size_t> Growth2d::nf_folds(const std::vector<size_t>& vs)
     return out;
 }
 
-std::vector<size_t> Growth2d::kc_around(const std::vector<size_t>& x)
+std::vector<size_t> Growth2d::cells_around(const std::vector<size_t>& x)
 {
     std::vector<size_t> a;
     for (const size_t v : x)
@@ -79,87 +80,89 @@ std::vector<size_t> Growth2d::kc_around(const std::vector<size_t>& x)
     return a;
 }
 
-bool Growth2d::kc_skip(const std::vector<size_t>& x)
+bool Growth2d::skip_undone(const std::vector<size_t>& x)
 {
-    const auto it = m_kc_tried.find(x);
-    if (it == m_kc_tried.end() || it->second != kc_around(x)) return false;
-    ++m_kc_skipped;
+    const auto it = m_undone_cuts.find(x);
+    if (it == m_undone_cuts.end() || it->second != cells_around(x)) return false;
+    ++m_trials_skipped;
     return true;
 }
 
-bool Growth2d::kc_left(const size_t v)
+bool Growth2d::off_level_set(const size_t v)
 { // a front vertex off the level set
-    if (!inO_v(v) || vf(v).side == grow_exact::Side::OnLevelSet || held_i(v)) return false;
+    if (!inO_v(v) || vf(v).side == grow_exact::Side::OnLevelSet || fixed_input_vertex(v))
+        return false;
     for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(v))
         if (!inO_f(f)) return true;
     return false;
 }
 
 template <class To, class From>
-void Growth2d::kc_copy(To& to, const From& from, const size_t i)
+void Growth2d::copy_entry(To& to, const From& from, const size_t i)
 {
     if (i >= from.size()) return;
     if (i >= to.size()) to.resize(i + 1);
     to[i] = from[i];
 }
 
-void Growth2d::kc_tri(const size_t f, const bool back)
+void Growth2d::copy_cell(const size_t f, const bool back)
 {
     const auto cp1 = [&](auto& live, auto& kept, const size_t i) {
         if (back)
-            kc_copy(live, kept, i);
+            copy_entry(live, kept, i);
         else
-            kc_copy(kept, live, i);
+            copy_entry(kept, live, i);
     };
     if (back)
-        kc_T()[f] = m_kc.t[f];
+        cell_connectivity()[f] = m_trial_copy.t[f];
     else {
-        if (f >= m_kc.t.size()) m_kc.t.resize(f + 1);
-        m_kc.t[f] = kc_T()[f];
+        if (f >= m_trial_copy.t.size()) m_trial_copy.t.resize(f + 1);
+        m_trial_copy.t[f] = cell_connectivity()[f];
     }
-    cp1(m_mesh.m_face_attribute.m_attributes, m_kc.fa, f);
-    cp1(m_mesh.m_face_extra.m_attributes, m_kc.fx, f);
+    cp1(m_mesh.m_face_attribute.m_attributes, m_trial_copy.fa, f);
+    cp1(m_mesh.m_face_extra.m_attributes, m_trial_copy.fx, f);
     for (size_t i = 0; i < 3; ++i) {
-        cp1(m_mesh.m_edge_attribute.m_attributes, m_kc.ea, 3 * f + i);
-        cp1(m_mesh.m_edge_extra.m_attributes, m_kc.ex, 3 * f + i);
+        cp1(m_mesh.m_edge_attribute.m_attributes, m_trial_copy.ea, 3 * f + i);
+        cp1(m_mesh.m_edge_extra.m_attributes, m_trial_copy.ex, 3 * f + i);
     }
 }
 
-void Growth2d::kc_vtx(const size_t v, const bool back)
+void Growth2d::copy_vertex(const size_t v, const bool back)
 {
     if (back) {
-        kc_V()[v] = m_kc.v[v];
-        m_mesh.m_vertex_attribute.m_attributes[v] = m_kc.va[v];
-        m_mesh.m_vertex_extra.m_attributes[v] = m_kc.vx[v];
+        vertex_connectivity()[v] = m_trial_copy.v[v];
+        m_mesh.m_vertex_attribute.m_attributes[v] = m_trial_copy.va[v];
+        m_mesh.m_vertex_extra.m_attributes[v] = m_trial_copy.vx[v];
         return;
     }
-    if (v >= m_kc.v.size()) m_kc.v.resize(v + 1);
-    m_kc.v[v] = kc_V()[v];
-    kc_copy(m_kc.va, m_mesh.m_vertex_attribute.m_attributes, v);
-    kc_copy(m_kc.vx, m_mesh.m_vertex_extra.m_attributes, v);
+    if (v >= m_trial_copy.v.size()) m_trial_copy.v.resize(v + 1);
+    m_trial_copy.v[v] = vertex_connectivity()[v];
+    copy_entry(m_trial_copy.va, m_mesh.m_vertex_attribute.m_attributes, v);
+    copy_entry(m_trial_copy.vx, m_mesh.m_vertex_extra.m_attributes, v);
 }
 
-void Growth2d::kc_all()
+void Growth2d::copy_all()
 {
-    m_kc_off.clear();
+    m_off_before.clear();
     for (size_t v = 0; v < m_mesh.vert_capacity(); ++v) {
-        kc_vtx(v, false);
-        if (!kc_V()[v].m_is_removed && kc_left(v)) m_kc_off.insert(v);
+        copy_vertex(v, false);
+        if (!vertex_connectivity()[v].m_is_removed && off_level_set(v)) m_off_before.insert(v);
     }
-    for (size_t f = 0; f < m_mesh.tri_capacity(); ++f) kc_tri(f, false);
+    for (size_t f = 0; f < m_mesh.tri_capacity(); ++f) copy_cell(f, false);
 }
 
-double Growth2d::kc_far(const E2& e)
+double Growth2d::past_on_edge(const E2& e)
 {
-    if (const auto it = m_kc_far_memo.find(e); it != m_kc_far_memo.end()) return it->second;
+    if (const auto it = m_past_on_edge_memo.find(e); it != m_past_on_edge_memo.end())
+        return it->second;
     double d = 0;
-    const CrT t = cr_test(e);
+    const EdgeRule t = edge_rule(e);
     const auto at = [&](const Rational& x) {
         const double y = x.to_double();
         return std::abs(dist_at(P(e[0]) + y * (P(e[1]) - P(e[0]))) - m_delta);
     };
     if (t.rule == 2) {
-        std::tie(d, m_kc_far_t[e]) = kc_top(e);
+        std::tie(d, m_rise_point[e]) = farthest_point(e);
         const VtxF &a = vf(e[0]), &b = vf(e[1]);
         if (const auto y = grow_exact::dip_on_edge(
                 m_I0,
@@ -171,204 +174,217 @@ double Growth2d::kc_far(const E2& e)
             d = std::max(d, at(y->t));
     } else if (t.rule == 3)
         d = at(t.cut.t);
-    return m_kc_far_memo[e] = d;
+    return m_past_on_edge_memo[e] = d;
 }
 
-std::set<size_t> Growth2d::kc_folds_of(const std::vector<size_t>& vs)
+std::set<size_t> Growth2d::folds_of(const std::vector<size_t>& vs)
 { // as 3D's
-    std::set<size_t> f = nf_folds(vs);
+    std::set<size_t> f = folds_among(vs);
     for (auto it = f.begin(); it != f.end();) {
         bool forb = false;
         for (const size_t t : m_mesh.get_one_ring_fids_for_vertex(*it))
-            forb = forb || un_forb(t) || (un_open(t) && un_gap(t) == 2);
+            forb = forb || forbidden_in_gap(t) || (open_cell(t) && gap_kind(t) == 2);
         it = forb ? f.erase(it) : std::next(it);
     }
     return f;
 }
 
-std::vector<size_t> Growth2d::kc_live()
+std::vector<size_t> Growth2d::live_vertices()
 {
     std::vector<size_t> all;
     for (const Tuple& t : m_mesh.get_vertices()) all.push_back(t.vid(m_mesh));
     return all;
 }
 
-void Growth2d::kc_all_folds()
+void Growth2d::read_folds()
 {
-    m_un_t.clear();
-    m_kc_folds = kc_folds_of(kc_live());
+    m_gap_memo.clear();
+    m_folds_before = folds_of(live_vertices());
 }
 
-void Growth2d::kc_begin(const std::vector<size_t>& fs, const double d)
+void Growth2d::trial_begin(const std::vector<size_t>& fs, const double d)
 {
-    m_kc_d = d;
-    m_kc_on = true;
-    m_kc_vs.clear(), m_kc_dump.clear();
-    m_kc_v0 = m_mesh.vert_capacity(), m_kc_t0 = m_mesh.tri_capacity();
-    if (m_od_o.is_open()) m_kc_od_f = m_od_f, m_kc_od_v = m_od_v;
+    m_trial_distance = d;
+    m_trial_on = true;
+    m_trial_vertices.clear(), m_trial_dump.clear();
+    m_trial_first_vertex = m_mesh.vert_capacity(), m_trial_first_cell = m_mesh.tri_capacity();
+    if (m_dump.is_open())
+        m_dump_cells_before = m_dump_cells, m_dump_vertices_before = m_dump_vertices;
     for (const size_t f : fs)
-        for (const size_t v : m_mesh.oriented_tri_vids(f)) m_kc_vs.insert(v);
-    m_kc_zone = m_kc_vs;
+        for (const size_t v : m_mesh.oriented_tri_vids(f)) m_trial_vertices.insert(v);
+    m_cut_zone = m_trial_vertices;
 }
 
 // The trial's end: true if the cut is kept; undo: it is undone in any case.
-bool Growth2d::kc_end(const bool gap, const bool undo)
+bool Growth2d::trial_end(const bool gap, const bool undo)
 {
-    m_kc_on = false;
-    for (size_t v = m_kc_v0; v < m_mesh.vert_capacity(); ++v) m_kc_vs.insert(v);
+    m_trial_on = false;
+    for (size_t v = m_trial_first_vertex; v < m_mesh.vert_capacity(); ++v)
+        m_trial_vertices.insert(v);
     bool ok = !undo;
-    m_un_t.clear();
+    m_gap_memo.clear();
     std::vector<size_t> nearer; // the vertices it leaves
-    for (const size_t v : m_kc_vs)
-        if (ok && !kc_V()[v].m_is_removed && !m_kc_off.count(v) && kc_left(v) && !unreachable(v)) {
-            ok = m_kc_s >= 0 && std::abs(dist(v) - m_delta) <= m_kc_s_off - m_tol;
+    for (const size_t v : m_trial_vertices)
+        if (ok && !vertex_connectivity()[v].m_is_removed && !m_off_before.count(v) &&
+            off_level_set(v) && !unreachable(v)) {
+            ok = m_trial_vertex >= 0 && std::abs(dist(v) - m_delta) <= m_trial_vertex_off - m_tol;
             nearer.push_back(v);
         }
-    if (ok && m_kc_s >= 0 && !kc_V()[size_t(m_kc_s)].m_is_removed && kc_left(size_t(m_kc_s)) &&
-        !unreachable(size_t(m_kc_s)))
+    if (ok && m_trial_vertex >= 0 && !vertex_connectivity()[size_t(m_trial_vertex)].m_is_removed &&
+        off_level_set(size_t(m_trial_vertex)) && !unreachable(size_t(m_trial_vertex)))
         ok = false;
-    m_kc_far_n += !ok && !undo;
+    m_undone_past += !ok && !undo;
     if (gap) ok = true;
     // the edge x was on the front before: in exactly one triangle of O
     const auto was = [&](const E2& x) {
-        if (x[0] >= m_kc_v0 || x[1] >= m_kc_v0) return false;
+        if (x[0] >= m_trial_first_vertex || x[1] >= m_trial_first_vertex) return false;
         size_t n = 0;
-        for (const size_t f : m_kc.v[x[0]].m_conn_tris)
-            n += m_kc.t[f].find(x[1]) >= 0 && m_kc.fx[f].label != 0;
+        for (const size_t f : m_trial_copy.v[x[0]].m_conn_tris)
+            n += m_trial_copy.t[f].find(x[1]) >= 0 && m_trial_copy.fx[f].label != 0;
         return n == 1;
     };
     if (ok && !gap) {
         std::set<E2> es;
         std::vector<size_t> live;
-        for (const size_t v : m_kc_vs) {
-            if (kc_V()[v].m_is_removed) continue;
+        for (const size_t v : m_trial_vertices) {
+            if (vertex_connectivity()[v].m_is_removed) continue;
             live.push_back(v);
             for (const size_t y : link(v))
                 if (front_edge(v, y)) es.insert(ekey(v, y)), live.push_back(y);
         }
         for (const E2& e : es)
-            if (ok && kc_far(e) >= m_kc_d && !was(e)) ok = false;
-        m_kc_deep_n += !ok;
+            if (ok && past_on_edge(e) >= m_trial_distance && !was(e)) ok = false;
+        m_undone_deeper += !ok;
         if (ok) {
             for (const E2& e : es)
-                if (ok && m_kc_s < 0 && e[0] < m_kc_v0 && e[1] >= m_kc_v0 &&
-                    (P(e[0]) - P(e[1])).norm() < m_l_term)
+                if (ok && m_trial_vertex < 0 && e[0] < m_trial_first_vertex &&
+                    e[1] >= m_trial_first_vertex && (P(e[0]) - P(e[1])).norm() < m_l_term)
                     ok = false;
-            m_kc_short_n += !ok;
+            m_undone_short += !ok;
         }
         if (ok) {
-            const std::set<size_t> now = kc_folds_of(live);
-            ok = std::includes(m_kc_folds.begin(), m_kc_folds.end(), now.begin(), now.end());
-            m_kc_fold_n += !ok;
+            const std::set<size_t> now = folds_of(live);
+            ok =
+                std::includes(m_folds_before.begin(), m_folds_before.end(), now.begin(), now.end());
+            m_undone_fold += !ok;
             if (ok) {
-                for (const size_t v : live) m_kc_folds.erase(v);
-                m_kc_folds.insert(now.begin(), now.end());
+                for (const size_t v : live) m_folds_before.erase(v);
+                m_folds_before.insert(now.begin(), now.end());
             }
         }
     }
-    // The triangles at the vertices of the triangles at kc_vs, before and after: an
+    // The triangles at the vertices of the triangles at trial_vertices, before and after: an
     // edge's record is at its lowest triangle, which may be one ring further out.
     const auto ring = [&](const std::set<size_t>& vs) {
         std::set<size_t> fs;
         for (const size_t v : vs) {
-            fs.insert(kc_V()[v].m_conn_tris.begin(), kc_V()[v].m_conn_tris.end());
-            if (v < m_kc_v0) fs.insert(m_kc.v[v].m_conn_tris.begin(), m_kc.v[v].m_conn_tris.end());
+            fs.insert(
+                vertex_connectivity()[v].m_conn_tris.begin(),
+                vertex_connectivity()[v].m_conn_tris.end());
+            if (v < m_trial_first_vertex)
+                fs.insert(
+                    m_trial_copy.v[v].m_conn_tris.begin(),
+                    m_trial_copy.v[v].m_conn_tris.end());
         }
         return fs;
     };
-    std::set<size_t> vs = m_kc_vs;
-    for (const size_t f : ring(m_kc_vs)) {
-        for (size_t i = 0; i < 3; ++i) vs.insert(kc_T()[f][i]);
-        if (f < m_kc_t0)
-            for (size_t i = 0; i < 3; ++i) vs.insert(m_kc.t[f][i]);
+    std::set<size_t> vs = m_trial_vertices;
+    for (const size_t f : ring(m_trial_vertices)) {
+        for (size_t i = 0; i < 3; ++i) vs.insert(cell_connectivity()[f][i]);
+        if (f < m_trial_first_cell)
+            for (size_t i = 0; i < 3; ++i) vs.insert(m_trial_copy.t[f][i]);
     }
     const std::set<size_t> fs = ring(vs);
     if (ok) {
-        ++m_kc_kept;
+        ++m_trials_kept;
         for (const size_t v : vs) {
-            kc_vtx(v, false);
-            if (m_kc_off.count(v) && (kc_V()[v].m_is_removed || !kc_left(v))) m_kc_off.erase(v);
-            if (gap && !kc_V()[v].m_is_removed && kc_left(v)) m_kc_off.insert(v);
+            copy_vertex(v, false);
+            if (m_off_before.count(v) &&
+                (vertex_connectivity()[v].m_is_removed || !off_level_set(v)))
+                m_off_before.erase(v);
+            if (gap && !vertex_connectivity()[v].m_is_removed && off_level_set(v))
+                m_off_before.insert(v);
         }
-        m_kc_off.insert(nearer.begin(), nearer.end());
-        for (const size_t f : fs) kc_tri(f, false);
-        for (size_t f = m_kc_t0; f < m_mesh.tri_capacity(); ++f) kc_tri(f, false);
-        if (m_od_o.is_open()) {
-            m_od_o << m_kc_dump;
+        m_off_before.insert(nearer.begin(), nearer.end());
+        for (const size_t f : fs) copy_cell(f, false);
+        for (size_t f = m_trial_first_cell; f < m_mesh.tri_capacity(); ++f) copy_cell(f, false);
+        if (m_dump.is_open()) {
+            m_dump << m_trial_dump;
         }
         return true;
     }
-    ++m_kc_undone;
-    m_un_t.clear(); // found on the trial's mesh
+    ++m_trials_undone;
+    m_gap_memo.clear(); // found on the trial's mesh
     for (const size_t v : vs)
-        if (v < m_kc_v0) kc_vtx(v, true);
+        if (v < m_trial_first_vertex) copy_vertex(v, true);
     for (const size_t f : fs)
-        if (f < m_kc_t0) kc_tri(f, true);
-    for (size_t v = m_kc_v0; v < m_mesh.vert_capacity(); ++v) {
-        m_un_c.erase(v);
-        kc_V()[v].m_conn_tris.clear();
-        kc_V()[v].m_is_removed = true;
-        kc_vtx(v, false);
+        if (f < m_trial_first_cell) copy_cell(f, true);
+    for (size_t v = m_trial_first_vertex; v < m_mesh.vert_capacity(); ++v) {
+        m_component_memo.erase(v);
+        vertex_connectivity()[v].m_conn_tris.clear();
+        vertex_connectivity()[v].m_is_removed = true;
+        copy_vertex(v, false);
     }
-    for (size_t f = m_kc_t0; f < m_mesh.tri_capacity(); ++f) {
-        kc_T()[f].m_is_removed = true;
-        kc_tri(f, false);
+    for (size_t f = m_trial_first_cell; f < m_mesh.tri_capacity(); ++f) {
+        cell_connectivity()[f].m_is_removed = true;
+        copy_cell(f, false);
     }
     m_queue1.clear(), m_queue2.clear();
-    if (m_od_o.is_open()) m_od_f = m_kc_od_f, m_od_v = m_kc_od_v;
+    if (m_dump.is_open())
+        m_dump_cells = m_dump_cells_before, m_dump_vertices = m_dump_vertices_before;
     return false;
 }
 
 void Growth2d::trials()
 {
-    const size_t n0 = m_kc_off.size();
+    const size_t n0 = m_off_before.size();
     size_t tries = 0, kept = 0, gaps = 0, wide = 0;
     for (bool again = true; again && !m_stopped;) {
         again = false;
         std::vector<std::pair<double, size_t>> L;
-        for (const size_t v : m_kc_off) L.emplace_back(-std::abs(dist(v) - m_delta), v);
+        for (const size_t v : m_off_before) L.emplace_back(-std::abs(dist(v) - m_delta), v);
         std::sort(L.begin(), L.end());
-        m_un_t.clear();
+        m_gap_memo.clear();
         for (const auto& [d, v] : L) {
             const bool unr = unreachable(v); // no try, a gap cut only if due
             if (unr && !breaks_c(v)) continue;
-            for (int att = unr ? 1 : 0; att < 2 && !m_stopped && m_kc_off.count(v); ++att) {
+            for (int att = unr ? 1 : 0; att < 2 && !m_stopped && m_off_before.count(v); ++att) {
                 const std::vector<size_t> id(size_t(att) + 1,
                                              v); // {v}, {v, v}: its two tries
-                if (!unr && !kc_skip(id)) { // else: undone before, and no triangle
-                                            // at it has changed since
+                if (!unr && !skip_undone(id)) { // else: undone before, and no triangle
+                    // at it has changed since
                     ++tries;
-                    kc_begin(
+                    trial_begin(
                         m_mesh.get_one_ring_fids_for_vertex(v),
                         std::numeric_limits<double>::infinity());
-                    m_kc_s = long(v);
-                    m_kc_s_off = std::abs(dist(v) - m_delta);
-                    m_kc_wide = att == 1;
-                    m_kc_took = {v};
+                    m_trial_vertex = long(v);
+                    m_trial_vertex_off = std::abs(dist(v) - m_delta);
+                    m_trial_takes_all = att == 1;
+                    m_trial_took = {v};
                     m_queue1.insert(key(v));
                     swp_passes();
-                    m_kc_wide = false;
-                    const bool ok = kc_end();
-                    m_kc_s = -1;
+                    m_trial_takes_all = false;
+                    const bool ok = trial_end();
+                    m_trial_vertex = -1;
                     if (ok) {
                         again = true, ++kept, wide += size_t(att);
                         break;
                     }
-                    for (const size_t w : m_kc_took) {
+                    for (const size_t w : m_trial_took) {
                         const std::vector<size_t> iw(size_t(att) + 1, w);
-                        m_kc_tried[iw] = kc_around(iw);
+                        m_undone_cuts[iw] = cells_around(iw);
                     }
                 }
                 if (att == 0) continue;
-                kc_begin(
+                trial_begin(
                     m_mesh.get_one_ring_fids_for_vertex(v),
                     std::numeric_limits<double>::infinity());
                 m_claimed_vs.clear();
                 note_pre(v);
-                m_od_queue = "GAP", m_od_op = m_batches + 1, m_od_s = long(v);
+                m_dump_queue = "GAP", m_dump_op = m_batches + 1, m_dump_vertex = long(v);
                 const bool cut = take(v, m_st, TAKE_GAP, m_claimed_vs);
                 m_batches += cut;
-                kc_end(true);
+                trial_end(true);
                 if (cut) again = true, ++gaps;
             }
         }
@@ -383,7 +399,7 @@ void Growth2d::trials()
         kept,
         wide,
         gaps,
-        m_kc_off.size());
+        m_off_before.size());
 }
 
 } // namespace wmtk::components::topological_offset

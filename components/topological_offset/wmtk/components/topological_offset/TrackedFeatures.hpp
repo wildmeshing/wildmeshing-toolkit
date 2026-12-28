@@ -14,7 +14,7 @@ namespace wmtk::components::topological_offset {
 
 /// The tracked features of EXPERIMENTAL_t_ops_grow, numbered in the order met and named as the grow
 /// log prints them: the struct both meshes fill (TopoOffsetTriMesh::tracked_feature_*,
-/// TOpsGrow2d.cpp; TopoOffsetTetMesh::tracked_feature_*, TOpsGrow3d.cpp), read from the tags with
+/// Growth2d; TopoOffsetTetMesh::tracked_feature_*, Growth3d), read from the tags with
 /// `skip` (the bands' output tags) left out.
 struct TrackedFeatures
 {

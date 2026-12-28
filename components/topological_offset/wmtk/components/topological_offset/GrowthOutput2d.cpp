@@ -15,7 +15,8 @@ namespace {
 
 // Log only: the distance of p to the segment (a, b), for the distance of a fold vertex to the
 // forbidden simplices.
-double nf_dist_seg(const Eigen::Vector2d& p, const Eigen::Vector2d& a, const Eigen::Vector2d& b)
+double
+distance_to_segment(const Eigen::Vector2d& p, const Eigen::Vector2d& a, const Eigen::Vector2d& b)
 {
     const Eigen::Vector2d d = b - a;
     const double l2 = d.squaredNorm();
@@ -27,38 +28,41 @@ double nf_dist_seg(const Eigen::Vector2d& p, const Eigen::Vector2d& a, const Eig
 
 namespace wmtk::components::topological_offset {
 
-void Growth2d::od_ev(const std::string& what)
+void Growth2d::dump_operation(const std::string& what)
 {
-    if (!m_od_o.is_open()) return;
-    std::vector<char> seen(m_od_f.size(), 0);
+    if (!m_dump.is_open()) return;
+    std::vector<char> seen(m_dump_cells.size(), 0);
     std::set<size_t> vs;
     std::string b = fmt::format(
         "F {} {} {} {} {} {}\n",
-        m_od_round,
-        m_od_queue,
-        m_od_pass,
-        m_od_op,
-        m_od_s,
+        m_dump_round,
+        m_dump_queue,
+        m_dump_pass,
+        m_dump_op,
+        m_dump_vertex,
         what);
     for (const Tuple& ft : m_mesh.get_faces()) {
         const size_t f = ft.fid(m_mesh);
         const auto t = m_mesh.oriented_tri_vids(f);
-        if (f >= m_od_f.size()) m_od_f.resize(f + 1, {{0, 0, 0, -1}}), seen.resize(f + 1, 0);
+        if (f >= m_dump_cells.size())
+            m_dump_cells.resize(f + 1, {{0, 0, 0, -1}}), seen.resize(f + 1, 0);
         seen[f] = 1;
         const std::array<long, 4> x{
             {long(t[0]), long(t[1]), long(t[2]), long(m_mesh.m_face_extra[f].label)}};
         for (const size_t v : t) {
-            if (v >= m_od_v.size()) m_od_v.resize(v + 1, {{1e300, 1e300}});
-            if (m_od_v[v][0] != P(v).x() || m_od_v[v][1] != P(v).y()) vs.insert(v);
+            if (v >= m_dump_vertices.size()) m_dump_vertices.resize(v + 1, {{1e300, 1e300}});
+            if (m_dump_vertices[v][0] != P(v).x() || m_dump_vertices[v][1] != P(v).y())
+                vs.insert(v);
         }
-        if (m_od_f[f] == x) continue;
-        m_od_f[f] = x;
+        if (m_dump_cells[f] == x) continue;
+        m_dump_cells[f] = x;
         b += fmt::format("+ {} {} {} {} {}\n", f, x[0], x[1], x[2], x[3]);
     }
-    for (size_t f = 0; f < m_od_f.size(); ++f)
-        if (!seen[f] && m_od_f[f][3] >= 0) m_od_f[f][3] = -1, b += fmt::format("- {}\n", f);
+    for (size_t f = 0; f < m_dump_cells.size(); ++f)
+        if (!seen[f] && m_dump_cells[f][3] >= 0)
+            m_dump_cells[f][3] = -1, b += fmt::format("- {}\n", f);
     for (const size_t v : vs) {
-        m_od_v[v] = {{P(v).x(), P(v).y()}};
+        m_dump_vertices[v] = {{P(v).x(), P(v).y()}};
         b += fmt::format(
             "V {} {:.17g} {:.17g} {:.9g}\n",
             v,
@@ -66,11 +70,11 @@ void Growth2d::od_ev(const std::string& what)
             P(v).y(),
             (std::sqrt(f2(v).to_double()) - m_delta) / m_tol);
     }
-    if (m_kc_on || m_kc_buf) {
-        m_kc_dump += b;
+    if (m_trial_on || m_dump_to_trial) {
+        m_trial_dump += b;
         return;
     }
-    m_od_o << b;
+    m_dump << b;
     if (what != "start") return;
     std::set<size_t> in; // the vertices of I's triangles and edges
     for (const Tuple& ft : m_mesh.get_faces())
@@ -85,15 +89,14 @@ void Growth2d::od_ev(const std::string& what)
             }))
             continue;
         in.insert(a), in.insert(c);
-        m_od_o << fmt::format("I {} {}\n", a, c);
+        m_dump << fmt::format("I {} {}\n", a, c);
     }
     for (const Tuple& v : m_mesh.get_vertices())
         if (m_mesh.m_vertex_extra[v.vid(m_mesh)].label == 1 && !in.count(v.vid(m_mesh)))
-            m_od_o << fmt::format("I {}\n", v.vid(m_mesh));
+            m_dump << fmt::format("I {}\n", v.vid(m_mesh));
 }
 
-// The shortest edge in units of l_k: of O, and of the edges
-// with an end in O (O and the gaps at it).
+// The shortest edge in units of l: of O, and of the edges with an end in O (O and the gaps at it).
 std::pair<double, double> Growth2d::shortest_edges()
 {
     double of_o = std::numeric_limits<double>::infinity(), at_o = of_o;
@@ -106,11 +109,9 @@ std::pair<double, double> Growth2d::shortest_edges()
     return std::make_pair(of_o, at_o);
 }
 
-// Topology of a set of simplices that need not be closed: its order complex (the chains of
-// its face poset), which has the homotopy type of the set's open cells when the rest is
-// closed and is the subdivided complex when the set is closed. (components, Euler
-// characteristic), O against I each round. Without self-touch every claim keeps O's topology
-// (DESIGN.md, the cone condition, PROVEN), so the two agree; with it, a merge changes it.
+// Topology of a set of simplices that need not be closed, by its order complex (the chains of its
+// face poset): components and Euler characteristic, of O and of I. Without self-touch every claim
+// is a cone from s and keeps O's topology, so the two agree; with it, a merge changes it.
 // member(label) of each simplex.
 std::pair<size_t, long long> Growth2d::topology(const std::function<bool(int)>& member)
 {
@@ -372,7 +373,7 @@ std::string Growth2d::remesh_state()
         open);
 }
 
-void Growth2d::nf_tally(const size_t rnd, const char* when, const bool at_growth)
+void Growth2d::log_folds(const size_t rnd, const char* when, const bool at_growth)
 {
     std::vector<size_t> fv;
     const size_t nfold = m_mesh.count_folds(&fv, true).folds;
@@ -396,12 +397,12 @@ void Growth2d::nf_tally(const size_t rnd, const char* when, const bool at_growth
     for (const size_t v : fv) {
         const Eigen::Vector2d q = X(v);
         double d = std::numeric_limits<double>::infinity();
-        for (const auto& g : fseg) d = std::min(d, nf_dist_seg(q, X(g[0]), X(g[1])));
+        for (const auto& g : fseg) d = std::min(d, distance_to_segment(q, X(g[0]), X(g[1])));
         for (const size_t w : fpt) d = std::min(d, (X(w) - q).norm());
         far += d > 2 * m_l_term;
-        fresh += !m_nf_growth_folds.count(v);
+        fresh += !m_folds_after_growth.count(v);
     }
-    if (at_growth) m_nf_growth_folds = std::set<size_t>(fv.begin(), fv.end());
+    if (at_growth) m_folds_after_growth = std::set<size_t>(fv.begin(), fv.end());
     size_t nfront = 0, nin = 0, nfail = 0;
     std::string fail_list;
     for (const Tuple& t : m_mesh.get_vertices()) {
@@ -409,8 +410,8 @@ void Growth2d::nf_tally(const size_t rnd, const char* when, const bool at_growth
         if (!on_front(v)) continue;
         ++nfront;
         nin += vf(v).side == grow_exact::Side::Inside;
-        const bool by = beyond(v) && !held_i(v);
-        const bool gd = !by && !held_i(v) && breaks_c(v);
+        const bool by = beyond(v) && !fixed_input_vertex(v);
+        const bool gd = !by && !fixed_input_vertex(v) && breaks_c(v);
         if (by || gd) {
             ++nfail;
             if (fail_list.size() < 600)
@@ -443,9 +444,8 @@ void Growth2d::log_round()
 {
     const size_t forbidden_now = forbidden_in_O();
     m_forbidden_max = std::max(m_forbidden_max, forbidden_now);
-    // The topology of O and I (topo_str()) is not in the round's line: it only feeds the log,
-    // and computed in every round it took 8 to 11 % of a run (MEASURED, vertex convergence:
-    // screw15_out, v05_input1_out, r2_sphere_convex_a). It is logged once, at the start.
+    // The topology of O and I (topo_str()) is logged once, at the start, not each round. Why: it
+    // feeds the log only, and each round it took 8 to 11 % of a run.
     logger().info(
         "\t[grow] round {}: {} front vertices in {} batches; takes: {} claimed ({} simplices), "
         "{} nothing to take; {} gap cuts, splits of edges {}; breaking simplices not smaller "
@@ -542,8 +542,8 @@ void Growth2d::log_round()
             m_rs.t_passes);
     }
     {
-        // A claim writes only simplices not in O (claim(), lk_after()), so this stays 0.
-        if (m_in_two_bands > 0) {
+        // A claim writes only simplices not in O (claim(), state_after()), so this stays 0.
+        if (m_claimed_twice > 0) {
             std::array<size_t, 3> n{{0, 0, 0}};
             for (const Tuple& t : m_mesh.get_vertices()) n[0] += inO_v(t.vid(m_mesh));
             for (const auto& [a, b] : all_edges()) n[1] += inO_e(a, b);
@@ -555,19 +555,19 @@ void Growth2d::log_round()
                 n[0],
                 n[1],
                 n[2],
-                m_in_two_bands);
+                m_claimed_twice);
         }
     }
 }
 
 void Growth2d::log_end()
 {
-    // Task GD2D, log only: the run's sums and the end state
+    // Log only: the run's sums and the end state
     logger().info(
         "\t[grow] GD2D run: Rule 1 (purity): take candidates dropped, edges {}, vertices {}; "
         "removed by give-ups, edges 0, vertices 0",
-        m_run_st.gd_drop_e,
-        m_run_st.gd_drop_v);
+        m_run_st.purity_drop_e,
+        m_run_st.purity_drop_v);
     // Rule 1 (purity) at the end: label-2 edges and vertices that are a face of no label-2
     // triangle. The front: the edges of O with a triangle not in O at them or on dOmega, as the
     // outside of the domain is forbidden. It is a 1-manifold when every vertex has 0 or 2 front
@@ -598,14 +598,14 @@ void Growth2d::log_end()
             anyO = anyO || inO_f(f);
         }
         if (m_mesh.m_vertex_extra[v].label == 2 && !by2) ++imp_v;
-        const GdLink lk = gd_link(v);
+        const Link lk = link_of(v);
         const size_t d = fdeg.count(v) ? fdeg[v] : 0;
         nm_v += d != 0 && d != 2;
         if (!anyO) continue;
-        std::set<GdE> D;
+        std::set<LinkEdge> D;
         for (const auto& [f, e] : lk)
             if (inO_f(f)) D.insert(e);
-        if (!gd_arc(D, gd_circle(lk))) ++arc_bad;
+        if (!arc_test(D, closed_link(lk))) ++arc_bad;
     }
     logger().info(
         "\t[grow] GD2D end: label-2 edges a face of no label-2 triangle {}, label-2 vertices "
@@ -615,27 +615,26 @@ void Growth2d::log_end()
         imp_v,
         nm_v,
         arc_bad);
-    { // Task LINKS2D, log only: the run's sums and the manifold rule (links) at the end
+    { // Log only: the run's sums and the manifold rule at the end
         for (size_t j = 0; j < 2; ++j)
             logger().info(
                 "\t[grow] LINKS run {}: tested {}, made {}, refused: by the manifold rule (links) "
                 "at s {}, at another vertex only {}, by the meeting set only {}",
                 j == 0 ? "claims" : "give-ups",
-                m_run_st.lk_op[j][0],
-                m_run_st.lk_op[j][1],
-                m_run_st.lk_op[j][2],
-                m_run_st.lk_op[j][3],
-                m_run_st.lk_op[j][4]);
+                m_run_st.refusals[j][0],
+                m_run_st.refusals[j][1],
+                m_run_st.refusals[j][2],
+                m_run_st.refusals[j][3],
+                m_run_st.refusals[j][4]);
         size_t r2_bad = 0;
         for (const Tuple& tv : m_mesh.get_vertices())
-            r2_bad += inO_v(tv.vid(m_mesh)) && !lk_rule2(LkState(), tv.vid(m_mesh));
+            r2_bad += inO_v(tv.vid(m_mesh)) && !links_ok(LabelState(), tv.vid(m_mesh));
         logger().info(
             "\t[grow] LINKS end: vertices of O where the manifold rule (links) fails: {}",
             r2_bad);
-        // Where O touches itself at the end (main.tex, sec:onedim, Touches): Lk_{O_k}(x) non-empty
-        // and neither an arc nor the circle. A forbidden simplex in St(x): x, an edge or a triangle
-        // at x that a tagged object forbids to x's band. And the vertices of I_{<k} whose closed
-        // star is not wholly in O; an allowed triangle left out there must be smaller than l_k.
+        // Where O touches itself at the end: Lk_O(x) not empty and neither an arc nor the circle; a
+        // simplex at x that a tag forbids; and the vertices of I_{<k} whose closed star is not
+        // wholly in O (an allowed triangle left out there must be smaller than l).
         const auto forb_in_star = [&](const size_t x) {
             bool r = !allowed_vertex(x);
             for (const size_t y : link(x)) r = r || !allowed_edge(x, y);
@@ -668,7 +667,7 @@ void Growth2d::log_end()
                     open_forb += forb_in_star(x);
                 }
             }
-            if (lk_shape(LkState(), x) != 2) continue;
+            if (link_shape(LabelState(), x) != 2) continue;
             const bool forb = forb_in_star(x);
             ++n_touch;
             touch_low += low;

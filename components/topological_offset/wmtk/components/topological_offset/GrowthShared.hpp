@@ -13,10 +13,9 @@
 
 namespace wmtk::components::topological_offset {
 
-// 12-16 night, exact: a hash of a simplex's sorted vertices, for the feature memo and the
-// band maps of t_ops_grow(), which are read by find, written by emplace or [] and erased, never
-// walked in order, so a hashed map answers every read as the ordered one did. MEASURED (macOS
-// sample, n37 wall, round 1 R3b): 44% of the pass in the ordered maps' lookups.
+// A hash of a simplex's sorted vertices, for the feature memo and the other maps that are read by
+// find, written by emplace or [] and erased, never walked in order, so a hashed map answers every
+// read as an ordered one would. Why: the ordered maps' lookups were 44 % of a collapse pass.
 struct SimplexHash
 {
     static uint64_t mix(uint64_t x)
@@ -36,9 +35,8 @@ struct SimplexHash
     size_t operator()(const size_t v) const { return size_t(mix(uint64_t(v))); }
 };
 
-// "The loop takes the vertices of Q1, and those of Q2, by the smallest f first, compared exactly
-// through f^2, which is rational at a vertex, then by the vertex index" (main.tex,
-// Implementation).
+// Q1 and Q2 take the smallest f first, compared exactly through f^2 (rational at a vertex), then
+// the vertex id.
 using Key = std::pair<Rational, size_t>; // (f^2, index)
 struct QueueOrder
 {

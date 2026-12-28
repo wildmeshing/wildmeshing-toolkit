@@ -15,7 +15,7 @@ namespace {
 
 // Log only: the closest point of a triangle to p (Ericson, Real-Time Collision Detection, 5.1.5),
 // for the distance of a fold edge to the forbidden simplices.
-Eigen::Vector3d nf_closest_tri(
+Eigen::Vector3d closest_on_triangle(
     const Eigen::Vector3d& p,
     const Eigen::Vector3d& a,
     const Eigen::Vector3d& b,
@@ -46,16 +46,22 @@ Eigen::Vector3d nf_closest_tri(
 
 namespace wmtk::components::topological_offset {
 
-void Growth3d::od_ev(const std::string& queue, const size_t op, const long s, const char* what)
+void Growth3d::dump_operation(
+    const std::string& queue,
+    const size_t op,
+    const long s,
+    const char* what)
 {
-    if (!m_od_o.is_open()) return;
-    std::string b = fmt::format("F {} {} {} {} {}\n", m_od_round, queue, op, s, what) + m_od_cuts;
-    m_od_cuts.clear();
-    std::vector<char> seen(m_od_t.size(), 0);
+    if (!m_dump.is_open()) return;
+    std::string b =
+        fmt::format("F {} {} {} {} {}\n", m_dump_round, queue, op, s, what) + m_dump_cuts;
+    m_dump_cuts.clear();
+    std::vector<char> seen(m_dump_cells.size(), 0);
     std::set<size_t> vs;
     for (const size_t t : all_tids()) {
         const auto q = m_mesh.oriented_tet_vids(t);
-        if (t >= m_od_t.size()) m_od_t.resize(t + 1, {{0, 0, 0, 0, -1}}), seen.resize(t + 1, 0);
+        if (t >= m_dump_cells.size())
+            m_dump_cells.resize(t + 1, {{0, 0, 0, 0, -1}}), seen.resize(t + 1, 0);
         seen[t] = 1;
         const std::array<long, 5> x{
             {long(q[0]),
@@ -64,20 +70,22 @@ void Growth3d::od_ev(const std::string& queue, const size_t op, const long s, co
              long(q[3]),
              long(m_mesh.m_tet_attribute[t].label)}};
         for (const size_t v : q) {
-            if (v >= m_od_v.size()) m_od_v.resize(v + 1, {{1e300, 1e300, 1e300}});
+            if (v >= m_dump_vertices.size()) m_dump_vertices.resize(v + 1, {{1e300, 1e300, 1e300}});
             const Vector3d& p = P(v);
-            if (m_od_v[v][0] != p.x() || m_od_v[v][1] != p.y() || m_od_v[v][2] != p.z())
+            if (m_dump_vertices[v][0] != p.x() || m_dump_vertices[v][1] != p.y() ||
+                m_dump_vertices[v][2] != p.z())
                 vs.insert(v);
         }
-        if (m_od_t[t] == x) continue;
-        m_od_t[t] = x;
+        if (m_dump_cells[t] == x) continue;
+        m_dump_cells[t] = x;
         b += fmt::format("+ {} {} {} {} {} {}\n", t, x[0], x[1], x[2], x[3], x[4]);
     }
-    for (size_t t = 0; t < m_od_t.size(); ++t)
-        if (!seen[t] && m_od_t[t][4] >= 0) m_od_t[t][4] = -1, b += fmt::format("- {}\n", t);
+    for (size_t t = 0; t < m_dump_cells.size(); ++t)
+        if (!seen[t] && m_dump_cells[t][4] >= 0)
+            m_dump_cells[t][4] = -1, b += fmt::format("- {}\n", t);
     for (const size_t v : vs) {
         const Vector3d& p = P(v);
-        m_od_v[v] = {{p.x(), p.y(), p.z()}};
+        m_dump_vertices[v] = {{p.x(), p.y(), p.z()}};
         b += fmt::format(
             "V {} {:.17g} {:.17g} {:.17g} {:.9g}\n",
             v,
@@ -86,14 +94,14 @@ void Growth3d::od_ev(const std::string& queue, const size_t op, const long s, co
             p.z(),
             (std::sqrt(f2(v).to_double()) - m_delta) / m_tol);
     }
-    if (m_kc_on || m_kc_buf) {
-        m_kc_dump += b;
+    if (m_trial_on || m_dump_to_trial) {
+        m_trial_dump += b;
         return;
     }
-    m_od_o << b;
+    m_dump << b;
 }
 
-// The shortest edge in units of l_k: of O, and with an end in O. As 2D's.
+// The shortest edge in units of l: of O, and with an end in O. As 2D's.
 std::pair<double, double> Growth3d::shortest_edges()
 {
     double of_o = std::numeric_limits<double>::infinity(), at_o = of_o;
@@ -436,7 +444,7 @@ std::string Growth3d::remesh_state()
         open);
 }
 
-void Growth3d::nf_tally(const size_t rnd, const char* when, const bool at_growth)
+void Growth3d::log_folds(const size_t rnd, const char* when, const bool at_growth)
 {
     std::vector<std::array<size_t, 3>> ff;
     const size_t nfold = m_mesh.count_folds(&ff, true).folds;
@@ -469,14 +477,14 @@ void Growth3d::nf_tally(const size_t rnd, const char* when, const bool at_growth
         const Eigen::Vector3d q = 0.5 * (X(e[0]) + X(e[1]));
         double d = std::numeric_limits<double>::infinity();
         for (const auto& f : ftri)
-            d = std::min(d, (nf_closest_tri(q, X(f[0]), X(f[1]), X(f[2])) - q).norm());
+            d = std::min(d, (closest_on_triangle(q, X(f[0]), X(f[1]), X(f[2])) - q).norm());
         for (const E2& g : fseg)
-            d = std::min(d, (nf_closest_tri(q, X(g[0]), X(g[1]), X(g[1])) - q).norm());
+            d = std::min(d, (closest_on_triangle(q, X(g[0]), X(g[1]), X(g[1])) - q).norm());
         for (const size_t v : fpt) d = std::min(d, (X(v) - q).norm());
         far += d > 2 * m_l_term;
-        fresh += !m_nf_growth_folds.count(e);
+        fresh += !m_folds_after_growth.count(e);
     }
-    if (at_growth) m_nf_growth_folds = std::set<E2>(fe.begin(), fe.end());
+    if (at_growth) m_folds_after_growth = std::set<E2>(fe.begin(), fe.end());
     size_t nfront = 0, nin = 0, nfail = 0;
     std::string fail_list;
     for (const Tuple& t : m_mesh.get_vertices()) {
@@ -484,8 +492,8 @@ void Growth3d::nf_tally(const size_t rnd, const char* when, const bool at_growth
         if (!on_front(v)) continue;
         ++nfront;
         nin += vf(v).side == grow_exact::Side::Inside;
-        const bool by = beyond(v) && !held_i(v);
-        const bool gd = !by && !held_i(v) && breaks_c(v);
+        const bool by = beyond(v) && !fixed_input_vertex(v);
+        const bool gd = !by && !fixed_input_vertex(v) && breaks_c(v);
         if (by || gd) {
             ++nfail;
             if (fail_list.size() < 600)
@@ -519,9 +527,8 @@ void Growth3d::log_round()
 {
     const size_t forbidden_now = forbidden_in_O();
     m_forbidden_max = std::max(m_forbidden_max, forbidden_now);
-    // The topology of O and I (topo_str()) is not in the round's line: it only feeds the log,
-    // and computed in every round it took 8 to 11 % of a run (MEASURED, vertex convergence:
-    // screw15_out, v05_input1_out, r2_sphere_convex_a). It is logged once, at the start.
+    // The topology of O and I (topo_str()) is logged once, at the start, not each round. Why: it
+    // feeds the log only, and each round it took 8 to 11 % of a run.
     logger().info(
         "\t[grow] round {}: {} front vertices in {} batches; takes: {} claimed ({} simplices), "
         "{} nothing to take; {} gap cuts, splits of edges {}; breaking simplices not smaller "
@@ -547,23 +554,23 @@ void Growth3d::log_round()
         elapsed() - m_t_round,
         elapsed());
     {
-        // SCRATCH 12-19 night, measurement only: where the round's time goes.
-        const double r3_steps = m_rs.t_a + m_rs.t_b + m_rs.t_c + m_rs.t_smooth;
+        // Log only: where the round's time goes.
+        const double pass_time = m_rs.t_a + m_rs.t_b + m_rs.t_c + m_rs.t_smooth;
         logger().info(
             "\t[grow] round {} time (s): growth {:.3f} (R1 search 0.000, R2 search 0.000, "
             "crease 0.000, c(t) integrals 0.000, face hold 0.000, rest {:.3f}); exit check "
             "{:.3f}; R3 {:.3f} (split {:.3f}, collapse {:.3f}, quality step 0.000, swap "
             "{:.3f}, smooth {:.3f}, rest {:.3f}); round {:.3f}; tets at the end {}",
             m_round,
-            m_tl_grow,
-            m_tl_grow,
-            m_tl_exit,
+            m_time_grow,
+            m_time_grow,
+            m_time_exit,
             m_t_r3,
             m_rs.t_a,
             m_rs.t_b,
             m_rs.t_c,
             m_rs.t_smooth,
-            m_t_r3 - r3_steps,
+            m_t_r3 - pass_time,
             elapsed() - m_t_round,
             m_mesh.get_tets().size());
     }
@@ -645,7 +652,7 @@ void Growth3d::log_round()
     }
     {
         // A claim writes only simplices not in O, so this stays 0.
-        if (m_in_two_bands > 0) {
+        if (m_claimed_twice > 0) {
             std::array<size_t, 4> n{{0, 0, 0, 0}};
             for (const Tuple& t : m_mesh.get_vertices()) n[0] += inO_v(t.vid(m_mesh));
             for (const auto& [a, b] : all_edges()) n[1] += inO_e(a, b);
@@ -659,13 +666,13 @@ void Growth3d::log_round()
                 n[1],
                 n[2],
                 n[3],
-                m_in_two_bands);
+                m_claimed_twice);
         }
     }
 }
 
-// The count at the end: vertices un-rounded, and
-// tets inverted in double positions (what the output holds).
+// The count at the end: vertices un-rounded, and tets inverted in double positions (what the output
+// holds).
 void Growth3d::log_end()
 {
     {
@@ -678,10 +685,9 @@ void Growth3d::log_end()
             unr,
             dinv);
     }
-    // Log only: where O touches itself at the end (main.tex, sec:onedim, Touches): Lk_{O_k}(x) not
-    // empty and neither a 2-ball nor a 2-sphere; by the manifold rule only at vertices of I_{<k}. A
-    // forbidden simplex in the star of x: x, an edge, a face or a tet at x that a tag forbids to
-    // x's band. And whether each vertex of I_{<k} has its whole star in O.
+    // Log only: where O touches itself at the end: Lk_O(x) not empty and neither a 2-ball nor a
+    // 2-sphere (by the manifold rule only at vertices of I_{<k}); a simplex at x that a tag
+    // forbids; and whether each vertex of I_{<k} has its whole star in O.
     {
         const auto forb_in_star = [&](const size_t x) {
             bool r = !allowed_vertex(x);
@@ -695,7 +701,7 @@ void Growth3d::log_end()
         for (const Tuple& tv : m_mesh.get_vertices()) {
             const size_t x = tv.vid(m_mesh);
             if (!inO_v(x)) continue;
-            const bool low = lk_low_v(x);
+            const bool low = low_v(x);
             if (low) {
                 ++n_low;
                 bool whole = true, left = false; // left: an allowed tet at x not in O
@@ -707,7 +713,7 @@ void Growth3d::log_end()
                 open_forb += !whole && forb_in_star(x);
                 open_allowed += left;
             }
-            if (lk_shape(x, LkOver{}) != 2) continue;
+            if (link_shape(x, LabelState{}) != 2) continue;
             const bool forb = forb_in_star(x);
             ++n_touch;
             touch_low += low;
@@ -738,8 +744,8 @@ void Growth3d::log_end()
         logger().info(
             "\t[grow] LINKS run: refused by the manifold rule (links) at an edge with both ends in "
             "I_{{<k}}: claims {}, give-ups {}",
-            m_lk_edge_n[0],
-            m_lk_edge_n[1]);
+            m_refused_at_edge[0],
+            m_refused_at_edge[1]);
     }
     const auto [short_o, short_at_o] = shortest_edges();
     logger().info(

@@ -467,7 +467,7 @@ struct Parameters : public wmtk::OptimizerParameters
             }
             const std::string type = pair.size() == 3 ? pair[2].get<std::string>() : "through";
             // "forbid" (12-13, EXPERIMENTAL_t_ops_grow): [output tag, tracked feature name,
-            // "forbid"]; TOpsGrow2d.cpp reads it.
+            // "forbid"]; Growth2d reads it.
             if (type != "through" && type != "weld" && type != "forbid") {
                 log_and_throw_error(
                     "EXPERIMENTAL_t_ops_allow_contact: contact type '{}' is not 'through', "

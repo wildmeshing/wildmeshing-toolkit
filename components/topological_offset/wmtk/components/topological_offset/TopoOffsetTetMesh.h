@@ -232,7 +232,7 @@ public:
     /// Set by hold_curves_and_points(): the engine's feature tags hold the edge tags, and its
     /// anchors the input points.
     bool m_edge_tags_held = false;
-    /// The tracked features (EXPERIMENTAL_t_ops_grow; TOpsGrow3d.cpp), 2D's
+    /// The tracked features (EXPERIMENTAL_t_ops_grow; Growth3d), 2D's
     /// (TopoOffsetTriMesh::TrackedFeatures) one dimension up. A region = the tets of one tag set;
     /// a face is tracked if it carries a face tag or its two sides differ (tets of unlike tag sets,
     /// or a tet and the outside of the mesh), and a surface = the tracked faces with the same sides
@@ -3546,8 +3546,8 @@ public:
     //// overriden splits/invariants
 
     /**
-     * EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): the 3D twin of TopoOffsetTriMesh::t_ops_grow()
-     * (TOpsGrow2d.cpp at 135b33f27b), the growth loop of
+     * EXPERIMENTAL_t_ops_grow (Growth3d): the 3D twin of TopoOffsetTriMesh::t_ops_grow()
+     * (Growth2d), the growth loop of
      * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md one dimension up. Membership in O
      * is per simplex: the vertex, edge, face and tet labels (1 on I, 2 on the rest of O, 0 off
      * O), which every split carries to the pieces of the simplex it splits. As 2D's: takes at the
@@ -3558,7 +3558,7 @@ public:
      */
     void t_ops_grow();
     friend class Growth3d;
-    /// Set by the grow loop around its smoothing pass (R3d, TOpsGrow3d.cpp), false elsewhere. The
+    /// Set by the grow loop around its smoothing pass (R3d, Growth3d), false elsewhere. The
     /// collapse hooks then keep the bookkeeping alone, and swap_before_surface() refuses every
     /// flip of a tracked surface (Optimize3d.cpp). As 2D's.
     bool m_t_ops = false;
@@ -3572,7 +3572,7 @@ public:
         size_t new_vertex = size_t(-1);
     };
     wmtk::threading::enumerable_thread_specific<TSplitPlacement> m_t_split;
-    /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): set around its remeshing
+    /// EXPERIMENTAL_t_ops_grow (Growth3d): set around its remeshing
     /// operations, null elsewhere. invariants() asks it last, with the tets the operation made, on
     /// the mesh as the operation left it; false refuses the operation, which the engine rolls back
     /// (connectivity and the attribute groups, labels included). As 2D's.
@@ -3581,19 +3581,19 @@ public:
     /// direction in which the distance to the input grows at x, into that of the forbidden set's
     /// term where this one is the larger (TOpsGrowExact.hpp, add_forbidden()).
     std::function<void(const Vector3d&, Vector3d&)> m_t_ops_grow_toward_forbidden;
-    /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): the grow loop's
+    /// EXPERIMENTAL_t_ops_grow (Growth3d): the grow loop's
     /// own collapse rules on the engine's collapse (v1 removed onto v2), null elsewhere.
     /// collapse_edge_before() asks the first (O's faces at v1, the level set, O's order) after the
     /// base's rules, and the second (O's link condition) last, after the link condition with the
     /// features. False refuses; the loop counts its
     /// own refusals.
     std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
-    /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): the grow loop's own
+    /// EXPERIMENTAL_t_ops_grow (Growth3d): the grow loop's own
     /// swap rules on the engine's swap, null elsewhere: asked first in swap_before_interior()
     /// (surface false) and in swap_before_surface() (true) with the ring's tets. False refuses;
     /// the loop counts its own refusals.
     std::function<bool(const std::vector<size_t>&, bool)> m_t_ops_grow_swap_hook;
-    /// EXPERIMENTAL_t_ops_grow, its smoothing pass (R3d, TOpsGrow3d.cpp): set
+    /// EXPERIMENTAL_t_ops_grow, its smoothing pass (R3d, Growth3d): set
     /// around the pass, null elsewhere. In place of the loop's cell-label sides (t_ops_side()),
     /// which do not see O's two-, one- and zero-dimensional parts: how vertex vid moves (0
     /// frozen, 1 the engine's move), read by smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
@@ -3603,12 +3603,12 @@ public:
     /// x0 + 2^-k (y - x0), k < project_line_search_steps, each under the engine's tests and the
     /// grow check, as 2D's grow smoothing does (Optimize2d.cpp). The flag m_t_ops_grow_checked
     /// says the check already passed on the mesh as it stands.
-    /// EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): every tracked face is held (face_is_held(),
+    /// EXPERIMENTAL_t_ops_grow (Growth3d): every tracked face is held (face_is_held(),
     /// surface_envelope_for_face()), the live offset surface included.
     bool m_t_ops_grow_hold_tracked = false;
     bool m_t_ops_grow_checked = false;
     std::function<bool(size_t, const Vector3d&)> m_t_ops_grow_side_ok;
-    /// EXPERIMENTAL_t_ops_grow, its length collapses (R3b, TOpsGrow3d.cpp):
+    /// EXPERIMENTAL_t_ops_grow, its length collapses (R3b, Growth3d):
     /// set around each substructure_link_condition() it asks, null elsewhere. The substructure the
     /// condition reads in place of the tracked faces: m_t_ops_grow_sub(2, f) is 1 if face f
     /// (sorted vertices) is in it, else 0; m_t_ops_grow_sub(1, {a, b, -}) the order of edge (a, b)
@@ -3616,7 +3616,7 @@ public:
     /// substructure, 1 on a surface of it, 2 on a curve of it, 3 a point of it). Read by
     /// face_is_on_surface(), substructure_order_of_edge(), substructure_order_of_vertex() and
     /// substructure_feature_neighbors() (the edges of order 2). 3D only: 2D's grow loop runs its
-    /// own link condition on edges (TOpsGrow2d.cpp, sub_link_ok()), and the 3D condition with its
+    /// own link condition on edges (Growth2d, sub_link_ok()), and the 3D condition with its
     /// dummy-vertex cones is the engine's (TetMesh::substructure_link_condition()), called, not
     /// copied.
     std::function<size_t(int, const std::array<size_t, 3>&)> m_t_ops_grow_sub;

@@ -13,14 +13,10 @@
 
 namespace wmtk::components::topological_offset {
 
-// R3 runs on the engine's passes under the engine's rules for the tracked features (the
-// tubes, the point ball), with the loop's own rules (O, the level set, (C)) as the passes'
-// hooks, as 3D's (TOpsGrow3d.cpp, which says what measured each in 3D); each rule below says
-// what measured it in 2D (the 65 2D cases at max_rounds 100, each rule on the ones before it).
-// 2D has no counterpart of 3D's hold of every tracked face: MEASURED, at no R3 phase a tracked
-// edge with no envelope in the loop or outside its labels' envelopes (up to 1111 tracked
-// edges a case): a region edge the front lies along keeps its class and its tubes
-// (surface_envelope_for_edge()). Nor of 3D's surface flip (2D swaps no tracked edge).
+// The remeshing runs the engine's passes under its rules for the tracked features (tubes, point
+// ball), with the loop's own rules (O, the level set, (C)) as hooks, as 3D's; 2D swaps no tracked
+// edge, and a region edge under the front keeps its tubes.
+
 // A triangle's AMIPS (2 when equilateral), MAX_ENERGY when flat or inverted in doubles.
 double Growth2d::amips_q(const std::array<size_t, 3>& vs)
 {
@@ -34,11 +30,9 @@ double Growth2d::sizing(const size_t a, const size_t b)
                   m_mesh.m_vertex_attribute[b].m_sizing_scalar);
 }
 
-// The edges of the tracked curves (the envelope check, below), and R3's substructure for O and
-// for I ("the substructure of I, defined as that of O with I in place of O", main.tex,
-// Implementation): the edges of the complex in at most one of its triangles (its boundary, the
-// domain wall included, and its one-dimensional parts). of_i: I, the label 1, else O, any
-// label.
+// The edges of the tracked curves (the envelope check), and the substructure of O, and of I with
+// I in place of O (of_i: label 1, else any label): the edges of the complex in at most one of its
+// triangles (its boundary, the domain wall included, and its one-dimensional part).
 bool Growth2d::curve_e(const size_t a, const size_t b)
 {
     return m_tfs.dims[size_t(feature_e(a, b))] == 1;
@@ -58,14 +52,11 @@ bool Growth2d::sub_edge(const bool of_i, const size_t a, const size_t b)
     return n <= 1;
 }
 
-// The engine's substructure link condition (TriMesh::substructure_link_condition(), after
-// Vivodtzev et al.) with the substructure given by in_sub(x, y) on edges. The engine's own
-// reads its tracked edges (edge_is_on_surface(): the stored tracking of the input
-// partition), which are neither the tracked curves (the domain wall, an edge with
-// one triangle, is a curve here and is untracked there) nor O. For the collapse of (u, v):
-// refused if the edge is in the substructure less than both ends are (order: 0 on no edge of
-// it, 1 on two, 2 otherwise); else it needs Lk(u) ∩ Lk(v) = Lk(u, v) in the mesh coned at a
-// dummy vertex w over the substructure, and Lk(u) ∩ Lk(v) empty in the substructure.
+// The engine's substructure link condition (TriMesh::substructure_link_condition()) with the
+// substructure given by in_sub(x, y) on edges, not the engine's tracked edges. For the collapse
+// of (u, v): refused if the edge is in the substructure less than both ends are (order: 0 on no
+// edge of it, 1 on two, 2 otherwise); else Lk(u) ∩ Lk(v) = Lk(u, v) in the mesh coned at a dummy
+// vertex over the substructure, and Lk(u) ∩ Lk(v) empty in the substructure.
 template <class InSub>
 bool Growth2d::sub_link_ok(const size_t u, const size_t v, const InSub& in_sub)
 {
@@ -93,24 +84,24 @@ bool Growth2d::sub_link_ok(const size_t u, const size_t v, const InSub& in_sub)
         }
         return ekey(e[0], e[1]);
     };
-    std::set<std::array<size_t, 2>> lk_u;
-    for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(u)) lk_u.insert(opposite(f, u));
+    std::set<std::array<size_t, 2>> link_u;
+    for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(u)) link_u.insert(opposite(f, u));
     for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(v)) {
-        if (lk_u.count(opposite(f, v))) return false;
+        if (link_u.count(opposite(f, v))) return false;
     }
     // The link vertices: w is in both links iff both ends are on the substructure, and in
     // Lk(u, v) iff the edge is in it.
     if (!nu.empty() && !nv.empty() && eo == 0) return false;
     const std::vector<size_t> lu = link(u), lv = link(v);
-    std::vector<size_t> common, lk_e;
+    std::vector<size_t> common, link_ends;
     std::set_intersection(lu.begin(), lu.end(), lv.begin(), lv.end(), std::back_inserter(common));
     for (const size_t f : m_mesh.get_incident_fids_for_edge(u, v)) {
         for (const size_t x : m_mesh.oriented_tri_vids(f)) {
-            if (x != u && x != v) lk_e.push_back(x);
+            if (x != u && x != v) link_ends.push_back(x);
         }
     }
-    std::sort(lk_e.begin(), lk_e.end());
-    return common == lk_e;
+    std::sort(link_ends.begin(), link_ends.end());
+    return common == link_ends;
 }
 
 // A simplex made of two (a collapse's merged vertex or edge) is in I if either was, else in O
@@ -126,28 +117,15 @@ int Growth2d::merge_label(const int x, const int y)
 void Growth2d::set_remesh_hooks()
 {
     RemeshStats* hook_rs = nullptr;
-    // The rules above run inside the engine's collapse, through its application hooks
-    // (m_t_ops_grow_collapse_vertex: the first of the component's rules in collapse_edge_before(),
-    // after the base's; it starts with the test for a new triangle flat, amips_q() >= MAX_ENERGY,
-    // which the engine's AMIPS rule admits where a is un-rounded; m_t_ops_grow_collapse_last: O's
-    // and I's link conditions, last in collapse_edge_before()), counting into hook_rs. The vertex
-    // hook also sets the collapse's label writes (r3_fixup, collapse_fixup()), which 2D's
-    // operations do not carry, from a and b. The hooks keep state and the engine screens with dry
-    // runs only in its parallel passes: the loop runs at num_threads 0 only (thrown where it
-    // starts). Each rule only reads the mesh, so where it runs decides only which guard counts a
-    // refusal. As 3D's. MEASURED: outputs byte-identical to the same rules ahead of the engine's
-    // call in all 65.
-    //
-    // The front moves in the remeshing only under the rule on the front (front_collapse_ok(),
-    // above): a collapse that removes a front vertex (on_front(), the exit test's) is admitted
-    // only by it; a swap neither removes nor makes a front edge (the swap hook); splits as
-    // before, so a split of a front edge adds a front vertex. A collapse a -> b with a off the
-    // front, onto any b, changes no front edge and moves no vertex. The Growth phase is not
-    // restricted. As 3D's.
+    // The rules above run inside the engine's collapse through its hooks
+    // (m_t_ops_grow_collapse_vertex first, with the flat-triangle test, amips_q() >= MAX_ENERGY;
+    // m_t_ops_grow_collapse_last: the link conditions), counting into hook_rs; the vertex hook sets
+    // the label writes (label_fixup). The hooks keep state: the loop runs at num_threads 0 only. A
+    // front vertex is removed only under the rule on the front; a swap removes no front edge.
     m_mesh.m_t_ops_grow_collapse_vertex = [&](const size_t a, const size_t b) {
         if (m_hook_rs == nullptr) return true;
         m_c_pending = false;
-        m_r3_removed.clear();
+        m_removed_cells.clear();
         for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(a)) {
             std::array<size_t, 3> ws = m_mesh.oriented_tri_vids(f);
             if (std::find(ws.begin(), ws.end(), b) != ws.end()) continue;
@@ -165,16 +143,16 @@ void Growth2d::set_remesh_hooks()
               (!on_front(a) || front_collapse_ok(a, b, *m_hook_rs)));
         if (!m_hook_refused) collapse_fixup(a, b); // the label writes, for the (C) check
         if (!m_hook_refused) { // the feature memo's entries it makes untrue, for the (C) check
-            m_r3_images.clear();
+            m_collapse_images.clear();
             for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(a)) {
-                m_r3_removed.push_back(fkey(f));
-                std::array<size_t, 3> t = m_r3_removed.back();
+                m_removed_cells.push_back(fkey(f));
+                std::array<size_t, 3> t = m_removed_cells.back();
                 if (std::find(t.begin(), t.end(), b) != t.end()) continue;
                 for (size_t& w : t) {
                     if (w == a) w = b;
                 }
                 std::sort(t.begin(), t.end());
-                m_r3_images.push_back(t);
+                m_collapse_images.push_back(t);
             }
             m_c_pending = true;
         }
@@ -192,17 +170,14 @@ void Growth2d::set_remesh_hooks()
         const auto opps = t.switch_faces(m_mesh);
         if (opps.size() != 1) return true; // the engine's (TriMesh::swap_edge())
         const size_t v1 = t.vid(m_mesh), v2 = t.switch_vertex(m_mesh).vid(m_mesh);
-        // An edge of O's boundary or one-dimensional part (sub_edge()) is exactly a front edge (an
-        // edge of O in a triangle not in O, or on dOmega: exit_front()'s), so no swap removes a
-        // front edge (m_t_ops_grow_collapse_vertex). A swap makes no front edge: its two triangles
-        // have one label, which the new edge takes (fx_made), and the rim edges keep their
-        // triangles' labels. MEASURED (remesh_minimal, 407 remeshings of 18 runs, 2D and 3D, the
-        // front fixed in the remeshing): no swap made a front simplex.
+        // An edge of O's boundary or one-dimensional part (sub_edge()) is exactly a front edge, so
+        // no swap removes one; and a swap makes none: its two triangles have one label, which the
+        // new edge takes (fx_made), and the rim edges keep their triangles' labels.
         if (sub_edge(false, v1, v2)) {
             ++m_swap_hook_rs->s_o;
             return false;
         }
-        // "A swap removes no simplex of the substructure of I" (main.tex, Implementation).
+        // A swap removes no simplex of the substructure of I.
         if (sub_edge(true, v1, v2)) {
             ++m_swap_hook_rs->s_i;
             return false;
@@ -237,7 +212,7 @@ void Growth2d::set_remesh_hooks()
         m_fx_made = EdgeExtra2d();
         m_fx_made.label = m_mesh.m_face_extra[g1].label;
         m_fx_cd = {{v3, v4}};
-        m_r3_fixup = [&]() {
+        m_label_fixup = [&]() {
             for (const auto& [xy, x] : m_fx_rim) m_mesh.m_edge_extra[eid_of(xy[0], xy[1])] = x;
             m_mesh.m_edge_extra[eid_of(m_fx_cd[0], m_fx_cd[1])] = m_fx_made;
         };
@@ -256,86 +231,82 @@ void Growth2d::memo_forget(const std::vector<std::array<size_t, 3>>& ts)
     }
 }
 
-void Growth2d::r3_begin()
+void Growth2d::remesh_begin()
 {
     std::vector<size_t> all;
     for (const Tuple& t : m_mesh.get_vertices()) all.push_back(t.vid(m_mesh));
-    m_nfr_now = nf_folds(all);
-    m_nfr_refused = 0, m_nfr_start = m_nfr_now.size();
+    m_folds_now = folds_among(all);
+    m_fold_refused = 0, m_folds_at_start = m_folds_now.size();
 
     m_mesh.m_t_ops_grow_check = [&](const std::vector<Tuple>& tris) {
-        if (m_r3_fixup) m_r3_fixup();
-        const bool forget = !m_r3_moves;
-        std::vector<std::array<size_t, 3>> r3_made;
+        if (m_label_fixup) m_label_fixup();
+        const bool forget = !m_smoothing;
+        std::vector<std::array<size_t, 3>> made_now;
         if (forget && !m_c_pending) {
-            for (const Tuple& t : tris) r3_made.push_back(fkey(t.fid(m_mesh)));
+            for (const Tuple& t : tris) made_now.push_back(fkey(t.fid(m_mesh)));
         }
-        const std::vector<std::array<size_t, 3>>& r3_new = m_c_pending ? m_r3_images : r3_made;
+        const std::vector<std::array<size_t, 3>>& made_cells =
+            m_c_pending ? m_collapse_images : made_now;
         if (forget) {
-            memo_forget(m_r3_removed);
-            memo_forget(r3_new);
+            memo_forget(m_removed_cells);
+            memo_forget(made_cells);
         }
-        // Uday 12-17: R3 keeps the take's rule (claimed_forbidden() says it): an operation that
-        // leaves a claimed triangle with a face its band forbids is refused. As 3D's. MEASURED
-        // (log only, dd_c and dd_c_in, checkpoint 8 settings): no R3 operation made one.
+        // The remeshing keeps the operation's rule (claimed_forbidden()): an operation that leaves
+        // a claimed triangle with a face the tags forbid is refused. As 3D's.
         for (const Tuple& t : tris) {
             if (!claimed_forbidden(t.fid(m_mesh))) continue;
-            ++m_r3_forb_refused;
+            ++m_forbidden_refused;
             if (forget) {
-                memo_forget(m_r3_removed);
-                memo_forget(r3_new);
+                memo_forget(m_removed_cells);
+                memo_forget(made_cells);
             }
             return false;
         }
-        // the comment at nfr_on
+        // no new fold (folds_now)
         std::set<size_t> vs;
         for (const Tuple& t : tris)
             for (const size_t v : m_mesh.oriented_tri_vids(t)) vs.insert(v);
-        const std::set<size_t> now = nf_folds(std::vector<size_t>(vs.begin(), vs.end()));
+        const std::set<size_t> now = folds_among(std::vector<size_t>(vs.begin(), vs.end()));
         for (const size_t v : now) {
-            if (m_nfr_now.count(v)) continue;
-            ++m_nfr_refused;
+            if (m_folds_now.count(v)) continue;
+            ++m_fold_refused;
             if (forget) {
-                memo_forget(m_r3_removed);
-                memo_forget(r3_new);
+                memo_forget(m_removed_cells);
+                memo_forget(made_cells);
             }
             return false;
         }
-        for (const size_t v : vs) m_nfr_now.erase(v);
-        m_nfr_now.insert(now.begin(), now.end());
+        for (const size_t v : vs) m_folds_now.erase(v);
+        m_folds_now.insert(now.begin(), now.end());
 
         return true;
     };
 }
 
 // The end of R3: the hook off.
-void Growth2d::r3_end()
+void Growth2d::remesh_end()
 {
     m_mesh.m_t_ops_grow_check = nullptr;
     logger().info(
         "\t[grow] round {} (R3): operations refused for leaving a claimed triangle with a face "
         "its band forbids {}",
         m_round,
-        m_r3_forb_refused);
-    m_r3_forb_refused = 0;
+        m_forbidden_refused);
+    m_forbidden_refused = 0;
     logger().info(
         "\t[grow] round {} (R3) NF_REMESH: fold vertices at the start {}, operations "
         "refused for a new fold {}",
         m_round,
-        m_nfr_start,
-        m_nfr_refused);
+        m_folds_at_start,
+        m_fold_refused);
 }
 
-// R3a, length splits: the engine's pass
-// (split_all_edges()), longest first until no edge has length >= 4/3 l s (split_edge_is_due()),
-// through the engine's split (EdgeSplitMode::Optimization,
-// TriOptimizerMesh::split_edge_before() / _after()), which keeps the stored state R3 reads:
-// the surface flag, the box sides, the tags; the labels and EdgeExtra2d as the marching split
-// leaves them (split_adjust_position()). It brings the engine's containment check on a
-// tracked edge's halves, which throws. Returns the splits. Where 2D differs from 3D: 2D's
-// Optimization branch has no longest-edge wait (TopoOffsetTriMesh::split_edge_before(); the
-// engine's waits in a parallel pass only), so the serial pass's order is the marching one's.
-unsigned long Growth2d::r3a_split()
+// R3a, length splits: the engine's pass (split_all_edges()), longest first until no edge has
+// length >= 4/3 l s, through the engine's split (EdgeSplitMode::Optimization), which keeps the
+// stored state the remeshing reads; the labels and EdgeExtra2d as the marching split leaves them.
+// Its containment check on a tracked edge's halves throws. Returns the splits. Unlike 3D, no
+// longest-edge wait: the serial pass's order is the marching one's.
+unsigned long Growth2d::split_long_edges()
 {
     m_mesh.m_edge_split_mode = EdgeSplitMode::Optimization;
     const size_t before = m_mesh.get_vertices().size();
@@ -345,11 +316,10 @@ unsigned long Growth2d::r3a_split()
 
 bool Growth2d::o_rules_front(const size_t a, const size_t b, RemeshStats& rs)
 {
-    // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
-    // only if it was already a vertex of O with f > delta + tau before the operation, and the
-    // operation did not raise f at it" (main.tex, Implementation). A collapse of (a, b) into b
-    // moves no vertex, and the only vertex whose membership in O it can change is b, which
-    // is in O after it exactly when a or b was before.
+    // The rule on f: after a smoothing move or a collapse, a vertex of O may have f > delta + tau
+    // only if it was a vertex of O with f > delta + tau before and the operation did not raise f
+    // there. A collapse of (a, b) into b moves no vertex, and only b can change membership: it is
+    // in O after exactly when a or b was before.
     if (inO_v(a) && !inO_v(b) && beyond(b)) {
         ++rs.c_join;
         return false;
@@ -369,18 +339,11 @@ bool Growth2d::front_edge(const size_t x, const size_t y)
 // each refusal counted in rs.
 bool Growth2d::rules_sub(const bool of_i, const size_t a, const size_t b, RemeshStats& rs)
 {
-    // The rules on a collapse of (a, b) into b (main.tex, Implementation): it "does not remove
-    // a vertex a of O that lies on no edge of O"; "If a is in the substructure, then (a,b) is
-    // an edge of the substructure, and a curve edge if a lies on one; the curve edges at a are
-    // none, or two that lie in the same number of triangles of the substructure". For d = 2
-    // the substructure of O is its edges in at most one triangle of O and its simplices in no
-    // triangle of O, with their faces; it has no triangle, so all its edges are curve edges
-    // (sub_edge()). "A collapse also satisfies the rules above on a collapse with I in place
-    // of O" (of_i). For O they are read only where a is a front vertex
-    // (m_t_ops_grow_collapse_vertex): a vertex of O off the front is off dOmega with every
-    // edge and triangle at it in O, so it lies on edges of O and on no edge of O's
-    // substructure, and they cannot refuse. The substructure link condition is rules_link().
-    // As 3D's.
+    // The rules on a collapse of (a, b) into b, for O and, with I in place of O, for I (of_i): it
+    // removes no vertex a of O on no edge of O; if a is in the substructure, (a,b) is an edge of
+    // it, and the curve edges at a are none, or two in the same number of its triangles. In 2D the
+    // substructure has no triangle, so all its edges are curve edges (sub_edge()). For O read only
+    // where a is a front vertex: elsewhere they cannot refuse. The link condition is rules_link().
     const auto refuse = [&](size_t& n) {
         ++(of_i ? rs.c_i : n);
         return false;
@@ -501,79 +464,19 @@ void Growth2d::collapse_fixup(const size_t a, const size_t b)
             if (u != a && u != b) m_fx_opp.push_back({u, m_mesh.m_vertex_extra[u].label});
         }
     }
-    m_r3_fixup = [&]() {
+    m_label_fixup = [&]() {
         m_mesh.m_vertex_extra[m_fx_b].label = m_fx_label_b;
         for (const auto& [c, l] : m_fx_opp) m_mesh.m_vertex_extra[c].label = l;
         for (const auto& [y, x] : m_fx_ex) m_mesh.m_edge_extra[eid_of(m_fx_b, y)] = x;
     };
 }
 
-// R3b, length collapses: the engine's collapse pass (collapse_all_edges(true)), as TriWild's
-// loop calls it: the edges shorter than 4/5 l s (collapsing_l2), shortest first, both
-// directions, the new triangles' edges queued again, a refused try retried where the mesh
-// changed. Its rules are TriWild's: m_t_ops off (the component's collapse hooks run their
-// rules, not the bookkeeping alone), TriWild's rules (m_op_rules), limit_collapse_length on
-// (step 9, below), the engine's after-check on the tracked edges; the loop's own
-// rules run as the collapse hooks (above). Face labels and tags keep their slots; the edge
-// labels (EdgeExtra2d, with on_curve, which edge_own_tags_held() reads) and the vertex labels
-// the hooks do not carry or rewrite from the faces are written in its after-check (r3_fixup)
-// from merge_label(), read before it, and (C) is read after them.
-//
-// The AMIPS rule is TriWild's (TriOptimizerMesh::collapse_quality_allowed()), on the stored
-// quality, refreshed where R3b starts (the operations keep it after that; MEASURED, stale
-// where R3 starts in 158616 triangles summed over round 1's starts, 145 over the later
-// rounds', before the split hooks kept it, EdgeSplittingTri.cpp): each new triangle
-// with AMIPS <= max(stop_energy, the worst of a's star before), and no test where a is
-// un-rounded. Why (Uday: "Use TriWild's rule"): MEASURED (runs_12-15/nfbis64/dd_d, round 3,
-// last pass, under "no higher than the worst before"): 3711 edges shorter than 4/5 l s left,
-// almost all in the F-bisection strip along the forbidden curve; 3633 of the 7418 directions
-// passed every other guard and were refused only by the worst AMIPS rising. stop_energy still
-// bounds every triangle a collapse makes. The engine's rule in place of the same bound ahead
-// of its call: MEASURED, outputs byte-identical in all 65, no collapse admitted by the
-// exemption (no vertex is un-rounded).
-//
-// The tracked features are held by the engine's rules, as 3D's: the point ball
-// (collapse_breaks_feature_point()), every tracked edge left at b in the tubes of the
-// boundaries it lies on (the per-tag tubes of build_boundary_envelopes() at load, eps =
-// envelope_size_rel x the bbox diagonal), the collapsing edge in them, a rounded vertex on a
-// tracked edge never onto one off them, the component's class rules
-// (collapse_edge_before()), the box rule (every side of a a side of b, the wall being the
-// box) and the link condition of the curves (the component's unconditional call,
-// TopoOffsetTriMesh::collapse_edge_before(); 2D's collapse runs no classical link condition,
-// and with the box rule the wall's cone has nothing to refuse). Why the curves are held (Uday
-// 12-13: "that region cannot shrink, it has to be held"): MEASURED (runs_12-13/remesh, a
-// curve vertex collapsing along its curve at any angle), the forbidden region R3, a closed
-// curve with no point, lost 4.8% to 61% of its area, and O grew over part of where it had
-// been; with every curve held exactly (runs_12-13/remesh2) the curve vertices that could not
-// go left worse triangles. The engine's rules in place of the same tests ahead of its call
-// (the box rule, an inverted triangle, an edge left long, the link condition of the curves):
-// MEASURED, outputs byte-identical in all 65; the engine's refusals of R3b's tries, summed
-// over the passes and rounds: an edge left long 106295, the box 4242, any other rule 21834.
-// The engine's tracked-feature rules in place of the order rule (a tracked point never
-// removed; a curve vertex only along a tracked edge): MEASURED, outputs byte-identical in
-// all 65, the engine's rules refusing what the order rule did: the point ball 7442, a on the
-// input complex 8893, a on a region boundary 11757.
-//
-// The engine's pass in place of R3b's own passes (each short edge tried a -> b, then b -> a,
-// passes until one collapses none): MEASURED, all 65 converge; rounds summed 153 -> 162, the
-// largest final worst AMIPS 83.96 -> 96.8, wall time summed 33.9 -> 41.7 s, 60 outputs
-// changed; collapses 60055 -> 60023, in one pass a round (359 passes before). The rounds and
-// the wall time are m6's (3 -> 12 rounds, 5.8 -> 13.7 s): R3 of round 1 leaves 3 triangles
-// above stop_energy (worst 630.3; with R3b's own passes 1, worst 139.2), the children of the
-// quality step's split of edge 2961-2956, made alike in both runs. With R3b's own passes,
-// R3d's move of vertex 2991 takes the first two below stop_energy (to 90.27 and 30.15); with
-// the engine's pass (C) refuses that move: near 2991 the pass collapsed 2817 -> 2220, 2818 ->
-// 2220 and 2821 -> 2991, where R3b's own passes collapsed 2818 -> 2817 and 2821 -> 2223 and
-// kept 2817. In rounds 2 to 10 the quality step splits the triangles above stop_energy, and
-// R3d moves no corner of those it leaves: (C) at 2961 and 2991, the side of the level set at
-// the new vertices, front vertices off the level set frozen; none is left after round 11
-// (worst 96.8). dd_d_in ends at worst 94.71 (66.8). Called once: the pass retries a refused
-// try only where an end of it changed, and some of the rules read further (the link
-// conditions, O's order, (C)), but MEASURED (the pass called again while the last call
-// collapsed an edge): all converge; rounds summed 162 and the largest final worst AMIPS 96.8
-// (m6), as with one call; 41 outputs changed; collapses 60023 -> 60101 in 377 calls (162);
-// wall time summed 41.6 -> 45.8 s; m6 12 rounds, as with one call.
-void Growth2d::r3b_collapse(RemeshStats& rs)
+// R3b, length collapses: the engine's pass (collapse_all_edges(true)) as TriWild calls it, edges
+// shorter than 4/5 l s, under TriWild's rules and limit_collapse_length, the loop's rules as
+// hooks, the labels the hooks do not carry written in the after-check (label_fixup). AMIPS rule:
+// each new triangle <= max(stop_energy, the worst of a's star before); else short edges stayed.
+// The tracked features by the engine's rules (point ball, tubes, box, the curves' link condition).
+void Growth2d::collapse_short_edges(RemeshStats& rs)
 {
     m_hook_rs = &rs;
     const bool t_ops_was = m_mesh.m_t_ops;
@@ -581,14 +484,9 @@ void Growth2d::r3b_collapse(RemeshStats& rs)
     const bool limit_was = m_mesh.m_params.limit_collapse_length;
     m_mesh.m_t_ops = false;
     m_mesh.m_op_rules = OpRules::TriWild;
-    // Step 9 (Uday 12-15 night: "Add TriWild's length limit"; the only path since step 9,
-    // before it env WMTK_GROW_COLLAPSE_LIMIT_LEN=1): the collapses run with TriWild's
-    // limit_collapse_length: the engine refuses a collapse that leaves an edge longer than 4/3
-    // of its target (TriOptimizerMesh::collapse_leaves_long_edge(), the R3a split test's
-    // bound). MEASURED (runs_12-15/lgm/dd_d, TriWild's AMIPS rule, without the limit): edges
-    // >= 4/3 l s after R3a 0 every round, after R3b 110-185 (15-43 under the old AMIPS rule),
-    // split again by the next round's R3a: about 120 splits and 120 collapses a round from
-    // round 3, each such round claiming 1-4 simplices, 4 -> 7 rounds.
+    // The collapses run with TriWild's limit_collapse_length: the engine refuses a collapse that
+    // leaves an edge longer than 4/3 of its target (collapse_leaves_long_edge()). Why: else such
+    // edges were split again by the next round and each round claimed a few more simplices.
     m_mesh.m_params.limit_collapse_length = true;
     const size_t nv0 = m_mesh.get_vertices().size();
     m_mesh.collapse_all_edges(true);
@@ -597,23 +495,19 @@ void Growth2d::r3b_collapse(RemeshStats& rs)
     m_mesh.m_op_rules = rules_was;
     m_mesh.m_params.limit_collapse_length = limit_was;
     m_hook_rs = nullptr;
-    m_r3_fixup = nullptr;
+    m_label_fixup = nullptr;
     m_c_pending = false;
-    m_r3_removed.clear();
+    m_removed_cells.clear();
     for (const auto& [a, b] : all_edges()) {
         const double sr = sizing(a, b), l2 = (P(a) - P(b)).squaredNorm();
         if (l2 < m_mesh.m_params.collapsing_l2 * sr * sr) ++rs.short_left;
     }
 }
 
-// R3c, swaps: the engine's swap pass (swap_all_edges()), as TriWild's loop calls it, on the
-// refreshed stored quality, under TriWild's rules, to convergence, longest first, with the
-// swap hook (above). MEASURED (against R3c's own pass over the edges, longest first): all 65
-// converge; rounds summed 162 -> 160 (dd_c_in and two_points one fewer), the largest final
-// worst AMIPS 96.8 (m6, unchanged), wall time summed 41.5 -> 42.9 s, 62 outputs changed;
-// swaps 8279 -> 9163. The hook runs before the engine's refusal of a tracked edge, so it
-// counts those edges as two tracked features (21155) or as O's.
-void Growth2d::r3c_swap(RemeshStats& rs)
+// R3c, swaps: the engine's swap pass (swap_all_edges()) as TriWild calls it, on the refreshed
+// stored quality under TriWild's rules, to convergence, longest first, with the swap hook. The
+// hook runs before the engine's refusal of a tracked edge, so it counts those as its own.
+void Growth2d::swap_edges(RemeshStats& rs)
 {
     for (const Tuple& f : m_mesh.get_faces()) {
         m_mesh.m_face_attribute[f.fid(m_mesh)].m_quality = m_mesh.get_quality(f);
@@ -624,34 +518,21 @@ void Growth2d::r3c_swap(RemeshStats& rs)
     rs.swaps = m_mesh.swap_all_edges();
     m_mesh.m_op_rules = saved_rules;
     m_swap_hook_rs = nullptr;
-    m_r3_fixup = nullptr;
+    m_label_fixup = nullptr;
 }
 
-// R3d, one smoothing pass (Uday 12-13): the engine's pass (smooth_all_vertices(1)) under
-// TriWild's rules, AMIPS, the stored quality refreshed first (its veto reads it), the frames
-// off, m_t_ops on (the tubes read the tags as stored). The vertex rules read the grow loop's O
-// (on_front(), the labels) through m_t_ops_grow_smooth_role and m_t_ops_grow_side_ok, not
-// face-label sides, which miss O's one- and zero-dimensional parts:
-//  - the domain wall frozen; a tracked point moves inside its anchor's ball; a vertex of a
-//    tracked curve moves by the engine's held move, inside its tube (the per-tag tubes,
-//    eps);
-//  - every other vertex moves as one vertex: the rule on f at a vertex of O (side[v] 1;
-//    main.tex, Implementation), a vertex off O has no such rule; a front vertex moves under
-//    the rule on f at a front vertex and the rule on the front (front_within());
-//  - every move refused if a triangle inverts, by the engine's quality veto, or by the
-//    after-check (invariants(), m_t_ops_grow_check: the forbidden-face rule); a move off the
-//    tracked curves whose full step is refused tries shorter steps. As 3D's.
-// Its moves are not changes for convergence (of R3's changes the exit test reads only the
-// quality). R3 reads the engine's stored state: a vertex's feature dimension is 2 minus its
-// stored order (TriOptimizerMesh::substructure_order_of_vertex(); 3D's 3 minus), and the wall
-// is the box rule's sides (on_bbox_faces; smooth_before() refuses those vertices too). As 3D's.
+// R3d, one smoothing pass: the engine's pass (smooth_all_vertices(1)) under TriWild's rules. The
+// vertex rules read O (m_t_ops_grow_smooth_role, m_t_ops_grow_side_ok): the wall frozen; a point
+// in its anchor's ball, a curve vertex in its tube; a vertex of O by the rule on f (side 1), a
+// front vertex also by the rule on the front (side 2). A move is refused if a triangle inverts, by
+// the quality veto, or by the after-check. Feature dimension: 2 minus the stored order.
 int Growth2d::feature_dim_v(const size_t v)
 {
     return 2 - int(m_mesh.substructure_order_of_vertex(v));
 }
 
 // Log only: vert_capacity() where the last R3 started and ended (new vertices since).
-void Growth2d::r3d_smooth(RemeshStats& rs)
+void Growth2d::smooth_vertices(RemeshStats& rs)
 {
     const double t0 = elapsed();
     const auto front_off = [&]() {
@@ -677,31 +558,24 @@ void Growth2d::r3d_smooth(RemeshStats& rs)
         if (wall) {
             ++rs.d_wall;
         } else {
-            // A smoothing move answers to the rules on smoothing moves of main.tex,
-            // Implementation (the rule on f below, the forbidden-face rule and the inversion
-            // test in the after-check, the engine's tubes and anchors); on a tracked curve by
-            // the engine's held move.
+            // A smoothing move answers to the rule on f, the forbidden-face rule and the inversion
+            // test in the after-check, and the engine's tubes and anchors; on a tracked curve by
+            // the engine's constrained move.
             role[v] = 1;
             side[v] = on_front(v) ? 2 : inO_v(v) ? 1 : 0;
             if (side[v]) f2_was[v] = f2(v);
-            rs.d_ball += feature_dim_v(v) == 0; // a tracked point, held in its anchor's ball
+            rs.d_ball += feature_dim_v(v) == 0; // a tracked point, kept in its anchor's ball
         }
     }
     m_mesh.m_t_ops_grow_smooth_role = [&](const size_t v) { // called where the move of v starts
         if (v >= nv || role[v] == 0) return 0;
         return 1;
     };
-    // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
-    // only if it was already a vertex of O with f > delta + tau before the operation, and the
-    // operation did not raise f at it" (main.tex, Implementation); side[v] 1 at a vertex of O
-    // off the front, 2 at a front vertex. At a front vertex with its lower side
-    // (envelope_rule.tex): a front vertex not in I that is inside after the move was inside
-    // before, and f did not fall; so a front vertex within tau of delta stays within tau, and
-    // the others get no further from it. Then the rule on the front for the front edges at
-    // it, (b) read with v where the pass found it (it moves once in the pass; its neighbours
-    // where they are now). The rule on the front does not imply the rule on f at the vertex
-    // (a move along a straight part of the front changes no front edge as a set and can take
-    // a front vertex off the level set), nor the reverse (envelope_rule.tex, Proposition 4).
+    // The rule on f: after a move a vertex of O may have f > delta + tau only if it had before and
+    // f did not rise (side 1 off the front, 2 at a front vertex). At a front vertex also its lower
+    // side: a front vertex not in I that is inside after the move was inside before and f did not
+    // fall, so one within tau stays within tau. Then the rule on the front for the front edges at
+    // it, (b) read with v where the pass found it. Neither rule implies the other.
     m_mesh.m_t_ops_grow_side_ok = [&](const size_t v, const Vector2d& p) {
         if (v >= nv || side[v] == 0) return true;
         const Rational q = m_I0.sq_dist(Vector2r(Rational(p[0]), Rational(p[1])));
@@ -732,15 +606,11 @@ void Growth2d::r3d_smooth(RemeshStats& rs)
     m_mesh.m_params.debug_output = false;
     // R3d's moves of vertices off the tracked curves take tries (Optimize2d.cpp
     // smooth_after()). As 3D's.
-    m_r3_moves = true;
+    m_smoothing = true;
     m_mesh.smooth_all_vertices(1);
-    m_r3_moves = false;
-    // The engine's rounding sweep (round_all_vertices()), as TriWild's local_operations()
-    // follows every smoothing pass with it. A rounding moves no double position (it sets the
-    // exact position to it) and is refused if a triangle at the vertex inverts; it asks no
-    // invariants(). As 3D's. MEASURED: it rounded no
-    // vertex in any round, outputs byte-identical to the loop without it; in 2D R3d's
-    // smoothing pass leaves no vertex un-rounded, and none is un-rounded where R3b starts.
+    m_smoothing = false;
+    // The engine's rounding sweep (round_all_vertices()) after the smoothing pass, as TriWild does.
+    // A rounding moves no double position and is refused if a triangle inverts. As 3D's.
     rs.d_rounded = m_mesh.round_all_vertices();
     rs.ur_left = m_mesh.count_unrounded();
     m_mesh.m_params.debug_output = frames;
@@ -814,9 +684,9 @@ void Growth2d::r3d_smooth(RemeshStats& rs)
     }
 }
 
-void Growth2d::remesh_r3(RemeshStats& rs)
+void Growth2d::remesh_passes(RemeshStats& rs)
 {
-    r3_begin();
+    remesh_begin();
     {
         std::vector<FrontSeg> g;
         for (const auto& [a, b] : all_edges())
@@ -824,31 +694,31 @@ void Growth2d::remesh_r3(RemeshStats& rs)
         m_front_F = front_envelope(g, m_l_term);
     }
     const double t0 = elapsed();
-    m_od_s = -1, m_od_op = 0;
-    od_ev("end-of-growth");
-    rs.splits = r3a_split();
-    od_ev("remeshing-splits");
+    m_dump_vertex = -1, m_dump_op = 0;
+    dump_operation("end-of-growth");
+    rs.splits = split_long_edges();
+    dump_operation("remeshing-splits");
     if (!m_redo_vs.empty()) { // the splits and the swaps alone, as 3D's
         for (const Tuple& f : m_mesh.get_faces())
             m_mesh.m_face_attribute[f.fid(m_mesh)].m_quality = m_mesh.get_quality(f);
-        r3c_swap(rs);
-        od_ev("remeshing-swaps");
-        r3_end();
+        swap_edges(rs);
+        dump_operation("remeshing-swaps");
+        remesh_end();
         m_front_F.reset();
         return;
     }
-    // The stored quality the engine's AMIPS rule reads, fresh (r3b_collapse()).
+    // The stored quality the engine's AMIPS rule reads, fresh (collapse_short_edges()).
     for (const Tuple& f : m_mesh.get_faces()) {
         m_mesh.m_face_attribute[f.fid(m_mesh)].m_quality = m_mesh.get_quality(f);
     }
-    r3b_collapse(rs);
-    od_ev("remeshing-collapses");
-    r3c_swap(rs);
-    od_ev("remeshing-swaps");
+    collapse_short_edges(rs);
+    dump_operation("remeshing-collapses");
+    swap_edges(rs);
+    dump_operation("remeshing-swaps");
     rs.t_passes += elapsed() - t0;
-    r3d_smooth(rs);
-    r3_end();
-    od_ev("remeshing-smoothing");
+    smooth_vertices(rs);
+    remesh_end();
+    dump_operation("remeshing-smoothing");
     m_front_F.reset();
     logger().info(
         "\t[grow] round {} (R3): the rule on the front, eps = l = {:.6g}: collapses of "
@@ -902,21 +772,17 @@ void Growth2d::init_sizing()
 
 void Growth2d::remesh()
 {
-    // Log only: the front vertices R3's splits of front edges made, counted at the stop
-    // as the front vertices with an index >= r3_first. In R3 only splits make
-    // vertices, a split's vertex takes an index larger than that of every other vertex
-    // of the mesh (main.tex, Implementation; the engine renumbers only in
-    // consolidate_mesh(), which R3 does not call), and a front vertex is made only by a
-    // split of a front edge. MEASURED: comparing positions instead also counted the
-    // front vertices R3's smoothing moves (since 1fefe54e81): 493 against 12 over the
-    // stops of the 9 3D cases.
-    const size_t r3_first = m_mesh.vert_capacity();
+    // Log only: the front vertices the remeshing's splits made, counted at the stop as the front
+    // vertices with an id >= first_new_vertex: only splits make vertices, with ids above every
+    // other (the engine renumbers only in consolidate_mesh(), not called here), and a front vertex
+    // only by a split of a front edge.
+    const size_t first_new_vertex = m_mesh.vert_capacity();
     const double t0 = elapsed();
     if (m_eag_stop) { // no remeshing; the dump's picture
-        m_od_s = -1, m_od_op = 0;
-        od_ev("end-of-growth");
+        m_dump_vertex = -1, m_dump_op = 0;
+        dump_operation("end-of-growth");
     } else {
-        remesh_r3(m_rs);
+        remesh_passes(m_rs);
     }
     m_t_r3 = elapsed() - t0;
     size_t q_bad = 0;
@@ -938,13 +804,13 @@ void Growth2d::remesh()
         m_worst,
         q_bad,
         q_worst,
-        m_sr_what,
+        m_stall_note,
         m_round_stop ? "yes" : "no");
     if (m_round_stop) {
         size_t made = 0, made_beyond = 0;
         for (const Tuple& t : m_mesh.get_vertices()) {
             const size_t v = t.vid(m_mesh);
-            if (v < r3_first || !on_front(v)) continue;
+            if (v < first_new_vertex || !on_front(v)) continue;
             ++made;
             made_beyond += beyond(v);
         }

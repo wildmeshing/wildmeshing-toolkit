@@ -158,12 +158,10 @@ bool Growth2d::allowed_vertex(const size_t v)
     return m_forbidden[size_t(id)] == 0;
 }
 
-// Framework (Uday 12-17): forbidding governs claims only. A take claims only simplices of
-// D(s), every face allowed, a vertex included; I may hold forbidden simplices (a forbidden
-// curve on A's boundary is in O from the start). Whether claimed triangle fid (label 2) has a
-// face its band forbids, a vertex included, by the config's permission (allowed_*(); not
-// the self-touch clause, which is relative to a take vertex). R3 keeps the same rule (the (C)
-// check below), and the round's log counts these triangles. As 3D's, with triangles.
+// Forbidding governs claims only: an operation claims only simplices of D(s), every face
+// allowed; I may hold forbidden simplices. Whether claimed triangle fid (label 2) has a face, a
+// vertex included, that the tags forbid (allowed_*(), not the self-touch clause, which is
+// relative to s). The remeshing keeps the same rule (the (C) check), and the log counts them.
 bool Growth2d::claimed_forbidden(const size_t fid)
 {
     if (m_mesh.m_face_extra[fid].label != 2) return false;
@@ -182,11 +180,11 @@ size_t Growth2d::forbidden_in_O()
     return n;
 }
 
-Growth2d::GdLink Growth2d::gd_link(const size_t s)
+Growth2d::Link Growth2d::link_of(const size_t s)
 {
-    GdLink r;
+    Link r;
     for (const size_t fid : m_mesh.get_one_ring_fids_for_vertex(s)) {
-        GdE e{{0, 0}};
+        LinkEdge e{{0, 0}};
         size_t i = 0;
         for (const size_t u : m_mesh.oriented_tri_vids(fid))
             if (u != s && i < 2) e[i++] = u;
@@ -200,10 +198,10 @@ Growth2d::GdLink Growth2d::gd_link(const size_t s)
 // join the ends of the arc (the vertices in one link edge) to one more vertex. Why: on the arc
 // alone, the test below refuses an X in its middle, whose complement is two pieces there and
 // one piece on the circle.
-std::set<Growth2d::GdE> Growth2d::gd_circle(const GdLink& lk)
+std::set<Growth2d::LinkEdge> Growth2d::closed_link(const Link& lk)
 {
     const size_t outside = size_t(-1); // no vertex of the mesh
-    std::set<GdE> A;
+    std::set<LinkEdge> A;
     std::map<size_t, size_t> n;
     for (const auto& [f, e] : lk) {
         A.insert(e);
@@ -211,12 +209,12 @@ std::set<Growth2d::GdE> Growth2d::gd_circle(const GdLink& lk)
         ++n[e[1]];
     }
     for (const auto& [v, k] : n)
-        if (k == 1) A.insert(GdE{{v, outside}});
+        if (k == 1) A.insert(LinkEdge{{v, outside}});
     return A;
 }
 
 // T connected through shared vertices
-bool Growth2d::gd_conn(const std::vector<GdE>& T)
+bool Growth2d::connected(const std::vector<LinkEdge>& T)
 {
     if (T.empty()) return true;
     std::vector<size_t> p(T.size());
@@ -236,41 +234,22 @@ bool Growth2d::gd_conn(const std::vector<GdE>& T)
 }
 
 // The manifold rule (ball), the arc test: X a subset of A (A: all of L)
-bool Growth2d::gd_arc(const std::set<GdE>& X, const std::set<GdE>& A)
+bool Growth2d::arc_test(const std::set<LinkEdge>& X, const std::set<LinkEdge>& A)
 {
     if (X.size() == A.size()) return true;
     if (X.empty()) return false;
-    const std::vector<GdE> xv(X.begin(), X.end());
-    std::vector<GdE> cv;
-    for (const GdE& e : A)
+    const std::vector<LinkEdge> xv(X.begin(), X.end());
+    std::vector<LinkEdge> cv;
+    for (const LinkEdge& e : A)
         if (!X.count(e)) cv.push_back(e);
-    return gd_conn(xv) && gd_conn(cv);
+    return connected(xv) && connected(cv);
 }
 
-// Task LINKS2D (12-22): the manuscript's manifold rule (links) and meeting set
-// (main.tex, sec:onedim and thm:meeting) on every local growth operation, claim or give-up.
-// S and L are O before and after the operation, S the smaller (claim: S before; give-up: S
-// after); C the changed triangles with their faces. The operation is made only if
-//  - the manifold rule (links): in S and in L, for every vertex v of C, Lk_O(v) is an arc, the
-//    whole circle, or empty, and empty only if v is not in O or is a point of I in no triangle
-//    of O. Lk_O(v) holds the link edges of the triangles of O at v and every vertex x with the
-//    edge (v, x) in O; such an x in no link edge (an edge of O in no triangle of O) is a point,
-//    which is not a 1-ball: the rule refuses. Failure that motivated it: a give-up at s
-//    that passes at s and turns the link of another vertex into two arcs (a strip one
-//    triangle thick, give up (0,0),(1,0),(0,1) at s = (0,0): the link of (0,1) splits).
-//  - unless O may touch itself (self_touch), the meeting set C n S is contractible: the
-//    inclusion of S in L is then a homotopy equivalence (Theorem 3, thm:meeting). In 2D C n S
-//    holds no triangle, so it is a graph: contractible iff non-empty, connected and
-//    V - E = 1. Failure that motivated it: the give-up of the two triangles on the edge from s
-//    across that strip splits O while every link stays an arc.
-// The full test runs on every operation, claims included (no shortcut at s: it is exact only
-// when O satisfies the manifold rule everywhere before, which inputs with curves of I break).
-// The test reads the two states only; the state after is an overlay of the changed labels on
-// the current ones (LkState), and what is written is exactly that state. Lk_O(v) for v != s
-// reads Cl St(v), one ring outside Cl St(s), and writes nothing there.
-// "The topological offset does not use the option of partial operations (Implementation): each
-// claim and each give-up of the offset growth operation is made in full or not at all"
-// (main.tex, sec:offset): a refused set changes nothing.
+// An operation is made only if, with C the changed triangles and their faces, (1) in O before and
+// after, Lk_O(v) at every vertex v of C is an arc, the circle, or empty only if v is off O or a
+// point of I (an edge of O in no triangle of O makes a point: refused); a give-up that passes at s
+// can split another link; (2) unless O may touch itself, the meeting set C n S (S the smaller
+// state) is contractible: a graph, non-empty, connected, V - E = 1. Reads the two states only.
 bool Growth2d::low_e(const size_t a, const size_t b)
 {
     if (m_mesh.m_edge_extra[eid_of(a, b)].label != 1) return false;
@@ -287,55 +266,55 @@ bool Growth2d::low_v(const size_t v)
     return false;
 }
 
-Growth2d::GdE Growth2d::lk_ekey(const size_t a, const size_t b)
+Growth2d::LinkEdge Growth2d::link_edge_key(const size_t a, const size_t b)
 {
-    return GdE{{std::min(a, b), std::max(a, b)}};
+    return LinkEdge{{std::min(a, b), std::max(a, b)}};
 }
 
-bool Growth2d::ov_f(const LkState& o, const size_t f)
+bool Growth2d::ov_f(const LabelState& o, const size_t f)
 {
     return o.f_on.count(f) > 0 || (inO_f(f) && o.f_off.count(f) == 0);
 }
 
-bool Growth2d::ov_e(const LkState& o, const size_t a, const size_t b)
+bool Growth2d::ov_e(const LabelState& o, const size_t a, const size_t b)
 {
-    const GdE e = lk_ekey(a, b);
+    const LinkEdge e = link_edge_key(a, b);
     return o.e_on.count(e) > 0 || (inO_e(a, b) && o.e_off.count(e) == 0);
 }
 
-bool Growth2d::ov_v(const LkState& o, const size_t v)
+bool Growth2d::ov_v(const LabelState& o, const size_t v)
 {
     return o.v_on.count(v) > 0 || (inO_v(v) && o.v_off.count(v) == 0);
 }
 
 // Lk_{O_k}(v) in state o: 0 empty, 1 an arc or the circle, 2 neither.
-int Growth2d::lk_shape(const LkState& o, const size_t v)
+int Growth2d::link_shape(const LabelState& o, const size_t v)
 {
-    const GdLink lk = gd_link(v);
-    std::set<GdE> X;
+    const Link lk = link_of(v);
+    std::set<LinkEdge> X;
     for (const auto& [f, e] : lk)
         if (ov_f(o, f)) X.insert(e);
-    return X.empty() ? 0 : gd_arc(X, gd_circle(lk)) ? 1 : 2;
+    return X.empty() ? 0 : arc_test(X, closed_link(lk)) ? 1 : 2;
 }
 
 // The manifold rule (links) at v in state o: Lk_{O_k}(v) is empty, an arc or the circle; every
 // vertex of I_{<k} passes.
-bool Growth2d::lk_rule2(const LkState& o, const size_t v)
+bool Growth2d::links_ok(const LabelState& o, const size_t v)
 {
-    return low_v(v) || lk_shape(o, v) != 2;
+    return low_v(v) || link_shape(o, v) != 2;
 }
 
 // The meeting set C n S of the changed triangles T, S as an overlay: no triangle of T is in S,
 // so C n S is a graph; contractible iff non-empty, connected and V - E = 1.
-bool Growth2d::lk_meet(const std::vector<size_t>& T, const LkState& S)
+bool Growth2d::meeting_set_ok(const std::vector<size_t>& T, const LabelState& S)
 {
     std::set<size_t> vs;
-    std::set<GdE> es;
+    std::set<LinkEdge> es;
     for (const size_t f : T) {
         const auto t = m_mesh.oriented_tri_vids(f);
         for (size_t i = 0; i < 3; ++i) {
             if (ov_v(S, t[i])) vs.insert(t[i]);
-            if (ov_e(S, t[i], t[(i + 1) % 3])) es.insert(lk_ekey(t[i], t[(i + 1) % 3]));
+            if (ov_e(S, t[i], t[(i + 1) % 3])) es.insert(link_edge_key(t[i], t[(i + 1) % 3]));
         }
     }
     if (vs.empty() || vs.size() != es.size() + 1) return false;
@@ -344,28 +323,28 @@ bool Growth2d::lk_meet(const std::vector<size_t>& T, const LkState& S)
     const std::function<size_t(size_t)> r = [&](const size_t i) {
         return p[i] == i ? i : (p[i] = r(p[i]));
     };
-    for (const GdE& e : es) p[r(e[0])] = r(e[1]);
+    for (const LinkEdge& e : es) p[r(e[0])] = r(e[1]);
     size_t n = 0;
     for (const size_t v : vs) n += r(v) == v;
     return n == 1;
 }
 
-// The state after the operation at s that changes the triangles T. Claim:
-// T and their faces not in O (the take's claim(); under Rule 1 nothing else is claimed).
-// Give-up: T; each edge (s, y) and s when no triangle of O is left on them (release_at()'s
-// writes); Rule 1 (purity): each link edge of T with label 2 and no triangle of O left, each
-// link vertex of T with label 2 and no triangle or edge of O left. Label 1 (I) never leaves
-// (release_at() throws on it).
-Growth2d::LkState Growth2d::lk_after(const size_t s, const std::vector<size_t>& T, const bool claim)
+// The state after the operation at s on triangles T. Claim: T and their faces not in O. Give-up:
+// T; each edge (s, y) and s when no triangle of O is left on them; purity: each link edge of T
+// with label 2 and no triangle of O left, each link vertex with label 2 and no triangle or edge
+// of O left. Label 1 never leaves.
+Growth2d::LabelState
+Growth2d::state_after(const size_t s, const std::vector<size_t>& T, const bool claim)
 {
-    LkState o;
+    LabelState o;
     if (claim) {
         for (const size_t f : T) {
             o.f_on.insert(f);
             const auto t = m_mesh.oriented_tri_vids(f);
             for (size_t i = 0; i < 3; ++i) {
                 if (!ov_v(o, t[i])) o.v_on.insert(t[i]);
-                if (!ov_e(o, t[i], t[(i + 1) % 3])) o.e_on.insert(lk_ekey(t[i], t[(i + 1) % 3]));
+                if (!ov_e(o, t[i], t[(i + 1) % 3]))
+                    o.e_on.insert(link_edge_key(t[i], t[(i + 1) % 3]));
             }
         }
         return o;
@@ -375,9 +354,9 @@ Growth2d::LkState Growth2d::lk_after(const size_t s, const std::vector<size_t>& 
         if (inO_f(f)) o.f_off.insert(f);
     }
     const auto off_e = [&](const size_t a, const size_t b) {
-        o.e_on.erase(lk_ekey(a, b));
+        o.e_on.erase(link_edge_key(a, b));
         if (inO_e(a, b) && m_mesh.m_edge_extra[eid_of(a, b)].label != 1)
-            o.e_off.insert(lk_ekey(a, b));
+            o.e_off.insert(link_edge_key(a, b));
     };
     const auto off_v = [&](const size_t v) {
         o.v_on.erase(v);
@@ -392,10 +371,10 @@ Growth2d::LkState Growth2d::lk_after(const size_t s, const std::vector<size_t>& 
         if (!kept) off_e(s, y);
     }
     if (s_left) off_v(s);
-    std::set<GdE> le;
+    std::set<LinkEdge> le;
     std::set<size_t> lv;
     for (const size_t f : T) {
-        GdE e{{0, 0}};
+        LinkEdge e{{0, 0}};
         size_t i = 0;
         for (const size_t u : m_mesh.oriented_tri_vids(f))
             if (u != s && i < 2) e[i++] = u;
@@ -403,7 +382,7 @@ Growth2d::LkState Growth2d::lk_after(const size_t s, const std::vector<size_t>& 
         le.insert(e);
         lv.insert(e.begin(), e.end());
     }
-    for (const GdE& e : le) {
+    for (const LinkEdge& e : le) {
         if (m_mesh.m_edge_extra[eid_of(e[0], e[1])].label != 2 || !ov_e(o, e[0], e[1])) continue;
         bool kept = false;
         for (const size_t f : m_mesh.get_incident_fids_for_edge(e[0], e[1]))
@@ -425,31 +404,29 @@ Growth2d::LkState Growth2d::lk_after(const size_t s, const std::vector<size_t>& 
 // side j of st (0 claim, 1 give-up): refused by the manifold rule (links) at s, by the manifold
 // rule at another vertex of C only, by the meeting set only (tested only when O may not touch
 // itself).
-bool Growth2d::lk_operation(
+bool Growth2d::pre_condition(
     const size_t s,
     const std::vector<size_t>& T,
     const bool claim,
     const bool self,
     TakeStats& st,
-    LkState& o)
+    LabelState& o)
 {
     const size_t j = claim ? 0 : 1;
-    auto& c = st.lk_op[j];
+    auto& c = st.refusals[j];
     ++c[0];
-    const LkState after = lk_after(s, T, claim);
-    // The manifold rule: "An operation at s is made only if, after it, ... The manifold rule
-    // reads only the state after the operation, so it is the same for claims and give-ups"
-    // (main.tex, sec:onedim). The state before is not read; the meeting set is taken in the
-    // smaller state.
+    const LabelState after = state_after(s, T, claim);
+    // The manifold rule reads only the state after the operation, so it is the same for claims and
+    // give-ups; the meeting set is taken in the smaller state.
     const auto refused = [&]() -> size_t {
-        if (!lk_rule2(after, s)) return 2;
+        if (!links_ok(after, s)) return 2;
         std::set<size_t> vs;
         for (const size_t f : T)
             for (const size_t u : m_mesh.oriented_tri_vids(f))
                 if (u != s) vs.insert(u);
         for (const size_t v : vs)
-            if (!lk_rule2(after, v)) return 3;
-        return !self && !lk_meet(T, claim ? LkState() : after) ? 4 : 0;
+            if (!links_ok(after, v)) return 3;
+        return !self && !meeting_set_ok(T, claim ? LabelState() : after) ? 4 : 0;
     };
     const size_t w = refused();
     ++c[w == 0 ? 1 : w];
@@ -463,7 +440,7 @@ bool Growth2d::lk_operation(
 // (TriMesh::get_order_of_vertex()).
 void Growth2d::check_input()
 {
-    { // Task LINKS2D, log only: I against the premise of sec:onedim
+    { // log only: I that is not triangles with their faces and points
         // Edges of I in no triangle of I; vertices of I in an edge of I but in no triangle of I;
         // vertices of O at the start where the manifold rule (links) fails. The rule decides on
         // these as written (no special case).
@@ -485,7 +462,7 @@ void Growth2d::check_input()
                     in_e = in_e || m_mesh.m_edge_extra[eid_of(v, y)].label == 1;
                 i_v += in_e && !in_t;
             }
-            r2_bad += inO_v(v) && !lk_rule2(LkState(), v);
+            r2_bad += inO_v(v) && !links_ok(LabelState(), v);
         }
         logger().info(
             "\t[grow] LINKS setup: edges of I in no triangle of I {}, vertices of I in an edge of "
@@ -510,8 +487,7 @@ void Growth2d::check_input()
     }
 }
 
-// "A d-simplex is large if its size is at least l" (main.tex, sec:termination), decided
-// exactly.
+// A d-simplex is large if its size is at least l, decided exactly.
 bool Growth2d::large(const size_t fid)
 {
     const auto t = m_mesh.oriented_tri_vids(fid);
