@@ -3356,34 +3356,6 @@ public:
     //// overriden splits/invariants
 
     /**
-     * @brief EXPERIMENTAL_t_ops_loop (see the spec, whose doc is the full description): the
-     * offset loop (2026-12-06, its rules of 12-07), in place of label_growth() and
-     * optimize_offset() after main's march. S is the input region (face label 1) and the band
-     * (label 2); d the exact distance to the input region, tol = sphere_trace_tol(delta). Rounds of
-     *   smoothing:  one pass of the engine's (EXPERIMENTAL_t_ops_smooth; none if "off");
-     *   repair:     the simplicial embedding of S (S full);
-     *   splits:     main's length splits; then passes of releases and t_splits over the edges
-     *               (u, x) from S to a vertex x off it: x joins whole (t = 1) if d(x) <= delta +
-     *               tol, else the edge is split where d = delta; each under the link condition
-     *               (EXPERIMENTAL_t_ops_vertex_take: instead, each front vertex inside the level
-     *               set takes all or part of its star off S in one decision, see the spec);
-     *   collapses:  main's length collapses, S kept full, region boundaries in their envelopes;
-     *   swaps:      the engine's, under TriWild's rules;
-     *   refinement: the engine's stuck refinement;
-     * until a round ends with the front within tol of the level set and the max AMIPS below
-     * stop_energy (EXPERIMENTAL_t_ops_vertex_take: no front vertex that can advance and none past
-     * the level set; the refinement leaves alone the ones that cannot advance), a round changes
-     * nothing, or max_rounds. Each stage runs through main's
-     * scheduler at num_threads. The link condition is main's substructure_link_condition() with
-     * the tracked edges read from the tags (edge_is_on_surface() under m_t_ops); where
-     * EXPERIMENTAL_t_ops_allow_contact lists every pair of tags bounding at the collapse's two
-     * ends, it is run once per tag with that tag's boundary alone tracked. The march writes the
-     * band's output tags over a face's own but the protected ones (band_face_tags()); in the loop
-     * a face joining the band adds them to its own, and a face leaving it drops them alone. 2D,
-     * one Out entry.
-     */
-    void t_ops_loop();
-    /**
      * EXPERIMENTAL_t_ops_grow (12-11, TOpsGrow2d.cpp): the growth loop of
      * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md (the current design; precondition
      * (C), PRECONDITION_C.md). Each simplex is allowed or forbidden, by permission per tracked
@@ -3413,18 +3385,6 @@ public:
     /// envelope, the engine's after-check. The loop's other collapses undo its own splits and
     /// need none. Per thread, as m_t_ops_entity.
     mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_hold{char(0)};
-    /// Under m_t_ops, where vertex vid lies by its faces' labels, for the loop's smoothing
-    /// (EXPERIMENTAL_t_ops_smooth): on the input region (a face of label 1), in the band alone,
-    /// off S alone, or on the front (faces of the band and of label 0).
-    enum class TOpsSide { Input, Band, Off, Front };
-    TOpsSide t_ops_side(size_t vid) const;
-    /// EXPERIMENT (12-08, per_corner_full): under m_t_ops, S full at v, as 3D's full_at(): every
-    /// edge at v with both ends on S and every face at v with its three corners on S is in S
-    /// (true for v off S). The loop's keeps_full() reads a collapse's result, not the mesh as it
-    /// is. Read by the loop's whole join and by swap_edge_after().
-    bool t_ops_full_at(size_t v) const;
-    /// Swaps swap_edge_after() refused for leaving S not full, for the loop's report.
-    std::atomic<size_t> m_t_ops_swap_not_full{0};
     /// EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): per vertex, whether it is a front vertex
     /// that cannot advance next to a region, as the loop marked them at the start of its length
     /// collapses and swaps; empty elsewhere, and when none is. m_t_ops_can_advance: the loop's
@@ -3469,20 +3429,6 @@ public:
     std::function<bool(size_t, const Vector2d&)> m_t_ops_grow_side_ok;
     /// As 3D's.
     std::function<void(const Vector2d&, Vector2d&)> m_t_ops_grow_toward_forbidden;
-    /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
-    /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
-    /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move
-    /// starts), m_t_ops_side_pre, recorded by smooth_before() (smoothing_position_is_allowed()).
-    double t_ops_side_excess(size_t vid, const Vector2d& p) const;
-    mutable wmtk::threading::enumerable_thread_specific<double> m_t_ops_side_pre{0.};
-    /// EXPERIMENTAL_t_ops_smooth "level_set": front vertex t's move, the engine's projected step
-    /// (smooth_vertex_2d()) with the level set for the envelope. The engine's solve gives y, the
-    /// AMIPS minimum (a front vertex has no envelope); each candidate x + 2^-k (y - x), k <
-    /// project_line_search_steps, x where the vertex was, goes along the distance's gradient to d
-    /// = delta, and the first that lies within tol of the level set, inverts no face, lowers the
-    /// worst AMIPS of the ring (smoothing_ring_energy()) and passes
-    /// smoothing_position_is_allowed() is taken; none, and the vertex stays.
-    bool smooth_front_on_level_set(const Tuple& t);
     /// Under m_t_ops: face fid's tags as tracking reads them: as stored.
     CellTag t_ops_tags(size_t fid) const;
     /// t_split's placement (EdgeSplitMode::TSplit): the new vertex at `from` + fraction (other end

@@ -1641,25 +1641,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
             ++m_repulsion_embed_refused;
             return false;
         }
-        // EXPERIMENTAL_t_ops_loop: S stays full at every vertex of the new cells (t_ops_full_at()),
-        // as 2D's swap_edge_after(). The ring has one label (swap_capture_tag()), so no vertex goes
-        // on or off S, and a ring in S makes only simplices of S; but a ring off S makes new
-        // simplices off S (a 3-2's face (c, d, e), the new edges of a 4-4, a 5-6 and a face swap,
-        // their new faces and cells) whose corners can all be on S, which the next round's repair
-        // splits. Every new simplex
-        // lies in a new cell, in the closed star of each of its corners. In 2D every time S went
-        // from full to not full in the loop it was at the swaps (MEASURED 12-08, the 24 2D cases,
-        // 18 times); 3D's stage reports count it (S not full: edges, faces, cells).
-        if (m_t_ops) {
-            for (const size_t t : tids) {
-                for (const size_t v : oriented_tet_vids(t)) {
-                    if (!t_ops_full_at(v)) {
-                        ++m_t_ops_swap_not_full;
-                        return false;
-                    }
-                }
-            }
-        }
         if (!energy_lowered()) return false;
         // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10), after the cheaper rules
         if (m_t_ops && !t_ops_cannot_advance_kept(tids)) return false;
@@ -1698,18 +1679,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
         x.on_sheet = sides.on_sheet;
     }
     close_labels(tids);
-    // The loop's front flips: S stays full at every vertex of the new cells, as the loop's other
-    // swaps (above).
-    if (m_t_ops) {
-        for (const size_t t : tids) {
-            for (const size_t v : oriented_tet_vids(t)) {
-                if (!t_ops_full_at(v)) {
-                    ++m_t_ops_flip_not_full;
-                    return false;
-                }
-            }
-        }
-    }
     if (sides.worthwhile) ++funnel_energy;
     if (m_repulsion_potential && !repulsion_embedding_kept(tids)) {
         ++m_repulsion_embed_refused;
@@ -1728,7 +1697,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
     if (m_t_ops && !t_ops_cannot_advance_kept(tids)) return false;
     if (sides.worthwhile) ++funnel_committed;
     if (sides.on_complex) ++m_complex_flips;
-    if (m_t_ops) ++m_t_ops_front_flips_done;
     ++iter_cnt_swap;
     return true;
 }
@@ -2144,20 +2112,9 @@ bool TopoOffsetTetMesh::smooth_before(const Tuple& t)
         return false;
     }
 
-    // The loop's smoothing (EXPERIMENTAL_t_ops_smooth): the excess past the vertex's side of the
-    // level set where the move starts (smoothing_position_is_allowed()). With "level_set" a front
-    // vertex on a region boundary is not moved: the level set and the boundary leave it no surface
-    // to slide on, only a curve. As 2D's.
     // The grow loop's smoothing pass (m_t_ops_grow_smooth_role): its own roles. As 2D's.
     m_t_ops_grow_checked = false; // smooth_after()'s flag
     if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
-    if (m_t_ops) {
-        if (m_offset_params.t_ops_smooth == "level_set" && vertex_is_on_region(vid) &&
-            t_ops_side(vid) == TOpsSide::Front) {
-            return false;
-        }
-        m_t_ops_side_pre.local() = t_ops_side_excess(vid, m_vertex_attribute[vid].m_posf);
-    }
 
     return true;
 }
@@ -2282,12 +2239,6 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
             }
             ++m_grow_smooth_tries_none;
             return false; // the engine rolls the position and the stored qualities back
-        }
-        // The loop's smoothing with "level_set" (EXPERIMENTAL_t_ops_smooth): a front vertex slides
-        // on the level set (smooth_front_on_level_set()). As 2D's.
-        if (m_t_ops && m_offset_params.t_ops_smooth == "level_set" &&
-            t_ops_side(vid) == TOpsSide::Front) {
-            return smooth_front_on_level_set(t);
         }
         return TetOptimizerMesh::smooth_after(t);
     }

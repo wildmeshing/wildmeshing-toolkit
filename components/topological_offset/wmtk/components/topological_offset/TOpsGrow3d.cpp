@@ -421,14 +421,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                 "EXPERIMENTAL_t_ops_grow: no direction; select a region's boundary as tracked "
                 "features and forbid the side not to grow into");
     }
-    // Keys of the 12-12 rules, which 3D ran until this port (7063be466e); 2D refuses them too.
-    if (m_offset_params.t_ops_grow_subcomplex || m_offset_params.t_ops_grow_no_refusals ||
-        m_offset_params.t_ops_grow_claim_joinable || m_offset_params.t_ops_grow_ids_descending ||
-        m_offset_params.t_ops_grow_split_unjoinable_notches) {
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: _subcomplex, _no_refusals, _claim_joinable, _ids_descending "
-            "and _split_unjoinable_notches belong to the 12-12 rules, which no loop runs now");
-    }
     if (!m_band_exact)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the band integral is not built");
     if (NUM_THREADS != 0) log_and_throw_error("EXPERIMENTAL_t_ops_grow: num_threads 0 only");
@@ -3732,36 +3724,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // rule on f (o_rules_front()), which the collapse hooks ask inside the engine's collapse. Each
     // returns false and counts the rule that refused. As 2D's.
     const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
-        // EXPERIMENTAL_t_ops_grow_collapse_front_band, off by default: PR 1253's rule, kept for
-        // comparison, with its test and its arithmetic (doubles). For each front face at a whose
-        // plane does not hold b, the new front face, with b for a, lies in delta - tau <= f and
-        // f <= delta + tau at every point (min_triangle_distance(), max_distance()); with a vertex
-        // of the face off the level set, where O stopped before the forbidden set, only in f <=
-        // delta + tau, as no such face lies in the band. A front face is a face in one tet of O. As
-        // 2D's.
-        if (m_offset_params.t_ops_grow_collapse_front_band && inO_v(a)) {
-            const Envelope& env = *envelope_for(-1);
-            const auto on = [&](const size_t v) { return std::abs(dist(v) - fdelta) <= fvtol; };
-            for (const F3& f : faces_at(a)) {
-                if (std::find(f.begin(), f.end(), b) != f.end()) continue;
-                size_t n_o = 0;
-                for (const size_t t : tids_at_face(f)) n_o += m_tet_attribute[t].label != 0;
-                if (n_o != 1) continue;
-                if (is_inverted(T4{{f[0], f[1], f[2], b}}) &&
-                    is_inverted(T4{{f[1], f[0], f[2], b}}))
-                    continue;
-                std::array<Vector3d, 3> g;
-                for (size_t j = 0; j < 3; ++j) g[j] = P(f[j] == a ? b : f[j]);
-                bool off = bx->max_distance(g) > fdelta + fvtol;
-                if (!off && on(f[0]) && on(f[1]) && on(f[2]))
-                    off = min_triangle_distance(env, m_input_complex_pad, g[0], g[1], g[2]) <
-                          fdelta - fvtol;
-                if (off) {
-                    ++rs.c_band;
-                    return false;
-                }
-            }
-        }
         // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
         // only if it was already a vertex of O with f > delta + tau before the operation, and the
         // operation did not raise f at it" (main.tex, Implementation). A collapse of (a, b) into b

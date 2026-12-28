@@ -537,13 +537,9 @@ bool TopoOffsetTriMesh::smoothing_position_is_allowed(const size_t vid, const Ve
 {
     // See the declaration. The excess where the move started, recorded by smooth_before().
     if (!TriOptimizerMesh::smoothing_position_is_allowed(vid, p)) return false;
-    // The loop's sides of the level set (t_ops_side_excess()), the excess where the move started
-    // recorded by smooth_before().
     // The grow loop's smoothing pass reads its own sides (m_t_ops_grow_side_ok).
     if (m_t_ops_grow_side_ok) {
         if (!m_t_ops_grow_side_ok(vid, p)) return false;
-    } else if (m_t_ops && t_ops_side_excess(vid, p) > std::max(0., m_t_ops_side_pre.local())) {
-        return false;
     }
     if (m_region_sides.empty()) return true;
     if (region_excess(vid, p) > std::max(0., m_region_excess_pre.local())) {

@@ -3546,16 +3546,6 @@ public:
     //// overriden splits/invariants
 
     /**
-     * @brief EXPERIMENTAL_t_ops_loop (see the spec, whose doc is the full description), 3D: the
-     * 3D twin of TopoOffsetTriMesh::t_ops_loop() (TOpsLoop2d.cpp), which says what each stage
-     * does and why; here one dimension up: cells are tets, the front is the faces with one cell
-     * in S, a split edge has a ring of cells. S is the input region (cell label 1) and the band
-     * (label 2), born by main's march. The march writes the band's output tags over a cell's own
-     * but the protected ones (set_offset_tet_tags()); in the loop a cell joining the band adds
-     * them to its own, and a cell leaving it drops them alone.
-     */
-    void t_ops_loop();
-    /**
      * EXPERIMENTAL_t_ops_grow (TOpsGrow3d.cpp): the 3D twin of TopoOffsetTriMesh::t_ops_grow()
      * (TOpsGrow2d.cpp at 135b33f27b), the growth loop of
      * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md one dimension up. Membership in O
@@ -3586,13 +3576,6 @@ public:
     mutable wmtk::threading::enumerable_thread_specific<
         std::unordered_map<size_t, std::vector<std::pair<int64_t, size_t>>>>
         m_t_ops_order_cache;
-    /// Set by t_ops_loop() around its serial length collapses (12-09): the link condition keeps
-    /// m_t_ops_order_cache from one call to the next instead of clearing it at each tracked set,
-    /// and each collapse clears it at the vertices whose star it changes. A vertex's order reads
-    /// its star alone (TetMesh::compute_vertex_order(): its faces, the edges at it and the tags of
-    /// the cells around them). MEASURED (12-09, r10 cube, trial 2's step 4, 20 s profile): the
-    /// link condition was 80% of the step, 65% recomputing orders. Per thread.
-    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_keep_orders{char(0)};
     /// As 2D's m_t_ops_join: inside a whole join, invariants() lets a flat or inverted cell pass.
     mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_join{char(0)};
     /// As 2D's m_t_ops_hold: around a length collapse, collapse_edge_after() holds every tracked
@@ -3614,18 +3597,6 @@ public:
         size_t new_vertex = size_t(-1);
     };
     wmtk::threading::enumerable_thread_specific<TSplitPlacement> m_t_split;
-    /// Under m_t_ops, where vertex vid lies by its cells' labels, for the loop's smoothing
-    /// (EXPERIMENTAL_t_ops_smooth): on the input region (a cell of label 1), in the band alone,
-    /// off S alone, or on the front (cells of the band and of label 0). As 2D's.
-    enum class TOpsSide { Input, Band, Off, Front };
-    TOpsSide t_ops_side(size_t vid) const;
-    /// Under m_t_ops, S full at v: every edge, face and cell of v's closed star whose corners are
-    /// all on S is in S; for v on S, the cone link condition Lk(v) n S = Lk(v, S). Read by the
-    /// loop's steps and whole join and by swap_after_cells(). As 2D's t_ops_full_at(), which reads
-    /// v's open star alone; the loop's lambda full_at() until 12-08.
-    bool t_ops_full_at(size_t v) const;
-    /// Swaps swap_after_cells() refused for leaving S not full, for the loop's report. As 2D's.
-    std::atomic<size_t> m_t_ops_swap_not_full{0};
     /// EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): per vertex, whether it is a front vertex
     /// that cannot advance next to a region, as the loop marked them at the start of its length
     /// collapses and swaps; empty elsewhere, and when none is. m_t_ops_can_advance: the loop's
@@ -3700,25 +3671,6 @@ public:
     /// by TetWild's rules.
     bool m_t_ops_flip = false;
     std::function<bool(size_t, size_t, size_t, size_t)> m_t_ops_front_flip_ok;
-    /// Front flips swap_after_cells() refused for leaving S not full, for the loop's report.
-    std::atomic<size_t> m_t_ops_flip_not_full{0};
-    /// Front flips that passed swap_after_cells(), for the loop's report (the engine's envelope
-    /// test on the two new faces follows it; its refusals are in the pass's swap reject report).
-    std::atomic<size_t> m_t_ops_front_flips_done{0};
-    /// How far position p puts vertex vid on the wrong side of the level set, beyond tol: d(p) -
-    /// (delta + tol) for a vertex in the band alone, (delta - tol) - d(p) for one off S alone, 0
-    /// for any other. The loop's smoothing keeps it at or below max(0, its value where the move
-    /// starts), m_t_ops_side_pre, recorded by smooth_before() (smoothing_position_is_allowed()).
-    /// As 2D's.
-    double t_ops_side_excess(size_t vid, const Vector3d& p) const;
-    mutable wmtk::threading::enumerable_thread_specific<double> m_t_ops_side_pre{0.};
-    /// EXPERIMENTAL_t_ops_smooth "level_set": front vertex t's move, the engine's projected step
-    /// (smooth_vertex_3d()) with the level set for the envelope, as 2D's
-    /// smooth_front_on_level_set(): each candidate x + 2^-k (y - x), y the engine's solve,
-    /// projected along the distance's gradient to d = delta; the first within tol of the level
-    /// set that inverts no cell, lowers the worst AMIPS of the ring and passes
-    /// smoothing_position_is_allowed() is taken.
-    bool smooth_front_on_level_set(const Tuple& t);
 
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// marching_tets(), the re-embedding and the offset tagging. The optimization is

@@ -136,17 +136,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// (EXPERIMENTAL_t_ops_vertex_take) and the 2D growth loop (EXPERIMENTAL_t_ops_grow) read;
     /// "through" where the entry names none.
     std::vector<std::array<std::string, 3>> t_ops_allow_contact;
-    /// EXPERIMENTAL_t_ops_smooth (see the spec, 12-08): the loop's smoothing pass, "level_set",
-    /// "free" or "off" (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()).
-    std::string t_ops_smooth = "level_set";
-    /// EXPERIMENTAL_t_ops_front_flips (see the spec, 12-09): 3D, the loop's swap pass flips front
-    /// edges too, by main's surface swap under the pass's TetWild rules
-    /// (TopoOffsetTetMesh::t_ops_loop()). On by default (Uday 12-09): main's 3D optimization flips
-    /// the offset surface in its one swap step, and the loop does as main.
-    bool t_ops_front_flips = true;
-    /// EXPERIMENTAL_t_ops_direct_join (see the spec, 12-09): 3D, the contact-aware direct check
-    /// decides the t = 1 where it can and x enters by relabelling (TopoOffsetTetMesh::t_ops_loop()).
-    bool t_ops_direct_join = false;
     /// EXPERIMENTAL_t_ops_vertex_take (see the spec, 12-10): the growth step's takes are made
     /// per front vertex, each taking all or part of its star off S in one decision
     /// (TopoOffsetTriMesh::t_ops_loop(), and in 3D TopoOffsetTetMesh::t_ops_loop();
@@ -156,18 +145,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// boundary and the loop's takes grow it (construct_offset(); 3D not run yet, 12-10). It
     /// adds a weld pair (output tag, selection) to t_ops_allow_contact for every entry.
     bool t_ops_no_march = false;
-    /// EXPERIMENTAL_t_ops_sigma_layer (see the spec, 12-10): the loop's repair also embeds Σ and
-    /// cuts the edges from Σ at the level f = 1/2, and the take keeps O in f <= 1/2 (needs
-    /// t_ops_no_march; 3D not run yet, 12-10).
-    bool t_ops_sigma_layer = false;
-    /// EXPERIMENTAL_t_ops_repair_each_pass (see the spec, 12-10): the take sub-loop repairs
-    /// before its first pass and after every pass that advanced (needs t_ops_vertex_take; 3D not
-    /// run yet, 12-10).
-    bool t_ops_repair_each_pass = false;
-    /// EXPERIMENTAL_t_ops_gap_no_split (see the spec, 12-10, Uday away; a NEW SPLIT REFUSAL to be
-    /// agreed): with t_ops_vertex_take, the take splits no edge from S to a vertex of a tracked
-    /// set the band may not touch.
-    bool t_ops_gap_no_split = false;
     /// EXPERIMENTAL_t_ops_grow (see the spec): the growth loop of vertex_take/DESIGN.md (D and D'
     /// relative to the take at s, 12-12) in place of t_ops_loop()'s rounds
     /// (TopoOffsetTriMesh::t_ops_grow(); needs t_ops_no_march; entries with the same output tags
@@ -187,31 +164,6 @@ struct Parameters : public wmtk::OptimizerParameters
     double t_ops_grow_tau = 0;
     double t_ops_grow_max_tol = 0;
     double t_ops_grow_tau_prime = 0;
-    /// EXPERIMENTAL_t_ops_grow_collapse_front_band (with t_ops_grow; see the spec): PR 1253's rule
-    /// on the new front faces of a collapse. Off by default, for comparison only.
-    bool t_ops_grow_collapse_front_band = false;
-    /// The keys below belong to the earlier 12-12 rules, which no loop runs now; the 2D and 3D
-    /// loops refuse them.
-    /// EXPERIMENTAL_t_ops_grow_claim_joinable (see the spec): a take claims every candidate that
-    /// passes the join test, in repeated passes.
-    bool t_ops_grow_claim_joinable = false;
-    /// EXPERIMENTAL_t_ops_grow_ids_descending (see the spec; an order check): fronts of equal
-    /// distance take in descending vertex id.
-    bool t_ops_grow_ids_descending = false;
-    /// EXPERIMENTAL_t_ops_grow_subcomplex (see the spec): D and D' the full subcomplexes on the
-    /// allowed and the forbidden vertices, repaired after every take; one offsets entry.
-    bool t_ops_grow_subcomplex = false;
-    /// EXPERIMENTAL_t_ops_grow_split_unjoinable_notches (see the spec): with
-    /// t_ops_grow_subcomplex and t_ops_grow_claim_joinable, a notch edge is split only if no
-    /// triangle on it, in D and in no band, passes the join test.
-    bool t_ops_grow_split_unjoinable_notches = false;
-    /// EXPERIMENTAL_t_ops_grow_no_refusals (see the spec): with t_ops_grow_subcomplex, no split is
-    /// refused (no l / 2 spacing rule).
-    bool t_ops_grow_no_refusals = false;
-    /// EXPERIMENTAL_t_ops_keep_cannot_advance (see the spec, 12-10, Uday away; a refusal of
-    /// collapses and swaps, to be agreed): the loop's length collapses and swaps keep every front
-    /// vertex that cannot advance next to a region so.
-    bool t_ops_keep_cannot_advance = false;
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
     // input complex's included, and the domain wall; see the spec doc).
     // Absolute; if <= 0, computed from envelope_size_rel (relative to the bbox diagonal) by
@@ -265,8 +217,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// Log-only: after every operation pass, the held objects' contact topology against the pass
     /// before (TopoOffsetTetMesh / TopoOffsetTriMesh::held_topology_check(); see the spec).
     bool debug_held_topology = false;
-    /// DEBUG_take_frames (see the spec): a debug frame after every vertex take (2D).
-    bool debug_take_frames = false;
     /// DEBUG_growth_round_log (see the spec): the Growth loop's per-round log-only diagnostics.
     bool debug_growth_round_log = true;
     /// EXPERIMENTAL_exit_no_folds (see the spec): the loop does not exit while a fold
@@ -530,9 +480,6 @@ struct Parameters : public wmtk::OptimizerParameters
             t_ops_allow_contact.push_back(
                 {{pair[0].get<std::string>(), pair[1].get<std::string>(), type}});
         }
-        t_ops_smooth = json_params["EXPERIMENTAL_t_ops_smooth"];
-        t_ops_front_flips = json_params["EXPERIMENTAL_t_ops_front_flips"];
-        t_ops_direct_join = json_params["EXPERIMENTAL_t_ops_direct_join"];
         t_ops_vertex_take = json_params["EXPERIMENTAL_t_ops_vertex_take"];
         t_ops_no_march = json_params["EXPERIMENTAL_t_ops_no_march"];
         if (t_ops_no_march && !(t_ops_loop && t_ops_vertex_take)) {
@@ -555,51 +502,18 @@ struct Parameters : public wmtk::OptimizerParameters
                 }
             }
         }
-        t_ops_sigma_layer = json_params["EXPERIMENTAL_t_ops_sigma_layer"];
-        if (t_ops_sigma_layer && !t_ops_no_march) {
-            log_and_throw_error("EXPERIMENTAL_t_ops_sigma_layer needs EXPERIMENTAL_t_ops_no_march");
-        }
-        t_ops_repair_each_pass = json_params["EXPERIMENTAL_t_ops_repair_each_pass"];
-        if (t_ops_repair_each_pass && !t_ops_vertex_take) {
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_repair_each_pass needs EXPERIMENTAL_t_ops_vertex_take");
-        }
-        t_ops_gap_no_split = json_params["EXPERIMENTAL_t_ops_gap_no_split"];
-        t_ops_keep_cannot_advance = json_params["EXPERIMENTAL_t_ops_keep_cannot_advance"];
         t_ops_grow = json_params["EXPERIMENTAL_t_ops_grow"];
         t_ops_growth_termination_len = json_params["EXPERIMENTAL_t_ops_growth_termination_len"];
         t_ops_grow_tau = json_params["EXPERIMENTAL_t_ops_grow_tau"];
         t_ops_grow_max_tol = json_params["EXPERIMENTAL_t_ops_grow_max_tol"];
         t_ops_grow_tau_prime = json_params["EXPERIMENTAL_t_ops_grow_tau_prime"];
-        t_ops_grow_collapse_front_band = json_params["EXPERIMENTAL_t_ops_grow_collapse_front_band"];
         if (t_ops_grow && !t_ops_no_march) {
             log_and_throw_error("EXPERIMENTAL_t_ops_grow needs EXPERIMENTAL_t_ops_no_march");
         }
-        t_ops_grow_claim_joinable = json_params["EXPERIMENTAL_t_ops_grow_claim_joinable"];
-        t_ops_grow_ids_descending = json_params["EXPERIMENTAL_t_ops_grow_ids_descending"];
-        t_ops_grow_subcomplex = json_params["EXPERIMENTAL_t_ops_grow_subcomplex"];
-        t_ops_grow_split_unjoinable_notches =
-            json_params["EXPERIMENTAL_t_ops_grow_split_unjoinable_notches"];
-        t_ops_grow_no_refusals = json_params["EXPERIMENTAL_t_ops_grow_no_refusals"];
-        if (t_ops_grow_no_refusals && !t_ops_grow_subcomplex) {
+        if (t_ops_loop && !t_ops_grow) {
             log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow_no_refusals needs EXPERIMENTAL_t_ops_grow_subcomplex");
-        }
-        if (t_ops_grow_split_unjoinable_notches &&
-            !(t_ops_grow_subcomplex && t_ops_grow_claim_joinable)) {
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow_split_unjoinable_notches needs "
-                "EXPERIMENTAL_t_ops_grow_subcomplex and EXPERIMENTAL_t_ops_grow_claim_joinable");
-        }
-        if ((t_ops_grow_claim_joinable || t_ops_grow_ids_descending || t_ops_grow_subcomplex) &&
-            !t_ops_grow) {
-            log_and_throw_error("EXPERIMENTAL_t_ops_grow_* needs EXPERIMENTAL_t_ops_grow");
-        }
-        if (t_ops_grow_subcomplex && offsets.size() != 1) {
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow_subcomplex: one offsets entry only ({} given); several "
-                "bands wait for the contact rules",
-                offsets.size());
+                "EXPERIMENTAL_t_ops_loop needs EXPERIMENTAL_t_ops_grow: the old offset loop "
+                "(t_ops_loop()) was removed");
         }
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
@@ -695,7 +609,6 @@ struct Parameters : public wmtk::OptimizerParameters
         stuck_refine_force_split = json_params["stuck_refine_force_split"];
         offset_amips_weight = json_params["offset_amips_weight"];
         debug_held_topology = json_params["DEBUG_held_topology"];
-        debug_take_frames = json_params["DEBUG_take_frames"];
         debug_growth_round_log = json_params["DEBUG_growth_round_log"];
         exit_no_folds = json_params["EXPERIMENTAL_exit_no_folds"];
         remesh_pass_after_growth_envelope = json_params["remesh_pass_after_growth_envelope"];

@@ -183,14 +183,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 "tracked features and forbid the side not to grow into");
         }
     }
-    // Keys of the 12-12 rules, which no loop runs now; 3D refuses them too (TOpsGrow3d.cpp).
-    if (m_offset_params.t_ops_grow_subcomplex || m_offset_params.t_ops_grow_no_refusals ||
-        m_offset_params.t_ops_grow_claim_joinable || m_offset_params.t_ops_grow_ids_descending ||
-        m_offset_params.t_ops_grow_split_unjoinable_notches) {
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow in 2D: _subcomplex, _no_refusals, _claim_joinable, "
-            "_ids_descending and _split_unjoinable_notches are 3D only");
-    }
     if (!m_band_exact)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the band integral is not built");
     // Batches are built and run serially, so the result does not depend on the thread count.
@@ -2655,30 +2647,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         return false;
     };
     const auto o_rules_front = [&](const size_t a, const size_t b, RemeshStats& rs) {
-        // EXPERIMENTAL_t_ops_grow_collapse_front_band, off by default: PR 1253's rule, kept for
-        // comparison, with its test and its arithmetic (doubles). For each front edge (a, c) at a
-        // whose line does not hold b, the new front edge (b, c) lies in delta - tau <= f <= delta +
-        // tau at every point (min_distance(), max_distance()); with a or c off the level set, where
-        // O stopped before the forbidden set, only in f <= delta + tau, as no such edge lies in the
-        // band. A front edge is an edge in one triangle of O. As 3D's.
-        if (m_offset_params.t_ops_grow_collapse_front_band && inO_v(a)) {
-            const auto on = [&](const size_t v) { return std::abs(dist(v) - fdelta) <= ftol; };
-            for (const size_t c : link(a)) {
-                if (c == b) continue;
-                size_t n_o = 0;
-                for (const size_t f : get_incident_fids_for_edge(a, c)) n_o += inO_f(f);
-                if (n_o != 1) continue;
-                if (is_inverted(std::array<size_t, 3>{{c, a, b}}) &&
-                    is_inverted(std::array<size_t, 3>{{b, a, c}}))
-                    continue;
-                const std::array<Vector2d, 2> g{{P(b), P(c)}};
-                if (bx->max_distance(g) > fdelta + ftol ||
-                    (on(a) && on(c) && bx->min_distance(g) < fdelta - ftol)) {
-                    ++rs.c_band;
-                    return false;
-                }
-            }
-        }
         // The rule on f: "After a smoothing or a collapse, a vertex of O may have f > delta + tau
         // only if it was already a vertex of O with f > delta + tau before the operation, and the
         // operation did not raise f at it" (main.tex, Implementation). A collapse of (a, b) into b
