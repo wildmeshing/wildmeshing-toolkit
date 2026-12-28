@@ -414,13 +414,13 @@ void TopoOffsetTetMesh::t_ops_grow()
     // No direction, as 2D's: I is what the selection names, a tag expression or tracked features
     // (label_input_complex()), and the side the band grows into is the forbidden features' alone.
     using Direction = Parameters::Offset::Direction;
-    const size_t nb = m_offset_params.offsets.size();
-    for (size_t k = 0; k < nb; ++k) {
-        if (m_offset_params.direction(k) != Direction::Out)
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: no direction; select a region's boundary as tracked "
-                "features and forbid the side not to grow into");
-    }
+    // One offset entry, as 2D's.
+    if (m_offset_params.offsets.size() != 1)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
+    if (m_offset_params.direction(0) != Direction::Out)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: no direction; select a region's boundary as tracked "
+            "features and forbid the side not to grow into");
     if (!m_band_exact)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the band integral is not built");
     if (NUM_THREADS != 0) log_and_throw_error("EXPERIMENTAL_t_ops_grow: num_threads 0 only");
@@ -585,43 +585,14 @@ void TopoOffsetTetMesh::t_ops_grow()
     size_t kc_v0 = 0; // the first vertex index of the trial
     std::string kc_dump; // the operation dump of the trial
     bool kc_buf = false; // the dump of a pass that may be put back goes there too
-    // Per band: delta_k, its tolerance and f_k. As 2D's.
-    std::vector<double> deltas(nb), tols(nb);
-    std::vector<std::vector<int>> pieces(nb);
-    for (size_t k = 0; k < nb; ++k) {
-        deltas[k] = nb == 1 ? delta : m_offset_params.offsets[k].target_distance;
-        tols[k] = m_offset_params.t_ops_grow_max_tol; // max_tol, fixed for the run
-    }
-    if (nb > 1) {
-        for (size_t r = 0; r < m_region_band_exact.size() && r < m_region_offset.size(); ++r) {
-            if (m_region_offset[r] >= 0 && size_t(m_region_offset[r]) < nb)
-                pieces[size_t(m_region_offset[r])].push_back(int(r));
-        }
-        for (size_t k = 0; k < nb; ++k) {
-            if (pieces[k].empty())
-                log_and_throw_error("EXPERIMENTAL_t_ops_grow: entry {} has no input", k);
-        }
-    }
-    const auto dist_k = [&](const int k, const Vector3d& q) {
-        if (nb == 1) {
-            return f_w ? f_w->value(q) : bx->distance(q);
-        }
-        double d = std::numeric_limits<double>::infinity();
-        for (const int r : pieces[size_t(k)]) d = std::min(d, band_exact_for(r)->distance(q));
-        return d;
-    };
-    // The two tolerances of main.tex, each fixed for the run: vtols[k] = tau, the vertex
-    // tolerance (beyond f > delta + tau, inside f < delta - tau), and tols[k] = max_tol > tau, the
-    // tolerance of the exit test and of the rise and dip cut rules. tols0[k] is tau too: the
-    // vertex tests and the units of the logs that read it.
-    std::vector<double> vtols(nb, tol);
-    const std::vector<double> tols0 = vtols;
+    // f at a point, in doubles, for the log and the order of the max_tol cuts.
+    const auto dist_at = [&](const Vector3d& q) { return f_w ? f_w->value(q) : bx->distance(q); };
     // f^2 at a vertex, exact: "At a vertex they compare f^2, a rational number (lem:exact-edge),
     // with the square of the rational bound when the bound is positive; a bound that is not
     // positive decides alone" (main.tex, Implementation). Kept with the exact position it was read
     // at, the side of the level set there, and an id that no other vertex and no other position
     // has: what depends on the positions of some vertices alone is kept with their ids. cp: the
-    // constants of the tests, exact values of the numbers given. dist() and dist_k(), in doubles,
+    // constants of the tests, exact values of the numbers given. dist() and dist_at(), in doubles,
     // are for the log and the pictures.
     const grow_exact::CutParams cp{
         Rational(delta),
@@ -669,27 +640,13 @@ void TopoOffsetTetMesh::t_ops_grow()
     // f < delta - tau" (main.tex, sec:offset).
     const auto beyond = [&](const size_t v) { return vf(v).side == grow_exact::Side::Beyond; };
 
-    std::vector<CellTag> out_ids_k(nb);
-    CellTag out_ids;
-    for (size_t k = 0; k < nb; ++k) {
-        for (const std::string& name : m_offset_params.offsets[k].output_tags) {
-            const auto it = m_tag_name_to_id.find(name);
-            if (it == m_tag_name_to_id.end()) {
-                log_and_throw_error("EXPERIMENTAL_t_ops_grow: output tag {} is not a tag", name);
-            }
-            out_ids_k[k].insert(it->second);
-            out_ids.insert(it->second);
+    CellTag out_ids; // the entry's output tags
+    for (const std::string& name : m_offset_params.offsets[0].output_tags) {
+        const auto it = m_tag_name_to_id.find(name);
+        if (it == m_tag_name_to_id.end()) {
+            log_and_throw_error("EXPERIMENTAL_t_ops_grow: output tag {} is not a tag", name);
         }
-    }
-    // Entries with the same output tags are one O. As 2D's.
-    for (size_t k = 1; k < nb; ++k) {
-        if (out_ids_k[k] != out_ids_k[0]) {
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: entry {} has other output tags than entry 1; entries "
-                "with different output tags are not read yet (entries with the same output tags "
-                "are one band)",
-                k + 1);
-        }
+        out_ids.insert(it->second);
     }
 
     // The mesh's simplices, each by its sorted vertices.
@@ -814,8 +771,8 @@ void TopoOffsetTetMesh::t_ops_grow()
     // name, "forbid"] of EXPERIMENTAL_t_ops_allow_contact, t an output tag of the band, forbids the
     // feature with that name; the start log lists every feature by name. Two parts of O are told
     // apart by the self-contact rule, which is not a feature of the input.
-    std::vector<char> self_touch(nb, 0);
-    std::vector<std::set<std::string>> forbid_names(nb);
+    bool self_touch = false;
+    std::set<std::string> forbid_names;
     std::string unread;
     for (const auto& [n1, n2, type] : m_offset_params.t_ops_allow_contact) {
         const auto i1 = m_tag_name_to_id.find(n1);
@@ -823,30 +780,28 @@ void TopoOffsetTetMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_allow_contact: unknown tag {}", n1);
         }
         if (type == "forbid") {
-            for (size_t k = 0; k < nb; ++k) {
-                if (out_ids_k[k].count(i1->second)) forbid_names[k].insert(n2);
-            }
+            if (out_ids.count(i1->second)) forbid_names.insert(n2);
             continue;
         }
-        // Band k may touch itself iff an entry pairs its output tags. As 2D's.
+        // The band may touch itself iff an entry pairs its output tags. As 2D's.
         const auto i2 = m_tag_name_to_id.find(n2);
         bool read = false;
-        for (size_t k = 0; i2 != m_tag_name_to_id.end() && k < nb; ++k) {
+        if (i2 != m_tag_name_to_id.end()) {
             // 12-15 (Uday: "self-contact should never be allowed, unless explicitly
             // asked"): the weld pair (output tag, selection) that Parameters.h adds under
             // no_march is no self pair, even when the output tag is the selection (2D's m6 had
             // self contact on through it).
-            if (type == "weld" && out_ids_k[k].count(i1->second) &&
-                n2 == m_offset_params.offsets[k].selection) {
+            if (type == "weld" && out_ids.count(i1->second) &&
+                n2 == m_offset_params.offsets[0].selection) {
                 read = true;
-                continue;
+            } else {
+                if (out_ids.count(i1->second) && out_ids.count(i2->second)) {
+                    self_touch = true;
+                    read = true;
+                }
+                read = read ||
+                       (out_ids.count(i1->second) && n2 == m_offset_params.offsets[0].selection);
             }
-            if (out_ids_k[k].count(i1->second) && out_ids_k[k].count(i2->second)) {
-                self_touch[k] = 1;
-                read = true;
-            }
-            read = read ||
-                   (out_ids_k[k].count(i1->second) && n2 == m_offset_params.offsets[k].selection);
         }
         if (!read) unread += fmt::format(" [{}, {}, {}]", n1, n2, type);
     }
@@ -856,19 +811,16 @@ void TopoOffsetTetMesh::t_ops_grow()
             "\"forbid\"] forbids it; [band, band] lets the band touch itself):{}",
             unread);
     }
-    // The features, with the bands' output tags left out, and per band and feature whether it is
+    // The features, with the bands' output tags left out, and per feature whether it is
     // forbidden, kept in step as features are met. As 2D's.
     TrackedFeatures tfs;
     tfs.skip = out_ids;
     const std::vector<std::string>& feature_names = tfs.names;
     const std::vector<int>& feature_dim = tfs.dims;
-    std::vector<std::vector<char>> forbidden_k(nb); // per band, per feature
+    std::vector<char> forbidden; // per feature
     const auto sync = [&]() {
-        for (size_t k = 0; k < nb; ++k) {
-            while (forbidden_k[k].size() < tfs.names.size())
-                forbidden_k[k].push_back(
-                    forbid_names[k].count(tfs.names[forbidden_k[k].size()]) ? 1 : 0);
-        }
+        while (forbidden.size() < tfs.names.size())
+            forbidden.push_back(forbid_names.count(tfs.names[forbidden.size()]) ? 1 : 0);
     };
     // Speed-up, exact (3D only): each simplex's feature is read once and kept by its sorted
     // vertices. A feature depends only on the tags in the simplex's closed star, which every split
@@ -912,17 +864,15 @@ void TopoOffsetTetMesh::t_ops_grow()
     g_feature_e_hook = &fe_hook;
     g_feature_f_hook = &ff_hook;
     g_feature_tf = &tfs;
-    const auto allowed_tet_k = [&](const int k, const size_t tid) {
-        return forbidden_k[size_t(k)][size_t(feature_t(tid))] == 0;
+    const auto allowed_tet = [&](const size_t tid) {
+        return forbidden[size_t(feature_t(tid))] == 0;
     };
-    const auto allowed_face_k = [&](const int k, const F3& f) {
-        return forbidden_k[size_t(k)][size_t(feature_f(f))] == 0;
+    const auto allowed_face = [&](const F3& f) { return forbidden[size_t(feature_f(f))] == 0; };
+    const auto allowed_edge = [&](const size_t a, const size_t b) {
+        return forbidden[size_t(feature_e(a, b))] == 0;
     };
-    const auto allowed_edge_k = [&](const int k, const size_t a, const size_t b) {
-        return forbidden_k[size_t(k)][size_t(feature_e(a, b))] == 0;
-    };
-    const auto allowed_vertex_k = [&](const int k, const size_t v) {
-        return forbidden_k[size_t(k)][size_t(feature_v(v))] == 0;
+    const auto allowed_vertex = [&](const size_t v) {
+        return forbidden[size_t(feature_v(v))] == 0;
     };
 
     // The forbidden set W gets a level set of its own at distance l (TOpsGrowExact.hpp,
@@ -936,14 +886,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         std::set<E2> se;
         std::set<size_t> sv;
         for (const Tuple& t : get_tets()) {
-            if (!allowed_tet_k(0, t.tid(*this))) continue;
+            if (!allowed_tet(t.tid(*this))) continue;
             const T4 q = sorted_tet(t.tid(*this));
             for (const F3& f : faces_of(q))
-                if (!allowed_face_k(0, f)) sf.insert(f);
+                if (!allowed_face(f)) sf.insert(f);
             for (const E2& e : edges_of_tet(q))
-                if (!allowed_edge_k(0, e[0], e[1])) se.insert(e);
+                if (!allowed_edge(e[0], e[1])) se.insert(e);
             for (const size_t v : q)
-                if (!allowed_vertex_k(0, v)) sv.insert(v);
+                if (!allowed_vertex(v)) sv.insert(v);
         }
         const auto on_i = [&](const size_t v) { return m_vertex_extra[v].label == 1; };
         std::vector<grow_exact::ForbiddenSimplex> W;
@@ -984,50 +934,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     };
     const auto inO_f = [&](const F3& f) { return m_face_extra[fid_of(f)].label != 0; };
     const auto inO_t = [&](const size_t tid) { return m_tet_attribute[tid].label != 0; };
-    // The band of a simplex of O, by its sorted vertices. As 2D's, with tets.
-    std::vector<int> vband;
-    std::unordered_map<E2, int, SimplexHash> eband;
-    std::unordered_map<F3, int, SimplexHash> fband;
-    std::unordered_map<T4, int, SimplexHash> tband;
-    const auto band_v = [&](const size_t v) {
-        if (m_vertex_extra[v].label == 0) return -1;
-        return v < vband.size() && vband[v] >= 0 ? vband[v] : -2;
-    };
-    const auto band_e = [&](const size_t a, const size_t b) {
-        if (!inO_e(a, b)) return -1;
-        const auto it = eband.find(ekey(a, b));
-        return it == eband.end() ? -2 : it->second;
-    };
-    const auto band_f = [&](const F3& f) {
-        if (!inO_f(f)) return -1;
-        const auto it = fband.find(fkey(f));
-        return it == fband.end() ? -2 : it->second;
-    };
-    const auto band_t = [&](const size_t tid) {
-        if (!inO_t(tid)) return -1;
-        const auto it = tband.find(sorted_tet(tid));
-        return it == tband.end() ? -2 : it->second;
-    };
-    // The tag part as the frames show it: for its band if in one, else forbidden to every band.
-    const auto any_band = [&](const int b, const std::function<bool(int)>& ok) {
-        if (b >= 0) return ok(b);
-        for (size_t j = 0; j < nb; ++j) {
-            if (ok(int(j))) return true;
-        }
-        return false;
-    };
-    const auto allowed_vertex = [&](const size_t v) {
-        return any_band(band_v(v), [&](const int k) { return allowed_vertex_k(k, v); });
-    };
-    const auto allowed_edge = [&](const size_t a, const size_t b) {
-        return any_band(band_e(a, b), [&](const int k) { return allowed_edge_k(k, a, b); });
-    };
-    const auto allowed_face = [&](const F3& f) {
-        return any_band(band_f(f), [&](const int k) { return allowed_face_k(k, f); });
-    };
-    const auto allowed_tet = [&](const size_t tid) {
-        return any_band(band_t(tid), [&](const int k) { return allowed_tet_k(k, tid); });
-    };
 
     // R3 reads the stored vertex order (m_order). The order of a vertex a split here makes without
     // the engine's split (which writes it, split_edge_after()), by init_vertex_order()'s rule on
@@ -1099,12 +1005,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // Framework, restoring (C)'s splits: a tet at its centroid (split_tet), a face at its
     // centroid (split_face), an edge at its midpoint (split_edge at EdgeSplitMode::Midpoint),
     // never refused; the hooks place the vertex (split_mid()). Each new simplex takes the
-    // membership in O, the permission and here the band of the old open simplex it lies in. As
-    // 2D's, with tets.
-    const auto set_vband = [&](const size_t v, const int b) {
-        if (v >= vband.size()) vband.resize(vert_capacity(), -1);
-        vband[v] = b;
-    };
+    // membership in O and the permission of the old open simplex it lies in. As 2D's, with tets.
     // The curve tags through a face or tet split (PORT_3D_CHECK_12-13.md, the reliances table, "TO
     // CHECK in code"): split_face_after() and split_tet_after() do not carry the engine's feature
     // tags, which are kept by edge id, and an edge's id is its lowest tet's (Tuple::eid()), which
@@ -1125,14 +1026,7 @@ void TopoOffsetTetMesh::t_ops_grow()
         return m;
     };
     const auto split_face_c = [&](const F3& f3) {
-        const int bf = band_f(f3);
-        std::vector<std::pair<size_t, int>> beyond; // each tet at f3: its fourth vertex, band
         const std::vector<size_t> ts = tids_at_face(f3);
-        for (const size_t t : ts) {
-            for (const size_t d : oriented_tet_vids(t)) {
-                if (d != f3[0] && d != f3[1] && d != f3[2]) beyond.push_back({d, band_t(t)});
-            }
-        }
         const size_t m = split_cells(std::get<0>(tuple_from_face(f3)), ts);
         if (m == size_t(-1)) {
             log_and_throw_error(
@@ -1142,42 +1036,12 @@ void TopoOffsetTetMesh::t_ops_grow()
                 f3[2]);
         }
         keep_order(m);
-        if (bf >= 0) {
-            set_vband(m, bf);
-            for (int i = 0; i < 3; ++i) {
-                eband[ekey(f3[size_t(i)], m)] = bf;
-                fband[fkey({{f3[size_t(i)], f3[size_t((i + 1) % 3)], m}})] = bf;
-            }
-        }
-        for (const auto& [d, bd] : beyond) {
-            if (bd < 0) continue;
-            eband[ekey(m, d)] = bd;
-            for (int i = 0; i < 3; ++i) {
-                fband[fkey({{f3[size_t(i)], m, d}})] = bd;
-                tband[tkey({{f3[size_t(i)], f3[size_t((i + 1) % 3)], m, d}})] = bd;
-            }
-        }
     };
     // The split of edge (a, b) at a + from_a (b - a): the gap cut's midpoints and the cut rules'
     // points. The hook places the new vertex as the engine's split does (place_split_vertex_at()):
     // at the double position of that point, or, if a tet is inverted or flat there, at the exact
     // point, un-rounded. So a piece lies in the simplex it is a piece of up to that rounding.
     const auto split_mid = [&](const size_t a, const size_t b, const Rational& from_a) {
-        const int be = band_e(a, b);
-        std::vector<std::pair<size_t, int>> beyond_f; // each face at (a, b): its third vertex, band
-        for (const F3& f : faces_at_edge(a, b)) {
-            for (const size_t c : f) {
-                if (c != a && c != b) beyond_f.push_back({c, band_f(f)});
-            }
-        }
-        std::vector<std::pair<E2, int>> beyond_t; // each tet at (a, b): its other two, band
-        for (const size_t t : tids_at_edge(a, b)) {
-            std::vector<size_t> cd;
-            for (const size_t u : oriented_tet_vids(t)) {
-                if (u != a && u != b) cd.push_back(u);
-            }
-            beyond_t.push_back({ekey(cd[0], cd[1]), band_t(t)});
-        }
         if (od_o.is_open())
             od_cuts += fmt::format("E {} {} {} {}\n", od_why, a, b, vert_capacity());
         const Tuple t = tuple_from_edge({{a, b}});
@@ -1196,105 +1060,31 @@ void TopoOffsetTetMesh::t_ops_grow()
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
         keep_order(m);
-        if (be >= 0) {
-            set_vband(m, be);
-            eband[ekey(a, m)] = be;
-            eband[ekey(m, b)] = be;
-        }
-        for (const auto& [c, bc] : beyond_f) {
-            if (bc < 0) continue;
-            eband[ekey(m, c)] = bc;
-            fband[fkey({{a, m, c}})] = bc;
-            fband[fkey({{m, b, c}})] = bc;
-        }
-        for (const auto& [cd, bt] : beyond_t) {
-            if (bt < 0) continue;
-            fband[fkey({{m, cd[0], cd[1]}})] = bt;
-            tband[tkey({{a, m, cd[0], cd[1]}})] = bt;
-            tband[tkey({{m, b, cd[0], cd[1]}})] = bt;
-        }
     };
 
     // Framework (Uday 12-17): forbidding governs claims only. A take claims only simplices of
     // D(s), every face allowed, a vertex included; I may hold forbidden simplices (a forbidden
     // curve on A's boundary is in O from the start). Whether claimed tet tid (label 2) has a face
-    // its band forbids, a vertex included, by the config's permission (allowed_*_k(); not the
+    // its band forbids, a vertex included, by the config's permission (allowed_*(); not the
     // self-touch clause, which is relative to a take vertex). R3 keeps the same rule (the (C)
     // check below), and the round's log counts these tets. As 2D's, with tets.
     const auto claimed_forbidden = [&](const size_t tid) {
         if (m_tet_attribute[tid].label != 2) return false;
-        int k = band_t(tid);
-        if (k < 0 && nb == 1) k = 0;
-        if (k < 0) return false;
         const T4 t = sorted_tet(tid);
-        if (!allowed_tet_k(k, tid)) return true;
+        if (!allowed_tet(tid)) return true;
         for (const F3& f : faces_of(t)) {
-            if (!allowed_face_k(k, f)) return true;
+            if (!allowed_face(f)) return true;
         }
         for (const E2& e : edges_of_tet(t)) {
-            if (!allowed_edge_k(k, e[0], e[1])) return true;
+            if (!allowed_edge(e[0], e[1])) return true;
         }
         for (const size_t v : t) {
-            if (!allowed_vertex_k(k, v)) return true;
+            if (!allowed_vertex(v)) return true;
         }
         return false;
     };
     // The cuts are made in passes per offset growth operation (cu_star()), and lem:steps-fair
     // proves that order fair.
-    if (nb != 1)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
-    const auto sc_t = [&](const int k, const size_t tid) {
-        const int lab = m_tet_attribute[tid].label;
-        if (lab == 2) return true;
-        if (lab != 0 || !allowed_tet_k(k, tid)) return false;
-        const T4 t = sorted_tet(tid);
-        for (const F3& f : faces_of(t))
-            if (!allowed_face_k(k, f)) return false;
-        for (const E2& e : edges_of_tet(t))
-            if (!allowed_edge_k(k, e[0], e[1])) return false;
-        for (const size_t v : t)
-            if (!allowed_vertex_k(k, v)) return false;
-        return true;
-    };
-    // Task M-1 (12-20): an edge (a, b) is also in scope if a split of it makes a claimable piece.
-    // The split at an inner point m of (a, b) cuts an unclaimed holder tet t = (a, b, c, d) into
-    // (a, m, c, d) and (m, b, c, d). By the split rule (a split changes no simplex's permission)
-    // a simplex with m carries the permission of the simplex of t that holds it, which holds both
-    // a and b; so the piece without a is claimable iff t is allowed and every simplex of t
-    // except a, (a, c), (a, d) and (a, c, d) is allowed (the same with a and b swapped). sc_t()
-    // reads t before the cut, so a tet the band may never claim only through its vertex a (or a's
-    // edges and face away from b) put its edges at a out of scope. MEASURED (12-20, wall,
-    // M1_b_wall_log, binary m1): the first cut where SCOPE departs from no SCOPE (cut log line 954,
-    // round 1, R1) is the inside-outside edge (0, -0.75, -0.5)-(0, -0.75, -0.25), whose inside end
-    // lies on the forbidden surface Wall; every holder is unclaimed and may never be claimed, one
-    // (tet 9748) only through that vertex. Round 1 then made 2890 R1 cuts against 1409.
-    const auto sc_piece = [&](const int k, const size_t tid, const size_t x, const size_t y) {
-        // the piece of unclaimed tet tid without x, at a split of (x, y): claimable?
-        const auto drop = [&](const auto& s) {
-            const bool hx = std::find(s.begin(), s.end(), x) != s.end();
-            const bool hy = std::find(s.begin(), s.end(), y) != s.end();
-            return hx && !hy;
-        };
-        const T4 t = sorted_tet(tid);
-        for (const F3& f : faces_of(t))
-            if (!drop(f) && !allowed_face_k(k, f)) return false;
-        for (const E2& e : edges_of_tet(t))
-            if (!drop(e) && !allowed_edge_k(k, e[0], e[1])) return false;
-        for (const size_t v : t)
-            if (v != x && !allowed_vertex_k(k, v)) return false;
-        return true;
-    };
-    const auto sc_e = [&](const int k, const size_t a, const size_t b) {
-        for (const size_t tid : tids_at_edge(a, b))
-            if (sc_t(k, tid)) return true;
-        for (const size_t tid : tids_at_edge(a, b)) {
-            if (m_tet_attribute[tid].label != 0 || !allowed_tet_k(k, tid)) continue;
-            if (sc_piece(k, tid, a, b) || sc_piece(k, tid, b, a)) {
-                return true;
-            }
-        }
-        return false;
-    };
     const auto forbidden_in_O = [&]() {
         size_t n = 0;
         for (const size_t tid : all_tids()) n += claimed_forbidden(tid) ? 1 : 0;
@@ -1304,65 +1094,12 @@ void TopoOffsetTetMesh::t_ops_grow()
     const auto shortest_edges = [&]() {
         double of_o = std::numeric_limits<double>::infinity(), at_o = of_o;
         for (const auto& [a, b] : all_edges()) {
-            if (band_v(a) == -1 && band_v(b) == -1) continue;
+            if (!inO_v(a) && !inO_v(b)) continue;
             const double r = (P(a) - P(b)).norm() / l_term;
             at_o = std::min(at_o, r);
             if (inO_e(a, b)) of_o = std::min(of_o, r);
         }
         return std::make_pair(of_o, at_o);
-    };
-    const auto no_band = [&]() {
-        size_t n = 0;
-        for (const Tuple& t : get_vertices()) n += band_v(t.vid(*this)) == -2;
-        for (const auto& [a, b] : all_edges()) n += band_e(a, b) == -2;
-        for (const F3& f : all_faces()) n += band_f(f) == -2;
-        for (const size_t tid : all_tids()) n += band_t(tid) == -2;
-        return n;
-    };
-    // Each simplex of I to its entry's band. As 2D's, with tets.
-    size_t band_fallbacks = 0;
-    const auto assign_bands = [&]() {
-        vband.assign(vert_capacity(), -1);
-        eband.clear();
-        fband.clear();
-        tband.clear();
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            if (!inO_v(v)) continue;
-            int k = nb == 1 ? 0 : m_vertex_extra[v].offset;
-            if (k < 0 || size_t(k) >= nb) {
-                ++band_fallbacks;
-                k = 0;
-                for (size_t j = 1; j < nb; ++j) {
-                    if (dist_k(int(j), P(v)) < dist_k(k, P(v))) k = int(j);
-                }
-            }
-            vband[v] = k;
-        }
-        const auto first_band = [&](const std::vector<size_t>& vs) {
-            Vector3d c = Vector3d::Zero();
-            for (const size_t v : vs) {
-                if (vband[v] >= 0) return vband[v];
-                c += P(v) / double(vs.size());
-            }
-            if (nb == 1) return 0;
-            ++band_fallbacks;
-            int k = 0;
-            for (size_t j = 1; j < nb; ++j) {
-                if (dist_k(int(j), c) < dist_k(k, c)) k = int(j);
-            }
-            return k;
-        };
-        for (const auto& [a, b] : all_edges()) {
-            if (inO_e(a, b)) eband[{{a, b}}] = first_band({a, b});
-        }
-        for (const F3& f : all_faces()) {
-            if (inO_f(f)) fband[f] = first_band({f[0], f[1], f[2]});
-        }
-        for (const size_t tid : all_tids()) {
-            const T4 t = sorted_tet(tid);
-            if (inO_t(tid)) tband[t] = first_band({t[0], t[1], t[2], t[3]});
-        }
     };
     // Topology of a set of simplices that need not be closed: its order complex, (components,
     // Euler characteristic), as 2D's; chi = sum over the set of g(s), g(s) = 1 - sum of g over the
@@ -1372,7 +1109,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // of a closed set: b2 by Alexander duality in the box, the components of the box minus the
     // set that reach no point of the mesh boundary outside the set (the open simplices off the
     // set, joined by face relations: two tets off a closed set are joined iff they share a simplex
-    // off it), and b1 = b0 + b2 - chi (b3 = 0). member(band, label) of each simplex.
+    // off it), and b1 = b0 + b2 - chi (b3 = 0). member(label) of each simplex.
     struct Topo
     {
         size_t b0 = 0;
@@ -1382,23 +1119,22 @@ void TopoOffsetTetMesh::t_ops_grow()
             return b0 == o.b0 && chi == o.chi && b1 == o.b1 && b2 == o.b2;
         }
     };
-    const auto topology = [&](const std::function<bool(int, int)>& member) {
+    const auto topology = [&](const std::function<bool(int)>& member) {
         std::map<std::vector<size_t>, size_t> node;
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
-            if (member(band_v(v), m_vertex_extra[v].label))
-                node.emplace(std::vector<size_t>{v}, node.size());
+            if (member(m_vertex_extra[v].label)) node.emplace(std::vector<size_t>{v}, node.size());
         }
         for (const auto& [a, b] : all_edges()) {
-            if (member(band_e(a, b), m_edge_attribute[eid_of(a, b)].label))
+            if (member(m_edge_attribute[eid_of(a, b)].label))
                 node.emplace(std::vector<size_t>{a, b}, node.size());
         }
         for (const F3& f : all_faces()) {
-            if (member(band_f(f), m_face_extra[fid_of(f)].label))
+            if (member(m_face_extra[fid_of(f)].label))
                 node.emplace(std::vector<size_t>{f[0], f[1], f[2]}, node.size());
         }
         for (const size_t tid : all_tids()) {
-            if (member(band_t(tid), m_tet_attribute[tid].label)) {
+            if (member(m_tet_attribute[tid].label)) {
                 const T4 vs = sorted_tet(tid);
                 node.emplace(std::vector<size_t>{vs[0], vs[1], vs[2], vs[3]}, node.size());
             }
@@ -1485,8 +1221,8 @@ void TopoOffsetTetMesh::t_ops_grow()
                         : fmt::format("({}, {}; b1 {}, b2 {})", t.b0, t.chi, t.b1, t.b2);
     };
     const auto topo_str = [&]() {
-        const Topo o = topology([](const int b, const int l) { return b >= 0 && l != 0; });
-        const Topo i = topology([](const int b, const int l) { return b >= 0 && l == 1; });
+        const Topo o = topology([](const int l) { return l != 0; });
+        const Topo i = topology([](const int l) { return l == 1; });
         return fmt::format("O {}, I {}{}", topo_fmt(o), topo_fmt(i), o == i ? "" : " DIFFERENT");
     };
     const auto counts_str = [&]() {
@@ -1502,7 +1238,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     // round's frame holds O's tets and the simplices of O on no tet of O; the start and end
     // frames every tet, and the faces, edges and vertices that are forbidden or of O on no tet of
     // O (2D writes every simplex there; in 3D the faces and edges alone are ~3x the tets). Point
-    // data f; cell data band (the label), forbidden, dim, band_id (the band + 1, 0 off O).
+    // data f; cell data band (the label), forbidden, dim, band_id (1 in O, 0 off O).
     std::vector<std::string> band_frames;
     const auto write_cells = [&](const std::string& path,
                                  const std::vector<
@@ -1522,12 +1258,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             cells.size());
         o << "<PointData Scalars=\"f\"><DataArray type=\"Float64\" Name=\"f\" format=\"ascii\">\n";
         for (const size_t v : vids) o << fmt::format("{:.17g}\n", dist(v));
-        for (size_t k = 0; nb > 1 && k < nb; ++k) {
-            o << fmt::format(
-                "</DataArray><DataArray type=\"Float64\" Name=\"f{}\" format=\"ascii\">\n",
-                k + 1);
-            for (const size_t v : vids) o << fmt::format("{:.17g}\n", dist_k(int(k), P(v)));
-        }
         o << "</DataArray></PointData>\n<Points><DataArray type=\"Float64\" "
              "NumberOfComponents=\"3\" format=\"ascii\">\n";
         for (const size_t v : vids)
@@ -1580,8 +1310,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (whole || l != 0) {
                 const T4 o = oriented_tet_vids(tid); // positively oriented when the mesh is
                 cells.push_back(
-                    {{o[0], o[1], o[2], o[3]},
-                     {{l, allowed_tet(tid) ? 0 : 1, 3, band_t(tid) + 1}}});
+                    {{o[0], o[1], o[2], o[3]}, {{l, allowed_tet(tid) ? 0 : 1, 3, int(l != 0)}}});
             }
         }
         const auto keep = [&](const std::vector<size_t>& s, const int l, const bool allowed) {
@@ -1592,19 +1321,19 @@ void TopoOffsetTetMesh::t_ops_grow()
             const int l = m_face_extra[fid_of(f)].label;
             const std::vector<size_t> s{f[0], f[1], f[2]};
             const bool a = allowed_face(f);
-            if (keep(s, l, a)) cells.push_back({s, {{l, a ? 0 : 1, 2, band_f(f) + 1}}});
+            if (keep(s, l, a)) cells.push_back({s, {{l, a ? 0 : 1, 2, int(l != 0)}}});
         }
         for (const auto& [x, y] : all_edges()) {
             const int l = m_edge_attribute[eid_of(x, y)].label;
             const std::vector<size_t> s{x, y};
             const bool a = allowed_edge(x, y);
-            if (keep(s, l, a)) cells.push_back({s, {{l, a ? 0 : 1, 1, band_e(x, y) + 1}}});
+            if (keep(s, l, a)) cells.push_back({s, {{l, a ? 0 : 1, 1, int(l != 0)}}});
         }
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             const int l = m_vertex_extra[v].label;
             const bool a = allowed_vertex(v);
-            if (keep({v}, l, a)) cells.push_back({{v}, {{l, a ? 0 : 1, 0, band_v(v) + 1}}});
+            if (keep({v}, l, a)) cells.push_back({{v}, {{l, a ? 0 : 1, 0, int(l != 0)}}});
         }
         write_cells(path, cells);
     };
@@ -1695,17 +1424,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             open.size(),
             tube.size());
     }
-    assign_bands();
-    std::string bands_str;
-    for (size_t k = 0; nb > 1 && k < nb; ++k) {
-        bands_str += fmt::format(
-            "{}band {} delta {:.6g} ({} pieces of I)",
-            k == 0 ? "; " : ", ",
-            k + 1,
-            deltas[k],
-            pieces[k].size());
-    }
-    // The tracked features of the input, each with its simplex counts and permission per band (the
+    // The tracked features of the input, each with its simplex counts and permission (the
     // number is the "feature" cell value of the frames); a forbidden name that names no feature is
     // an error. As 2D's.
     const auto feature_counts = [&]() {
@@ -1724,8 +1443,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     const auto features_json = [&](const std::vector<std::array<size_t, 4>>& c) {
         std::string s;
         for (size_t i = 0; i < feature_names.size(); ++i) {
-            std::vector<int> fb;
-            for (size_t k = 0; k < nb; ++k) fb.push_back(forbidden_k[k][i]);
             s += fmt::format(
                 "{}{{\"id\": {}, \"name\": \"{}\", \"dim\": {}, \"vertices\": {}, \"edges\": {}, "
                 "\"faces\": {}, \"tets\": {}, \"forbidden\": [{}]}}",
@@ -1737,31 +1454,24 @@ void TopoOffsetTetMesh::t_ops_grow()
                 c[i][1],
                 c[i][2],
                 c[i][3],
-                fmt::join(fb, ", "));
+                int(forbidden[i]));
         }
         return "[\n" + s + "\n]\n";
     };
     {
         const auto c = feature_counts();
-        for (size_t k = 0; k < nb; ++k) {
-            for (const std::string& name : forbid_names[k]) {
-                if (std::find(feature_names.begin(), feature_names.end(), name) ==
-                    feature_names.end()) {
-                    log_and_throw_error(
-                        "EXPERIMENTAL_t_ops_allow_contact: no tracked feature is named '{}'; the "
-                        "features: {}",
-                        name,
-                        fmt::join(feature_names, "; "));
-                }
+        for (const std::string& name : forbid_names) {
+            if (std::find(feature_names.begin(), feature_names.end(), name) ==
+                feature_names.end()) {
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_allow_contact: no tracked feature is named '{}'; the "
+                    "features: {}",
+                    name,
+                    fmt::join(feature_names, "; "));
             }
         }
         for (size_t i = 0; i < feature_names.size(); ++i) {
-            std::string by;
-            for (size_t k = 0; k < nb; ++k)
-                by += fmt::format(
-                    "{}{}",
-                    nb == 1 ? "" : fmt::format(" band {}:", k + 1),
-                    forbidden_k[k][i] ? " forbidden" : " allowed");
+            const std::string by = forbidden[i] ? " forbidden" : " allowed";
             logger().info(
                 "\t[grow] feature {}: {} ({} vertices, {} edges, {} faces, {} tets):{}",
                 i,
@@ -1777,23 +1487,17 @@ void TopoOffsetTetMesh::t_ops_grow()
     const size_t forbidden_start = forbidden_in_O();
     size_t forbidden_max = 0;
     logger().info(
-        "\t[grow] start (3D): delta {:.6g}, tol {:.3g}, l {:.3g}{}, max_rounds {}, the band may "
+        "\t[grow] start (3D): delta {:.6g}, tol {:.3g}, l {:.3g}, max_rounds {}, the band may "
         "touch itself: {}; {}; topology {}; claimed tets with a face their band forbids {} (must "
         "be 0)",
         delta,
         tol,
         l_term,
-        bands_str,
         m_offset_params.max_rounds,
-        self_touch[0] ? "yes" : "no",
+        self_touch ? "yes" : "no",
         counts_str(),
         topo_str(),
         forbidden_start);
-    if (nb > 1 || band_fallbacks > 0) {
-        logger().info(
-            "\t[grow] bands from the entries: vertices of I with no entry recorded {}",
-            band_fallbacks);
-    }
     if (frames) frame(out + "_grow_mesh_start.vtu", true);
     band_frame(0);
 
@@ -1868,9 +1572,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // vertex (the release, S4, removed 12-18: growth is root finding only, Uday). Per
     // round, the third-edge splits, those of an edge with one root found from both ends, and their
     // distance to the nearer end of the edge in l_k bins (near_bin()).
-    const auto f_band = [&](const int k, const size_t v) {
-        return nb == 1 ? dist(v) : dist_k(k, P(v));
-    };
     // Task B1 (12-21; Uday 19:15: the manuscript's step plus
     // two rules for the
     // volumetric case; agents/rule_G_guard.txt, REVIEW 4 and REVIEW 5, both proved and reviewed).
@@ -2475,7 +2176,7 @@ void TopoOffsetTetMesh::t_ops_grow()
     const auto kc_top = [&](const std::array<size_t, 2>& e) {
         const Vector3d a = P(e[0]), u = P(e[1]) - a;
         return grow_exact::farthest_on_edge(
-            [&](const double t) { return dist_k(0, a + t * u) - delta; },
+            [&](const double t) { return dist_at(a + t * u) - delta; },
             I0.lipschitz() * u.norm(),
             .1 * tol);
     };
@@ -2615,14 +2316,13 @@ void TopoOffsetTetMesh::t_ops_grow()
                           TakeStats& st,
                           const TakeMode mode,
                           std::vector<size_t>& claimed_vs) -> bool {
-        const int k = band_v(s);
         const auto within = [&](const size_t v) { return !beyond(v); };
         // Framework, the permission for this take, as 2D's: a simplex is forbidden if a tagged
         // object forbids it to the band, or if the band has no contact with itself and the simplex
         // is in O but not in Cl St_O(s). In 3D a link simplex rho is in Cl St_O(s) iff s * rho is
         // in O: a link edge through the face (s, a, b), a link face through the tet (s, a, b, c)
         // (PORT_3D_CHECK_12-13.md, the reliances table). Read only on Cl St(s).
-        const bool self = self_touch[size_t(k)] != 0;
+        const bool self = self_touch;
         const auto has_s_t = [&](const size_t tid) {
             const T4 vs = oriented_tet_vids(tid);
             return std::find(vs.begin(), vs.end(), s) != vs.end();
@@ -2644,16 +2344,16 @@ void TopoOffsetTetMesh::t_ops_grow()
             return inX_t(tid_of({{s, f[0], f[1], f[2]}}));
         };
         const auto forb_v = [&](const size_t v) {
-            return (!allowed_vertex_k(k, v)) || (!self && inX_v(v) && !clst_o_v(v));
+            return (!allowed_vertex(v)) || (!self && inX_v(v) && !clst_o_v(v));
         };
         const auto forb_e = [&](const size_t a, const size_t b) {
-            return (!allowed_edge_k(k, a, b)) || (!self && inX_e(a, b) && !clst_o_e(a, b));
+            return (!allowed_edge(a, b)) || (!self && inX_e(a, b) && !clst_o_e(a, b));
         };
         const auto forb_f = [&](const F3& f) {
-            return (!allowed_face_k(k, f)) || (!self && inX_f(f) && !clst_o_f(f));
+            return (!allowed_face(f)) || (!self && inX_f(f) && !clst_o_f(f));
         };
         const auto forb_t = [&](const size_t tid) {
-            return !allowed_tet_k(k, tid) || (!self && inO_t(tid) && !has_s_t(tid));
+            return !allowed_tet(tid) || (!self && inO_t(tid) && !has_s_t(tid));
         };
         // D(s): the largest subcomplex of allowed simplices.
         const auto ds_e = [&](const size_t a, const size_t b) {
@@ -2700,7 +2400,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 if (!has_w) return true;
                 if (std::any_of(vs.begin(), vs.end(), beyond)) return false;
                 for (const size_t t : get_one_ring_tids_for_vertex(vs[0])) {
-                    if (!allowed_tet_k(0, t)) continue;
+                    if (!allowed_tet(t)) continue;
                     const T4 q = sorted_tet(t);
                     if (std::all_of(vs.begin(), vs.end(), [&](const size_t v) {
                             return std::find(q.begin(), q.end(), v) != q.end();
@@ -2857,10 +2557,10 @@ void TopoOffsetTetMesh::t_ops_grow()
             return inO_t(tid_of({{t[0], t[1], t[2], t[3]}}));
         };
         const auto allowed_s = [&](const std::vector<size_t>& t) {
-            if (t.size() == 1) return allowed_vertex_k(k, t[0]);
-            if (t.size() == 2) return allowed_edge_k(k, t[0], t[1]);
-            if (t.size() == 3) return allowed_face_k(k, {{t[0], t[1], t[2]}});
-            return allowed_tet_k(k, tid_of({{t[0], t[1], t[2], t[3]}}));
+            if (t.size() == 1) return allowed_vertex(t[0]);
+            if (t.size() == 2) return allowed_edge(t[0], t[1]);
+            if (t.size() == 3) return allowed_face({{t[0], t[1], t[2]}});
+            return allowed_tet(tid_of({{t[0], t[1], t[2], t[3]}}));
         };
         const auto in_D = [&](const std::vector<size_t>& t) {
             if (t.size() == 1) return !forb_v(t[0]);
@@ -2970,22 +2670,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                 ++st.n_nothing;
                 return true;
             }
-            for (const auto& [tid, l] : gr.after.t) {
-                m_tet_attribute[tid].label = l;
-                if (l == 0) tband.erase(sorted_tet(tid));
-            }
-            for (const auto& [f, l] : gr.after.f) {
-                m_face_extra[fid_of(f)].label = l;
-                if (l == 0) fband.erase(f);
-            }
-            for (const auto& [e, l] : gr.after.e) {
-                m_edge_attribute[eid_of(e[0], e[1])].label = l;
-                if (l == 0) eband.erase(e);
-            }
-            for (const auto& [v, l] : gr.after.v) {
-                m_vertex_extra[v].label = l;
-                if (l == 0) set_vband(v, -1);
-            }
+            for (const auto& [tid, l] : gr.after.t) m_tet_attribute[tid].label = l;
+            for (const auto& [f, l] : gr.after.f) m_face_extra[fid_of(f)].label = l;
+            for (const auto& [e, l] : gr.after.e) m_edge_attribute[eid_of(e[0], e[1])].label = l;
+            for (const auto& [v, l] : gr.after.v) m_vertex_extra[v].label = l;
             ++st.releases;
             claimed_vs = link(s);
             claimed_vs.push_back(s);
@@ -3003,22 +2691,18 @@ void TopoOffsetTetMesh::t_ops_grow()
                 if (inO_v(t[0])) ++in_two_bands;
                 m_vertex_extra[t[0]].label = 2;
                 m_vertex_extra[t[0]].m_is_on_input = false; // label 1 iff on I (close_labels())
-                set_vband(t[0], k);
             } else if (t.size() == 2) {
                 if (inO_e(t[0], t[1])) ++in_two_bands;
                 m_edge_attribute[eid_of(t[0], t[1])].label = 2;
-                eband[{{t[0], t[1]}}] = k;
             } else if (t.size() == 3) {
                 const F3 f{{t[0], t[1], t[2]}};
                 if (inO_f(f)) ++in_two_bands;
                 m_face_extra[fid_of(f)].label = 2;
-                fband[f] = k;
             } else {
                 const T4 q{{t[0], t[1], t[2], t[3]}};
                 const size_t tid = tid_of(q);
                 if (inO_t(tid)) ++in_two_bands;
                 m_tet_attribute[tid].label = 2;
-                tband[q] = k;
             }
         }
         ++st.n_claimed;
@@ -3026,20 +2710,19 @@ void TopoOffsetTetMesh::t_ops_grow()
         for (const auto& t : C) claimed_vs.insert(claimed_vs.end(), t.begin(), t.end());
         return true;
     };
-    // A front vertex: a vertex of O whose star holds a simplex in no band. As 2D's, read from the
+    // A front vertex: a vertex of O whose star holds a simplex not in O. As 2D's, read from the
     // tets at v alone (exact, 12-16 night): O is closed (a face of a simplex of O is in O; R3's
-    // end checks it, "simplices of O or of I with a face outside it 0 (must be 0)"), and every
-    // simplex of O has its band written with it (assign_bands(), and each R3 operation's hook for
-    // the tets it makes), so when every tet at v is in O with a band, so is every face and edge
-    // at v. MEASURED (macOS sample, n44 wall, round 1 R3b): the reading of every face and edge at
-    // v was 8% of the pass, nearly all of it at vertices inside O. A vertex of O on dOmega is one
-    // whatever its star, as the outside of the domain is forbidden (the comment at I0). The
-    // engine's box planes tell dOmega: the domain is a box (require_box_boundary()).
+    // end checks it, "simplices of O or of I with a face outside it 0 (must be 0)"), so when every
+    // tet at v is in O, so is every face and edge at v. MEASURED (macOS sample, n44 wall, round 1
+    // R3b): the reading of every face and edge at v was 8% of the pass, nearly all of it at
+    // vertices inside O. A vertex of O on dOmega is one whatever its star, as the outside of the
+    // domain is forbidden (the comment at I0). The engine's box planes tell dOmega: the domain is a
+    // box (require_box_boundary()).
     const auto on_front = [&](const size_t v) {
-        if (band_v(v) < 0) return false;
+        if (!inO_v(v)) return false;
         if (vertex_is_on_domain_boundary(v)) return true;
         for (const size_t tid : get_one_ring_tids_for_vertex(v)) {
-            if (band_t(tid) < 0) return true;
+            if (!inO_t(tid)) return true;
         }
         return false;
     };
@@ -3063,8 +2746,6 @@ void TopoOffsetTetMesh::t_ops_grow()
     // 30 app_leaves_input and 2 AMIPS refusals on the stale state are gone; the outside count 0 at
     // every R3 start, no throw.
     m_t_ops_grow_hold_tracked = true;
-    if (nb != 1)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
     if (!envelope_for(-1))
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop needs the input's envelope");
     // settle_mark: the tested points of the exit test's max_tol clause, "the front vertices, and
@@ -3084,8 +2765,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         return 0.5 *
                (m_vertex_attribute[a].m_sizing_scalar + m_vertex_attribute[b].m_sizing_scalar);
     };
-    const double fdelta = deltas[0]; // the one entry's
-    const double fvtol = vtols[0]; // the vertex tolerance (tau)
     // The domain wall: the faces with one tet (untracked in the engine, as 2D's wall edges; the
     // envelope check, below). R3's substructure for O and for I ("the substructure of I, defined
     // as that of O with I in place of O", main.tex, Implementation): the faces of the complex in at
@@ -3344,17 +3023,15 @@ void TopoOffsetTetMesh::t_ops_grow()
     // a tet that is not in O, and is forbidden by its tags or has a face that is
     const auto un_forb = [&](const size_t t) {
         if (inO_t(t)) return false;
-        if (!allowed_tet_k(0, t)) return true;
+        if (!allowed_tet(t)) return true;
         const T4 q = sorted_tet(t);
         if (has_w && std::any_of(q.begin(), q.end(), beyond))
             return false; // the front has W's level set to reach there
         for (const F3& f : faces_of(q))
-            if (!allowed_face_k(0, f)) return true;
+            if (!allowed_face(f)) return true;
         for (const E2& e : edges_of_tet(q))
-            if (!allowed_edge_k(0, e[0], e[1])) return true;
-        return std::any_of(q.begin(), q.end(), [&](const size_t v) {
-            return !allowed_vertex_k(0, v);
-        });
+            if (!allowed_edge(e[0], e[1])) return true;
+        return std::any_of(q.begin(), q.end(), [&](const size_t v) { return !allowed_vertex(v); });
     };
     // The gap at the open tet t0, the open tets joined through simplices not in O: 0 to claim all
     // of it keeps O's topology, 1 it does not, 2 it has a tet of un_forb(). To claim it keeps the
@@ -3458,7 +3135,6 @@ void TopoOffsetTetMesh::t_ops_grow()
         return es;
     };
     const auto r3_begin = [&]() {
-        assign_bands();
         std::vector<T4> all;
         for (const Tuple& t : get_tets()) all.push_back(sorted_tet(t.tid(*this)));
         nfr_now = nf_folds(nfr_edges(all));
@@ -3489,18 +3165,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             if (forget) {
                 memo_forget(r3_removed);
                 memo_forget(r3_new);
-            }
-            for (const T4& t4 : r3_made) {
-                if (inO_t(tid_of(t4))) tband[t4] = 0;
-                for (const F3& f : faces_of(t4)) {
-                    if (inO_f(f)) fband[f] = 0;
-                }
-                for (const E2& e : edges_of_tet(t4)) {
-                    if (inO_e(e[0], e[1])) eband[e] = 0;
-                }
-                for (const size_t v : t4) {
-                    if (inO_v(v)) set_vband(v, 0);
-                }
             }
             // Uday 12-17: R3 keeps the take's rule (claimed_forbidden() says it): an operation that
             // leaves a claimed tet with a face its band forbids is refused. Why: MEASURED (log
@@ -3572,7 +3236,6 @@ void TopoOffsetTetMesh::t_ops_grow()
             nfr_refused,
             nfr_now.size(),
             nfr_split);
-        assign_bands();
     };
     // R3a, length splits: the engine's pass
     // (split_all_edges()), longest first until no edge has length >= 4/3 l s
@@ -4114,7 +3777,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             size_t n = 0;
             for (const Tuple& t : get_vertices()) {
                 const size_t v = t.vid(*this);
-                n += on_front(v) && std::abs(dist(v) - fdelta) > fvtol;
+                n += on_front(v) && std::abs(dist(v) - delta) > tol;
             }
             return n;
         };
@@ -4402,8 +4065,8 @@ void TopoOffsetTetMesh::t_ops_grow()
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
-            fmin = std::min(fmin, dist(v) / fdelta);
-            fmax = std::max(fmax, dist(v) / fdelta);
+            fmin = std::min(fmin, dist(v) / delta);
+            fmax = std::max(fmax, dist(v) / delta);
         }
         size_t open = 0;
         const auto lab_v = [&](const size_t v) { return m_vertex_extra[v].label; };
@@ -4482,11 +4145,11 @@ void TopoOffsetTetMesh::t_ops_grow()
         };
         const auto front_at = [&](const std::vector<size_t>& ts) {
             for (const size_t t : ts)
-                if (band_t(t) < 0) return true;
+                if (!inO_t(t)) return true;
             return false;
         };
         for (const E2& e : (settle_level == 1 ? all_edges() : std::vector<E2>{})) {
-            if (band_e(e[0], e[1]) < 0) continue;
+            if (!inO_e(e[0], e[1])) continue;
             const std::vector<F3> fs = faces_at_edge(e[0], e[1]);
             if (!front_at(tids_at_edge(e[0], e[1])) && std::none_of(fs.begin(), fs.end(), wall_f))
                 continue;
@@ -4494,7 +4157,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             x.e_fail += past_max_tol({e[0], e[1]});
         }
         for (const F3& f : (settle_level == 2 ? all_faces() : std::vector<F3>{})) {
-            if (band_f(f) < 0 || !(front_at(tids_at_face(f)) || wall_f(f))) continue;
+            if (!inO_f(f) || !(front_at(tids_at_face(f)) || wall_f(f))) continue;
             ++x.faces;
             x.f_fail += past_max_tol({f[0], f[1], f[2]});
         }
@@ -4541,14 +4204,14 @@ void TopoOffsetTetMesh::t_ops_grow()
         std::vector<size_t> fpt;
         if (!fe.empty()) {
             for (const size_t tid : all_tids())
-                if (!allowed_tet_k(0, tid))
+                if (!allowed_tet(tid))
                     for (const F3& f : faces_of(sorted_tet(tid))) ftri.push_back(f);
             for (const F3& f : all_faces())
-                if (!allowed_face_k(0, f)) ftri.push_back(f);
+                if (!allowed_face(f)) ftri.push_back(f);
             for (const E2& e : all_edges())
-                if (!allowed_edge_k(0, e[0], e[1])) fseg.push_back(e);
+                if (!allowed_edge(e[0], e[1])) fseg.push_back(e);
             for (const Tuple& t : get_vertices())
-                if (!allowed_vertex_k(0, t.vid(*this))) fpt.push_back(t.vid(*this));
+                if (!allowed_vertex(t.vid(*this))) fpt.push_back(t.vid(*this));
         }
         size_t far = 0, fresh = 0;
         for (const E2& e : fe) {
@@ -4623,7 +4286,7 @@ void TopoOffsetTetMesh::t_ops_grow()
             "scalars s {:.4g} to {:.4g}; split at >= {:.4g} l s, collapse below {:.4g} l s; the "
             "feature tubes {}",
             m_params.l,
-            m_params.l / fdelta,
+            m_params.l / delta,
             m_params.l / l_term,
             smin,
             smax,
@@ -4919,10 +4582,10 @@ void TopoOffsetTetMesh::t_ops_grow()
                 auto kc_od_t = od_t;
                 auto kc_od_v = od_v;
                 const auto kc_left = [&](const size_t v) { // a front vertex off the level set
-                    if (band_v(v) < 0 || vf(v).side == grow_exact::Side::OnLevelSet || held_i(v))
+                    if (!inO_v(v) || vf(v).side == grow_exact::Side::OnLevelSet || held_i(v))
                         return false;
                     for (const size_t tid : get_one_ring_tids_for_vertex(v))
-                        if (band_t(tid) < 0) return true;
+                        if (!inO_t(tid)) return true;
                     return false;
                 };
                 un_t.clear();
@@ -4967,8 +4630,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     kc_copy(kc.vx, m_vertex_extra.m_attributes, v);
                 };
                 const auto kc_all = [&]() {
-                    if (nb != 1)
-                        log_and_throw_error("EXPERIMENTAL_t_ops_grow is written for one band only");
                     kc_off.clear();
                     for (size_t v = 0; v < vert_capacity(); ++v) {
                         kc_vtx(v, false);
@@ -4989,21 +4650,20 @@ void TopoOffsetTetMesh::t_ops_grow()
                     double d = 0;
                     if (cu_edge(e, true)) std::tie(d, kc_far_t[e]) = kc_top(e);
                     if (const CuCut& k = cu_edge(e, false))
-                        d = std::max(d, std::abs(dist_k(0, to_double(k->point)) - delta));
+                        d = std::max(d, std::abs(dist_at(to_double(k->point)) - delta));
                     return kc_far_memo[e] = d;
                 };
                 const auto kc_far_f = [&](const F3& f) {
                     const CuTri k = cu_tri(f);
                     if (k.rule <= 1) return 0.;
                     // the point where the rule cuts, and 45 points on the triangle
-                    double d = std::abs(dist_k(0, to_double(k.point)) - delta);
+                    double d = std::abs(dist_at(to_double(k.point)) - delta);
                     for (int i = 0; i <= 8; ++i)
                         for (int j = 0; i + j <= 8; ++j)
                             d = std::max(
                                 d,
                                 std::abs(
-                                    dist_k(
-                                        0,
+                                    dist_at(
                                         (i * P(f[0]) + j * P(f[1]) + (8 - i - j) * P(f[2])) / 8.) -
                                     delta));
                     return d;
@@ -5167,16 +4827,6 @@ void TopoOffsetTetMesh::t_ops_grow()
                     for (size_t t = kc_t0; t < tet_capacity(); ++t) {
                         kc_T[t].m_is_removed = true;
                         kc_tet(t, false);
-                    }
-                    for (const size_t t : ts) {
-                        if (t >= kc_t0 || kc_T[t].m_is_removed) continue;
-                        const T4 q = sorted_tet(t);
-                        if (inO_t(t)) tband[q] = 0;
-                        for (const F3& f : faces_of(q))
-                            if (inO_f(f)) fband[f] = 0;
-                        for (const E2& e : edges_of_tet(q))
-                            if (inO_e(e[0], e[1])) eband[e] = 0;
-                        for (const size_t v : q) set_vband(v, inO_v(v) ? 0 : -1);
                     }
                     queue1.clear(), queue2.clear();
                     od_cuts.clear();
@@ -5636,9 +5286,9 @@ void TopoOffsetTetMesh::t_ops_grow()
                     "edges root {}, rise {}, dip {}, of triangles rise {}, dip {}, of the "
                     "triangles tracked {}, on the bounding box {}; most passes of a take {}",
                     round,
-                    vtols[0],
+                    tol,
                     m_offset_params.t_ops_grow_tau_prime,
-                    tols[0],
+                    m_offset_params.t_ops_grow_max_tol,
                     cus.split[1],
                     cus.split[2],
                     cus.split[3],
@@ -5970,42 +5620,21 @@ void TopoOffsetTetMesh::t_ops_grow()
                 rs.t_c);
         }
         {
-            const size_t nob = no_band();
-            if (nb > 1 || nob > 0 || in_two_bands > 0) {
-                std::vector<std::array<size_t, 4>> n(nb, {{0, 0, 0, 0}});
-                for (const Tuple& t : get_vertices()) {
-                    const int b = band_v(t.vid(*this));
-                    if (b >= 0) ++n[size_t(b)][0];
-                }
-                for (const auto& [a, b] : all_edges()) {
-                    const int c = band_e(a, b);
-                    if (c >= 0) ++n[size_t(c)][1];
-                }
-                for (const F3& f : all_faces()) {
-                    const int c = band_f(f);
-                    if (c >= 0) ++n[size_t(c)][2];
-                }
-                for (const size_t tid : all_tids()) {
-                    const int c = band_t(tid);
-                    if (c >= 0) ++n[size_t(c)][3];
-                }
-                std::string per;
-                for (size_t k = 0; k < nb; ++k) {
-                    per += fmt::format(
-                        "{}band {} holds {} vertices, {} edges, {} faces, {} tets",
-                        k == 0 ? "" : ", ",
-                        k + 1,
-                        n[k][0],
-                        n[k][1],
-                        n[k][2],
-                        n[k][3]);
-                }
+            // A claim writes only simplices not in O, so this stays 0.
+            if (in_two_bands > 0) {
+                std::array<size_t, 4> n{{0, 0, 0, 0}};
+                for (const Tuple& t : get_vertices()) n[0] += inO_v(t.vid(*this));
+                for (const auto& [a, b] : all_edges()) n[1] += inO_e(a, b);
+                for (const F3& f : all_faces()) n[2] += inO_f(f);
+                for (const size_t tid : all_tids()) n[3] += inO_t(tid);
                 logger().info(
-                    "\t[grow] round {} bands: {}; simplices of O with no band {}; claims of a "
-                    "simplex already in a band {}",
+                    "\t[grow] round {} bands: band 1 holds {} vertices, {} edges, {} faces, {} "
+                    "tets; simplices of O with no band 0; claims of a simplex already in a band {}",
                     round,
-                    per,
-                    nob,
+                    n[0],
+                    n[1],
+                    n[2],
+                    n[3],
                     in_two_bands);
             }
         }
@@ -6048,11 +5677,10 @@ void TopoOffsetTetMesh::t_ops_grow()
     // x's band. And whether each vertex of I_{<k} has its whole star in O.
     {
         const auto forb_in_star = [&](const size_t x) {
-            const int k = std::max(band_v(x), 0);
-            bool r = !allowed_vertex_k(k, x);
-            for (const size_t y : link(x)) r = r || !allowed_edge_k(k, x, y);
-            for (const F3& f : faces_at(x)) r = r || !allowed_face_k(k, f);
-            for (const size_t t : tids_at(x)) r = r || !allowed_tet_k(k, t);
+            bool r = !allowed_vertex(x);
+            for (const size_t y : link(x)) r = r || !allowed_edge(x, y);
+            for (const F3& f : faces_at(x)) r = r || !allowed_face(f);
+            for (const size_t t : tids_at(x)) r = r || !allowed_tet(t);
             return r;
         };
         size_t n_touch = 0, touch_low = 0, touch_forb = 0, n_low = 0, open = 0, open_forb = 0,
@@ -6066,7 +5694,7 @@ void TopoOffsetTetMesh::t_ops_grow()
                 bool whole = true, left = false; // left: an allowed tet at x not in O
                 for (const size_t t : tids_at(x)) {
                     whole = whole && inO_t(t);
-                    left = left || (!inO_t(t) && allowed_tet_k(std::max(band_v(x), 0), t));
+                    left = left || (!inO_t(t) && allowed_tet(t));
                 }
                 open += !whole;
                 open_forb += !whole && forb_in_star(x);
@@ -6130,12 +5758,13 @@ void TopoOffsetTetMesh::t_ops_grow()
         elapsed());
     if (frames) frame(out + "_grow_mesh_end.vtu", true);
 
-    // The output: band k's tets carry entry k's output tags (the loop's add_band()); O's faces,
-    // edges and vertices without a tet are in the frames only. As 2D's with tets for faces.
+    // The output: the tets of O not in I carry the entry's output tags (the loop's add_band());
+    // O's faces, edges and vertices without a tet are in the frames only. As 2D's with tets for
+    // faces.
     for (const size_t tid : all_tids()) {
-        if (!inO_t(tid) || m_tet_attribute[tid].label == 1 || band_t(tid) < 0) continue;
+        if (!inO_t(tid) || m_tet_attribute[tid].label == 1) continue;
         CellTag t = m_tet_attribute[tid].tag;
-        t.insert(out_ids_k[size_t(band_t(tid))].begin(), out_ids_k[size_t(band_t(tid))].end());
+        t.insert(out_ids.begin(), out_ids.end());
         if (has_body(t)) {
             t.erase(0);
         } else {

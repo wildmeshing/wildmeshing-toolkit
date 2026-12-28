@@ -175,13 +175,14 @@ void TopoOffsetTriMesh::t_ops_grow()
     // (label_input_complex()), and the side the band grows into is the forbidden features' alone.
     // A region's boundary as I: select its curves, e.g. "curve ambient | tag_0".
     using Direction = Parameters::Offset::Direction;
-    const size_t nb = m_offset_params.offsets.size();
-    for (size_t k = 0; k < nb; ++k) {
-        if (m_offset_params.direction(k) != Direction::Out) {
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: no direction; select a region's boundary curves as "
-                "tracked features and forbid the side not to grow into");
-        }
+    // One offset entry: O is the set of simplices with a label other than 0, so a simplex is in
+    // O or not and there is no second band to tell apart.
+    if (m_offset_params.offsets.size() != 1)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
+    if (m_offset_params.direction(0) != Direction::Out) {
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow: no direction; select a region's boundary curves as "
+            "tracked features and forbid the side not to grow into");
     }
     if (!m_band_exact)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the band integral is not built");
@@ -251,31 +252,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     // The stall refinement's state (the exit check, below). As 3D's.
     double sr_prev = 0.;
     int sr_cooldown = 0;
-    // Per band: delta_k, its tolerance (tau, one for every band), and f_k,
-    // the minimum over the pieces of I that entry k owns (m_region_offset) of their exact
-    // distances. One entry: f_0 is f.
-    std::vector<double> deltas(nb), tols(nb);
-    std::vector<std::vector<int>> pieces(nb);
-    for (size_t k = 0; k < nb; ++k) {
-        deltas[k] = nb == 1 ? delta : m_offset_params.offsets[k].target_distance;
-        tols[k] = tol;
-    }
-    if (nb > 1) {
-        for (size_t r = 0; r < m_region_band_exact.size() && r < m_region_offset.size(); ++r) {
-            if (m_region_offset[r] >= 0 && size_t(m_region_offset[r]) < nb)
-                pieces[size_t(m_region_offset[r])].push_back(int(r));
-        }
-        for (size_t k = 0; k < nb; ++k) {
-            if (pieces[k].empty())
-                log_and_throw_error("EXPERIMENTAL_t_ops_grow: entry {} has no input", k);
-        }
-    }
-    const auto dist_k = [&](const int k, const Vector2d& q) {
-        if (nb == 1) return dist_at(q);
-        double d = std::numeric_limits<double>::infinity();
-        for (const int r : pieces[size_t(k)]) d = std::min(d, band_exact_for(r)->distance(q));
-        return d;
-    };
     // max_tol > tau, the tolerance of the exit test and of the rise and dip cut rules, one value
     // fixed for the run (main.tex, sec:brief), read by the cut rules (cr_at()), by the rise side
     // of the exit's in_band() and by IL1's (ii) and (iii).
@@ -285,8 +261,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // positive decides alone" (main.tex, Implementation). Kept with the exact position it was read
     // at, the side of the level set there, and an id that no other vertex and no other position
     // has: what depends on the positions of some vertices alone is kept with their ids. cp: the
-    // constants of the tests, exact values of the numbers given. dist() and dist_k(), in doubles,
-    // are for the log and the pictures.
+    // constants of the tests, exact values of the numbers given. dist(), in doubles,
+    // is for the log and the pictures.
     const grow_exact::CutParams cp{
         Rational(delta),
         Rational(tol),
@@ -333,32 +309,13 @@ void TopoOffsetTriMesh::t_ops_grow()
     // f < delta - tau" (main.tex, sec:offset).
     const auto beyond = [&](const size_t v) { return vf(v).side == grow_exact::Side::Beyond; };
 
-    std::vector<CellTag> out_ids_k(nb);
-    CellTag out_ids; // every band's
-    for (size_t k = 0; k < nb; ++k) {
-        for (const std::string& name : m_offset_params.offsets[k].output_tags) {
-            const auto it = m_tag_name_to_id.find(name);
-            if (it == m_tag_name_to_id.end()) {
-                log_and_throw_error("EXPERIMENTAL_t_ops_grow: output tag {} is not a tag", name);
-            }
-            out_ids_k[k].insert(it->second);
-            out_ids.insert(it->second);
+    CellTag out_ids; // the entry's output tags
+    for (const std::string& name : m_offset_params.offsets[0].output_tags) {
+        const auto it = m_tag_name_to_id.find(name);
+        if (it == m_tag_name_to_id.end()) {
+            log_and_throw_error("EXPERIMENTAL_t_ops_grow: output tag {} is not a tag", name);
         }
-    }
-    // Several entries: for the take at s of entry k, O is the set of simplices carrying k's output
-    // tags, so entries with the same output tags are one O (two inputs of one tag merge or stay
-    // apart by the self-touch rule), each entry keeping its own input, f_k and delta_k. Entries
-    // with different output tags need another band's output tag read as a tag value, which this
-    // loop does not do: the tag part of the permission skips every output tag, and the output tags
-    // reach the mesh only at the end.
-    for (size_t k = 1; k < nb; ++k) {
-        if (out_ids_k[k] != out_ids_k[0]) {
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: entry {} has other output tags than entry 1; entries "
-                "with different output tags are not read yet (entries with the same output tags "
-                "are one band)",
-                k + 1);
-        }
+        out_ids.insert(it->second);
     }
     // Framework, the permission (Uday 12-13: "the contact rules should just be a way to set allows
     // and forbidden ... per tracked feature ... an opt-out way, where everything is allowed, and
@@ -379,8 +336,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // EXPERIMENTAL_t_ops_allow_contact, t an output tag of the band, forbids the feature with that
     // name; the start log lists every feature by name. Two parts of O are told apart by the
     // self-contact rule, which is not a feature of the input.
-    std::vector<char> self_touch(nb, 0);
-    std::vector<std::set<std::string>> forbid_names(nb);
+    bool self_touch = false;
+    std::set<std::string> forbid_names;
     std::string unread;
     for (const auto& [n1, n2, type] : m_offset_params.t_ops_allow_contact) {
         const auto i1 = m_tag_name_to_id.find(n1);
@@ -388,16 +345,14 @@ void TopoOffsetTriMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_allow_contact: unknown tag {}", n1);
         }
         if (type == "forbid") {
-            for (size_t k = 0; k < nb; ++k) {
-                if (out_ids_k[k].count(i1->second)) forbid_names[k].insert(n2);
-            }
+            if (out_ids.count(i1->second)) forbid_names.insert(n2);
             continue;
         }
-        // Band k may touch itself iff an entry pairs its output tags (a pair (x, x): x's boundary
-        // may touch itself): two parts of the band merge.
+        // The band may touch itself iff an entry pairs its output tags (a pair (x, x): x's
+        // boundary may touch itself): two parts of the band merge.
         const auto i2 = m_tag_name_to_id.find(n2);
         bool read = false;
-        for (size_t k = 0; i2 != m_tag_name_to_id.end() && k < nb; ++k) {
+        if (i2 != m_tag_name_to_id.end()) {
             // The weld pair (output tag, selection) that EXPERIMENTAL_t_ops_no_march adds
             // (Parameters.h) says only that I is in O from the start, also when the output tag is
             // the selection itself. Read as a pair of two output tags it let the band touch
@@ -405,19 +360,19 @@ void TopoOffsetTriMesh::t_ops_grow()
             // explicitly asked"; MEASURED 12-15, m6 with output tag = selection "balls": the
             // log's "may touch itself: yes" with no contact entry, and the 40 balls' bands
             // merged). A self pair written in the config ("through" unless typed) still counts.
-            if (type == "weld" && out_ids_k[k].count(i1->second) &&
-                n2 == m_offset_params.offsets[k].selection) {
+            if (type == "weld" && out_ids.count(i1->second) &&
+                n2 == m_offset_params.offsets[0].selection) {
                 read = true;
-                continue;
+            } else {
+                if (out_ids.count(i1->second) && out_ids.count(i2->second)) {
+                    self_touch = true;
+                    read = true;
+                }
+                // The pair (output tag, selection) that EXPERIMENTAL_t_ops_no_march adds itself
+                // (Parameters.h): I is in O from the start, nothing to read.
+                read = read ||
+                       (out_ids.count(i1->second) && n2 == m_offset_params.offsets[0].selection);
             }
-            if (out_ids_k[k].count(i1->second) && out_ids_k[k].count(i2->second)) {
-                self_touch[k] = 1;
-                read = true;
-            }
-            // The pair (output tag, selection) that EXPERIMENTAL_t_ops_no_march adds itself
-            // (Parameters.h): I is in O from the start, nothing to read.
-            read = read ||
-                   (out_ids_k[k].count(i1->second) && n2 == m_offset_params.offsets[k].selection);
         }
         if (!read) unread += fmt::format(" [{}, {}, {}]", n1, n2, type);
     }
@@ -431,18 +386,15 @@ void TopoOffsetTriMesh::t_ops_grow()
         return get_tuple_from_edge(simplex::Edge(a, b));
     };
     // The features (TopoOffsetTriMesh::tracked_feature_*), with the bands' output tags left out,
-    // and per band and feature whether it is forbidden, kept in step as features are met.
+    // and per feature whether it is forbidden, kept in step as features are met.
     TrackedFeatures tfs;
     tfs.skip = out_ids;
     const std::vector<std::string>& feature_names = tfs.names;
     const std::vector<int>& feature_dim = tfs.dims;
-    std::vector<std::vector<char>> forbidden_k(nb); // per band, per feature
+    std::vector<char> forbidden; // per feature
     const auto sync = [&]() {
-        for (size_t k = 0; k < nb; ++k) {
-            while (forbidden_k[k].size() < tfs.names.size())
-                forbidden_k[k].push_back(
-                    forbid_names[k].count(tfs.names[forbidden_k[k].size()]) ? 1 : 0);
-        }
+        while (forbidden.size() < tfs.names.size())
+            forbidden.push_back(forbid_names.count(tfs.names[forbidden.size()]) ? 1 : 0);
     };
     // Speed-up, exact, as 3D's: each simplex's feature is read once and kept by its sorted
     // vertices. A feature depends only on the tags and edge records in the simplex's closed star,
@@ -477,17 +429,17 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto feature_v = [&](const size_t v) {
         return memo(memo_v, v, [&] { return tracked_feature_v(tfs, v); });
     };
-    const auto allowed_face_k = [&](const int k, const size_t fid) {
+    const auto allowed_face = [&](const size_t fid) {
         const int id = feature_f(fid);
-        return forbidden_k[size_t(k)][size_t(id)] == 0;
+        return forbidden[size_t(id)] == 0;
     };
-    const auto allowed_edge_k = [&](const int k, const size_t a, const size_t b) {
+    const auto allowed_edge = [&](const size_t a, const size_t b) {
         const int id = feature_e(a, b);
-        return forbidden_k[size_t(k)][size_t(id)] == 0;
+        return forbidden[size_t(id)] == 0;
     };
-    const auto allowed_vertex_k = [&](const int k, const size_t v) {
+    const auto allowed_vertex = [&](const size_t v) {
         const int id = feature_v(v);
-        return forbidden_k[size_t(k)][size_t(id)] == 0;
+        return forbidden[size_t(id)] == 0;
     };
 
     // The forbidden set W gets a level set of its own at distance l, as 3D's. W: the forbidden
@@ -496,13 +448,13 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::map<std::array<size_t, 2>, bool> se; // with whether it is in I
         std::set<size_t> sv;
         for (const Tuple& t : get_faces()) {
-            if (!allowed_face_k(0, t.fid(*this))) continue;
+            if (!allowed_face(t.fid(*this))) continue;
             Tuple e = t;
             for (int j = 0; j < 3; ++j) {
                 const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
-                if (!allowed_edge_k(0, a, b))
+                if (!allowed_edge(a, b))
                     se[{{std::min(a, b), std::max(a, b)}}] = m_edge_extra[e.eid(*this)].label == 1;
-                if (!allowed_vertex_k(0, a)) sv.insert(a);
+                if (!allowed_vertex(a)) sv.insert(a);
                 e = e.switch_vertex(*this).switch_edge(*this);
             }
         }
@@ -544,13 +496,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         return m_edge_extra[eid_of(a, b)].label != 0;
     };
     const auto inO_f = [&](const size_t fid) { return m_face_extra[fid].label != 0; };
-    // The band of a simplex of O, kept here by vertex ids (the labels say "in a band", these say
-    // which): set from the entries at the start, by each claim and for the pieces of O that
-    // restoring (C) makes. -1 off O; -2 in O with no band recorded (counted each round, must stay
-    // 0).
-    std::vector<int> vband;
-    std::map<std::array<size_t, 2>, int> eband;
-    std::map<std::array<size_t, 3>, int> fband;
     const auto ekey = [](const size_t a, const size_t b) {
         return std::array<size_t, 2>{{std::min(a, b), std::max(a, b)}};
     };
@@ -559,46 +504,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::array<size_t, 3> k{{vs[0], vs[1], vs[2]}};
         std::sort(k.begin(), k.end());
         return k;
-    };
-    const auto band_v = [&](const size_t v) {
-        if (m_vertex_extra[v].label == 0) return -1;
-        return v < vband.size() && vband[v] >= 0 ? vband[v] : -2;
-    };
-    const auto band_e = [&](const size_t a, const size_t b) {
-        if (!inO_e(a, b)) return -1;
-        const auto it = eband.find(ekey(a, b));
-        return it == eband.end() ? -2 : it->second;
-    };
-    const auto band_f = [&](const size_t fid) {
-        if (!inO_f(fid)) return -1;
-        const auto it = fband.find(fkey(fid));
-        return it == fband.end() ? -2 : it->second;
-    };
-    // The tag part of the permission as the frames show it: for its band if in one, else
-    // forbidden to every band.
-    const auto allowed_vertex = [&](const size_t v) {
-        const int k = band_v(v);
-        if (k >= 0) return allowed_vertex_k(k, v);
-        for (size_t j = 0; j < nb; ++j) {
-            if (allowed_vertex_k(int(j), v)) return true;
-        }
-        return false;
-    };
-    const auto allowed_edge = [&](const size_t a, const size_t b) {
-        const int k = band_e(a, b);
-        if (k >= 0) return allowed_edge_k(k, a, b);
-        for (size_t j = 0; j < nb; ++j) {
-            if (allowed_edge_k(int(j), a, b)) return true;
-        }
-        return false;
-    };
-    const auto allowed_face = [&](const size_t fid) {
-        const int k = band_f(fid);
-        if (k >= 0) return allowed_face_k(k, fid);
-        for (size_t j = 0; j < nb; ++j) {
-            if (allowed_face_k(int(j), fid)) return true;
-        }
-        return false;
     };
 
     // A set of simplices by membership tests (D(s)).
@@ -636,13 +541,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     // (split_face, split_edge at EdgeSplitMode::Midpoint): a triangle at its centroid, an edge at
     // its midpoint, never refused; the hooks place the vertex (split_mid()). The split hooks carry
     // labels and tags (see the top), so each new simplex takes the membership in O and the
-    // permission of the old open simplex it lies in: the new vertex is in no band unless that
-    // simplex is, and the pieces of a simplex of O stay in O. Here each such piece also takes that
-    // simplex's band.
-    const auto set_vband = [&](const size_t v, const int b) {
-        if (v >= vband.size()) vband.resize(vert_capacity(), -1);
-        vband[v] = b;
-    };
+    // permission of the old open simplex it lies in: the new vertex is in O only if that simplex
+    // is, and the pieces of a simplex of O stay in O.
     // Diagnostic, off by default: with the environment variable WMTK_GROW_OP_DUMP set, the file
     // <output>_operations.txt gets the mesh and O after every cut, claim, give-up and remeshing
     // pass, as changes from the state before: "F round queue pass operation s what" heads an
@@ -724,13 +624,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     // at the double position of that point, or, if a triangle is inverted or flat there, at the
     // exact point, un-rounded. So a piece lies in the simplex it is a piece of up to that rounding.
     const auto split_mid = [&](const size_t a, const size_t b, const Rational& from_a) {
-        const int be = band_e(a, b);
-        std::vector<std::pair<size_t, int>> beyond; // each face at (a, b): its third vertex, band
-        for (const size_t f : get_incident_fids_for_edge(a, b)) {
-            for (const size_t c : oriented_tri_vids(f)) {
-                if (c != a && c != b) beyond.push_back({c, band_f(f)});
-            }
-        }
         const Tuple t = edge_tuple(a, b);
         // "A vertex that a split makes ... takes an index larger than that of every other vertex of
         // the mesh" (main.tex, Implementation): m is the first index never used; a split that gave
@@ -746,35 +639,21 @@ void TopoOffsetTriMesh::t_ops_grow()
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed", a, b);
         }
         m_edge_split_mode = EdgeSplitMode::Midpoint;
-        if (be >= 0) {
-            set_vband(m, be);
-            eband[ekey(a, m)] = be;
-            eband[ekey(m, b)] = be;
-        }
-        for (const auto& [c, bc] : beyond) {
-            if (bc < 0) continue;
-            eband[ekey(m, c)] = bc;
-            fband[fkey(fid_of(a, m, c))] = bc;
-            fband[fkey(fid_of(m, b, c))] = bc;
-        }
         od_ev(fmt::format("cut {} {} {} {} {:.9g}", od_why, a, b, m, from_a.to_double()));
     };
 
     // Framework (Uday 12-17): forbidding governs claims only. A take claims only simplices of
     // D(s), every face allowed, a vertex included; I may hold forbidden simplices (a forbidden
     // curve on A's boundary is in O from the start). Whether claimed triangle fid (label 2) has a
-    // face its band forbids, a vertex included, by the config's permission (allowed_*_k(); not
+    // face its band forbids, a vertex included, by the config's permission (allowed_*(); not
     // the self-touch clause, which is relative to a take vertex). R3 keeps the same rule (the (C)
     // check below), and the round's log counts these triangles. As 3D's, with triangles.
     const auto claimed_forbidden = [&](const size_t fid) {
         if (m_face_extra[fid].label != 2) return false;
-        int k = band_f(fid);
-        if (k < 0 && nb == 1) k = 0;
-        if (k < 0) return false;
-        if (!allowed_face_k(k, fid)) return true;
+        if (!allowed_face(fid)) return true;
         const auto t = oriented_tri_vids(fid);
         for (size_t j = 0; j < 3; ++j) {
-            if (!allowed_edge_k(k, t[j], t[(j + 1) % 3]) || !allowed_vertex_k(k, t[j])) return true;
+            if (!allowed_edge(t[j], t[(j + 1) % 3]) || !allowed_vertex(t[j])) return true;
         }
         return false;
     };
@@ -788,73 +667,20 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto shortest_edges = [&]() {
         double of_o = std::numeric_limits<double>::infinity(), at_o = of_o;
         for (const auto& [a, b] : all_edges()) {
-            if (band_v(a) == -1 && band_v(b) == -1) continue;
+            if (!inO_v(a) && !inO_v(b)) continue;
             const double r = (P(a) - P(b)).norm() / l_term;
             at_o = std::min(at_o, r);
             if (inO_e(a, b)) of_o = std::min(of_o, r);
         }
         return std::make_pair(of_o, at_o);
     };
-    // O with no band recorded (see vband).
-    const auto no_band = [&]() {
-        size_t n = 0;
-        for (const Tuple& t : get_vertices()) n += band_v(t.vid(*this)) == -2;
-        for (const auto& [a, b] : all_edges()) n += band_e(a, b) == -2;
-        for (const size_t fid : all_fids()) n += band_f(fid) == -2;
-        return n;
-    };
-    // Each simplex of I to its entry's band: a vertex's entry (VertexExtra2d::offset), an edge's
-    // or a face's from its first vertex (the complexes of entries out share no vertex). A vertex
-    // of I with no entry recorded goes to the nearest input (counted).
-    size_t band_fallbacks = 0;
-    const auto assign_bands = [&]() {
-        vband.assign(vert_capacity(), -1);
-        eband.clear();
-        fband.clear();
-        for (const Tuple& t : get_vertices()) {
-            const size_t v = t.vid(*this);
-            if (!inO_v(v)) continue;
-            int k = nb == 1 ? 0 : m_vertex_extra[v].offset;
-            if (k < 0 || size_t(k) >= nb) {
-                ++band_fallbacks;
-                k = 0;
-                for (size_t j = 1; j < nb; ++j) {
-                    if (dist_k(int(j), P(v)) < dist_k(k, P(v))) k = int(j);
-                }
-            }
-            vband[v] = k;
-        }
-        // An edge or a face of I with no vertex in O (its vertices forbidden): the nearest input
-        // to its centroid (counted).
-        const auto first_band = [&](const std::vector<size_t>& vs) {
-            Vector2d c = Vector2d::Zero();
-            for (const size_t v : vs) {
-                if (vband[v] >= 0) return vband[v];
-                c += P(v) / double(vs.size());
-            }
-            if (nb == 1) return 0;
-            ++band_fallbacks;
-            int k = 0;
-            for (size_t j = 1; j < nb; ++j) {
-                if (dist_k(int(j), c) < dist_k(k, c)) k = int(j);
-            }
-            return k;
-        };
-        for (const auto& [a, b] : all_edges()) {
-            if (inO_e(a, b)) eband[ekey(a, b)] = first_band({a, b});
-        }
-        for (const size_t fid : all_fids()) {
-            const auto vs = oriented_tri_vids(fid);
-            if (inO_f(fid)) fband[fkey(fid)] = first_band({vs[0], vs[1], vs[2]});
-        }
-    };
     // Topology of a set of simplices that need not be closed: its order complex (the chains of
     // its face poset), which has the homotopy type of the set's open cells when the rest is
     // closed and is the subdivided complex when the set is closed. (components, Euler
     // characteristic), O against I each round. Without self-touch every claim keeps O's topology
     // (DESIGN.md, the cone condition, PROVEN), so the two agree; with it, a merge changes it.
-    // member(band, label) of each simplex.
-    const auto topology = [&](const std::function<bool(int, int)>& member) {
+    // member(label) of each simplex.
+    const auto topology = [&](const std::function<bool(int)>& member) {
         std::map<std::vector<size_t>, size_t> node;
         const auto key = [](std::vector<size_t> s) {
             std::sort(s.begin(), s.end());
@@ -862,15 +688,14 @@ void TopoOffsetTriMesh::t_ops_grow()
         };
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
-            if (member(band_v(v), m_vertex_extra[v].label)) node.emplace(key({v}), node.size());
+            if (member(m_vertex_extra[v].label)) node.emplace(key({v}), node.size());
         }
         for (const auto& [a, b] : all_edges()) {
-            if (member(band_e(a, b), m_edge_extra[eid_of(a, b)].label))
-                node.emplace(key({a, b}), node.size());
+            if (member(m_edge_extra[eid_of(a, b)].label)) node.emplace(key({a, b}), node.size());
         }
         for (const size_t fid : all_fids()) {
             const auto vs = oriented_tri_vids(fid);
-            if (member(band_f(fid), m_face_extra[fid].label))
+            if (member(m_face_extra[fid].label))
                 node.emplace(key({vs[0], vs[1], vs[2]}), node.size());
         }
         std::vector<size_t> parent(node.size());
@@ -911,10 +736,10 @@ void TopoOffsetTriMesh::t_ops_grow()
         const int64_t chi = int64_t(node.size()) - arcs + chains;
         return std::make_pair(roots.size(), chi);
     };
-    // O against I, every entry's simplices together (one O, see the entries above).
+    // O against I.
     const auto topo_str = [&]() {
-        const auto o = topology([](const int b, const int l) { return b >= 0 && l != 0; });
-        const auto i = topology([](const int b, const int l) { return b >= 0 && l == 1; });
+        const auto o = topology([](const int l) { return l != 0; });
+        const auto i = topology([](const int l) { return l == 1; });
         return fmt::format(
             "O ({}, {}), I ({}, {}){}",
             o.first,
@@ -954,13 +779,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             cells.size());
         o << "<PointData Scalars=\"f\"><DataArray type=\"Float64\" Name=\"f\" format=\"ascii\">\n";
         for (const size_t v : vids) o << fmt::format("{:.17g}\n", dist(v));
-        // Several bands: f_k per band, f1, f2, ...
-        for (size_t k = 0; nb > 1 && k < nb; ++k) {
-            o << fmt::format(
-                "</DataArray><DataArray type=\"Float64\" Name=\"f{}\" format=\"ascii\">\n",
-                k + 1);
-            for (const size_t v : vids) o << fmt::format("{:.17g}\n", dist_k(int(k), P(v)));
-        }
         o << "</DataArray></PointData>\n<Points><DataArray type=\"Float64\" "
              "NumberOfComponents=\"3\" "
              "format=\"ascii\">\n";
@@ -994,7 +812,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         o << "</DataArray>\n";
         o << "</CellData>\n</Piece>\n</UnstructuredGrid>\n</VTKFile>\n";
     };
-    // whole: every simplex; else O's alone. band_id: the band + 1, 0 off O.
+    // whole: every simplex; else O's alone. band_id: 1 in O, 0 off O.
     const auto frame = [&](const std::string& path, const bool whole) {
         std::vector<std::pair<std::vector<size_t>, std::array<int, 4>>> cells;
         for (const size_t fid : all_fids()) {
@@ -1002,18 +820,18 @@ void TopoOffsetTriMesh::t_ops_grow()
             const int l = m_face_extra[fid].label;
             if (whole || l != 0)
                 cells.push_back(
-                    {{vs[0], vs[1], vs[2]}, {{l, allowed_face(fid) ? 0 : 1, 2, band_f(fid) + 1}}});
+                    {{vs[0], vs[1], vs[2]}, {{l, allowed_face(fid) ? 0 : 1, 2, int(l != 0)}}});
         }
         for (const auto& [a, b] : all_edges()) {
             const int l = m_edge_extra[eid_of(a, b)].label;
             if (whole || l != 0)
-                cells.push_back({{a, b}, {{l, allowed_edge(a, b) ? 0 : 1, 1, band_e(a, b) + 1}}});
+                cells.push_back({{a, b}, {{l, allowed_edge(a, b) ? 0 : 1, 1, int(l != 0)}}});
         }
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             const int l = m_vertex_extra[v].label;
             if (whole || l != 0)
-                cells.push_back({{v}, {{l, allowed_vertex(v) ? 0 : 1, 0, band_v(v) + 1}}});
+                cells.push_back({{v}, {{l, allowed_vertex(v) ? 0 : 1, 0, int(l != 0)}}});
         }
         write_cells(path, cells);
     };
@@ -1102,17 +920,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             open.size(),
             tube.size());
     }
-    assign_bands();
-    std::string bands_str;
-    for (size_t k = 0; nb > 1 && k < nb; ++k) {
-        bands_str += fmt::format(
-            "{}band {} delta {:.6g} ({} pieces of I)",
-            k == 0 ? "; " : ", ",
-            k + 1,
-            deltas[k],
-            pieces[k].size());
-    }
-    // The tracked features of the input, each with its simplex counts and permission per band (the
+    // The tracked features of the input, each with its simplex counts and permission (the
     // number is the "feature" cell value of the frames); a forbidden name that names no feature is
     // an error, so a misspelt name cannot leave everything allowed.
     const auto feature_counts = [&]() {
@@ -1130,8 +938,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto features_json = [&](const std::vector<std::array<size_t, 3>>& c) {
         std::string s;
         for (size_t i = 0; i < feature_names.size(); ++i) {
-            std::vector<int> fb;
-            for (size_t k = 0; k < nb; ++k) fb.push_back(forbidden_k[k][i]);
             s += fmt::format(
                 "{}{{\"id\": {}, \"name\": \"{}\", \"dim\": {}, \"vertices\": {}, \"edges\": {}, "
                 "\"faces\": {}, \"forbidden\": [{}]}}",
@@ -1142,31 +948,24 @@ void TopoOffsetTriMesh::t_ops_grow()
                 c[i][0],
                 c[i][1],
                 c[i][2],
-                fmt::join(fb, ", "));
+                int(forbidden[i]));
         }
         return "[\n" + s + "\n]\n";
     };
     {
         const auto c = feature_counts();
-        for (size_t k = 0; k < nb; ++k) {
-            for (const std::string& name : forbid_names[k]) {
-                if (std::find(feature_names.begin(), feature_names.end(), name) ==
-                    feature_names.end()) {
-                    log_and_throw_error(
-                        "EXPERIMENTAL_t_ops_allow_contact: no tracked feature is named '{}'; the "
-                        "features: {}",
-                        name,
-                        fmt::join(feature_names, "; "));
-                }
+        for (const std::string& name : forbid_names) {
+            if (std::find(feature_names.begin(), feature_names.end(), name) ==
+                feature_names.end()) {
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_allow_contact: no tracked feature is named '{}'; the "
+                    "features: {}",
+                    name,
+                    fmt::join(feature_names, "; "));
             }
         }
         for (size_t i = 0; i < feature_names.size(); ++i) {
-            std::string by;
-            for (size_t k = 0; k < nb; ++k)
-                by += fmt::format(
-                    "{}{}",
-                    nb == 1 ? "" : fmt::format(" band {}:", k + 1),
-                    forbidden_k[k][i] ? " forbidden" : " allowed");
+            const std::string by = forbidden[i] ? " forbidden" : " allowed";
             logger().info(
                 "\t[grow] feature {}: {} ({} vertices, {} edges, {} faces):{}",
                 i,
@@ -1181,23 +980,17 @@ void TopoOffsetTriMesh::t_ops_grow()
     const size_t forbidden_start = forbidden_in_O();
     size_t forbidden_max = 0; // the most forbidden simplices in O after a round
     logger().info(
-        "\t[grow] start: delta {:.6g}, tol {:.3g}, l {:.3g}{}, max_rounds {}, the band may touch "
+        "\t[grow] start: delta {:.6g}, tol {:.3g}, l {:.3g}, max_rounds {}, the band may touch "
         "itself: {}; {}; topology {}; claimed triangles with a face their band forbids {} (must be "
         "0)",
         delta,
         tol,
         l_term,
-        bands_str,
         m_offset_params.max_rounds,
-        self_touch[0] ? "yes" : "no",
+        self_touch ? "yes" : "no",
         counts_str(),
         topo_str(),
         forbidden_start);
-    if (nb > 1 || band_fallbacks > 0) {
-        logger().info(
-            "\t[grow] bands from the entries: vertices of I with no entry recorded {}",
-            band_fallbacks);
-    }
     if (frames) frame(out + "_grow_mesh_start.vtu", true);
     band_frame(0);
 
@@ -1678,7 +1471,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto kc_top = [&](const std::array<size_t, 2>& e) {
         const Vector2d a = P(e[0]), u = P(e[1]) - a;
         return grow_exact::farthest_on_edge(
-            [&](const double t) { return dist_k(0, a + t * u) - delta; },
+            [&](const double t) { return dist_at(a + t * u) - delta; },
             I0.lipschitz() * u.norm(),
             .1 * tol);
     };
@@ -1777,7 +1570,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                         m_vertex_attribute[t[2]].pos()}},
                    l_exact) >= 0;
     };
-    // The take at front vertex s of band k. It reads and changes only Cl St(s). mode:
+    // The take at front vertex s. It reads and changes only Cl St(s). mode:
     // TAKE_NO_SPLIT (s from Q1): if the pre-condition fails at s (breaking(), below), nothing
     // happens and it returns false; TAKE_RESTORED (s from Q2): the gap cut, then no operation if
     // the pre-condition still fails. claimed_vs gets the vertices of the claimed simplices.
@@ -1820,18 +1613,13 @@ void TopoOffsetTriMesh::t_ops_grow()
                           TakeStats& st,
                           const TakeMode mode,
                           std::vector<size_t>& claimed_vs) -> bool {
-        const int k = band_v(s);
         const auto within = [&](const size_t v) { return !beyond(v); };
-        const auto ok_edge = [&](const size_t a, const size_t b) {
-            return allowed_edge_k(k, a, b);
-        };
-        const auto ok_face = [&](const size_t f) { return allowed_face_k(k, f); };
         // Framework, the permission for this take: a simplex is forbidden if a tagged object
         // forbids it to the band (the tag part above), or if the band has no contact with itself
         // and the simplex is in O but not in Cl St_O(s); everything else is allowed. Cl St_O(s)
         // holds its faces: without them the far ends of s's own edges of O would be forbidden, and
         // s could not grow beside its own band.
-        const bool self = self_touch[size_t(k)] != 0;
+        const bool self = self_touch;
         const auto has_s = [&](const size_t f) {
             const auto vs = oriented_tri_vids(f);
             return vs[0] == s || vs[1] == s || vs[2] == s;
@@ -1845,13 +1633,13 @@ void TopoOffsetTriMesh::t_ops_grow()
             return false;
         };
         const auto forb_v = [&](const size_t v) {
-            return !allowed_vertex_k(k, v) || (!self && inO_v(v) && !clst_o_v(v));
+            return !allowed_vertex(v) || (!self && inO_v(v) && !clst_o_v(v));
         };
         const auto forb_e = [&](const size_t a, const size_t b) {
-            return !allowed_edge_k(k, a, b) || (!self && inO_e(a, b) && !clst_o_e(a, b));
+            return !allowed_edge(a, b) || (!self && inO_e(a, b) && !clst_o_e(a, b));
         };
         const auto forb_f = [&](const size_t f) {
-            return !allowed_face_k(k, f) || (!self && inO_f(f) && !has_s(f));
+            return !allowed_face(f) || (!self && inO_f(f) && !has_s(f));
         };
         // D(s): the largest subcomplex of allowed simplices (D'(s), with s counted as forbidden,
         // below).
@@ -1893,7 +1681,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 if (!has_w) return true;
                 if (std::any_of(vs.begin(), vs.end(), beyond)) return false;
                 for (const size_t f : get_one_ring_fids_for_vertex(vs[0])) {
-                    if (!allowed_face_k(0, f)) continue;
+                    if (!allowed_face(f)) continue;
                     const auto q = oriented_tri_vids(f);
                     if (std::all_of(vs.begin(), vs.end(), [&](const size_t v) {
                             return std::find(q.begin(), q.end(), v) != q.end();
@@ -1986,9 +1774,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::set<std::vector<size_t>> C;
         const auto in_OC = [&](const std::vector<size_t>& t) {
             if (C.count(t)) return true;
-            if (t.size() == 1) return band_v(t[0]) >= 0;
-            if (t.size() == 2) return band_e(t[0], t[1]) >= 0;
-            return band_f(fid_of(t[0], t[1], t[2])) >= 0;
+            if (t.size() == 1) return inO_v(t[0]);
+            if (t.size() == 2) return inO_e(t[0], t[1]);
+            return inO_f(fid_of(t[0], t[1], t[2]));
         };
         const auto in_any = [&](const std::vector<size_t>& t) {
             if (t.size() == 1) return inO_v(t[0]);
@@ -1996,9 +1784,9 @@ void TopoOffsetTriMesh::t_ops_grow()
             return inO_f(fid_of(t[0], t[1], t[2]));
         };
         const auto allowed_s = [&](const std::vector<size_t>& t) {
-            if (t.size() == 1) return allowed_vertex_k(k, t[0]);
-            if (t.size() == 2) return ok_edge(t[0], t[1]);
-            return ok_face(fid_of(t[0], t[1], t[2]));
+            if (t.size() == 1) return allowed_vertex(t[0]);
+            if (t.size() == 2) return allowed_edge(t[0], t[1]);
+            return allowed_face(fid_of(t[0], t[1], t[2]));
         };
         const auto claim = [&](const std::vector<size_t>& sigma) {
             C.insert(sigma);
@@ -2096,18 +1884,9 @@ void TopoOffsetTriMesh::t_ops_grow()
                 ++st.n_nothing;
                 return true;
             }
-            for (const size_t f : gv_o.f_off) {
-                m_face_extra[f].label = 0;
-                fband.erase(fkey(f));
-            }
-            for (const GdE& e : gv_o.e_off) {
-                m_edge_extra[eid_of(e[0], e[1])].label = 0;
-                eband.erase(ekey(e[0], e[1]));
-            }
-            for (const size_t v : gv_o.v_off) {
-                m_vertex_extra[v].label = 0;
-                set_vband(v, -1);
-            }
+            for (const size_t f : gv_o.f_off) m_face_extra[f].label = 0;
+            for (const GdE& e : gv_o.e_off) m_edge_extra[eid_of(e[0], e[1])].label = 0;
+            for (const size_t v : gv_o.v_off) m_vertex_extra[v].label = 0;
             ++st.releases;
             od_ev("give-up");
             claimed_vs = link(s);
@@ -2128,17 +1907,13 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (t.size() == 1) {
                 if (inO_v(t[0])) ++in_two_bands;
                 m_vertex_extra[t[0]].label = 2;
-                if (t[0] >= vband.size()) vband.resize(vert_capacity(), -1);
-                vband[t[0]] = k;
             } else if (t.size() == 2) {
                 if (inO_e(t[0], t[1])) ++in_two_bands;
                 m_edge_extra[eid_of(t[0], t[1])].label = 2;
-                eband[ekey(t[0], t[1])] = k;
             } else {
                 const size_t fid = fid_of(t[0], t[1], t[2]);
                 if (inO_f(fid)) ++in_two_bands;
                 m_face_extra[fid].label = 2;
-                fband[fkey(fid)] = k;
             }
         }
         ++st.n_claimed;
@@ -2147,17 +1922,17 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (const auto& t : C) claimed_vs.insert(claimed_vs.end(), t.begin(), t.end());
         return true;
     };
-    // A front vertex: a vertex of O whose star holds a simplex in no band. A vertex of O on dOmega
+    // A front vertex: a vertex of O whose star holds a simplex not in O. A vertex of O on dOmega
     // is one whatever its star, as the outside of the domain is forbidden (the comment at I0). The
     // engine's box sides tell dOmega: the domain is a box (require_box_boundary()).
     const auto on_front = [&](const size_t v) {
-        if (band_v(v) < 0) return false;
+        if (!inO_v(v)) return false;
         if (vertex_is_on_domain_boundary(v)) return true;
         for (const size_t fid : get_one_ring_fids_for_vertex(v)) {
-            if (band_f(fid) < 0) return true;
+            if (!inO_f(fid)) return true;
         }
         for (const size_t u : link(v)) {
-            if (band_e(v, u) < 0) return true;
+            if (!inO_e(v, u)) return true;
         }
         return false;
     };
@@ -2174,11 +1949,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // Growth's work; then R3, in every round; then the exit test's quality clause. R3 is the
     // remeshing of the whole mesh at the target length l s: length splits (R3a), length collapses
     // (R3b), swaps (R3c) and one smoothing pass (R3d), below. The round logs how many front
-    // vertices break (C) with a simplex not smaller than l_k after R3. One entry only: R3 changes
-    // O's simplices through the engine's operations, which carry the labels (membership in O) but
-    // not the band maps.
-    if (nb != 1)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
+    // vertices break (C) with a simplex not smaller than l_k after R3.
     logger().info(
         "\t[grow] tau {:.6g}, tau' {:.6g}, max_tol {:.6g}",
         tol,
@@ -2211,7 +1982,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         return 0.5 *
                (m_vertex_attribute[a].m_sizing_scalar + m_vertex_attribute[b].m_sizing_scalar);
     };
-    const double fdelta = deltas[0], ftol = tols[0]; // the one entry's
     // The edges of the tracked curves (the envelope check, below), and R3's substructure for O and
     // for I ("the substructure of I, defined as that of O with I in place of O", main.tex,
     // Implementation): the edges of the complex in at most one of its triangles (its boundary, the
@@ -2337,7 +2107,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         size_t d_rounded = 0, ur_left = 0, d_ball = 0;
     };
     // The engine's after-check of every R3 operation (m_t_ops_grow_check, from invariants(),
-    // which rolls a refusal back): the band maps of the triangles the operation made, and the rule
+    // which rolls a refusal back): the rule
     // "No remeshing operation leaves a d-simplex of O that is not in I and that its tags forbid or
     // that has a face its tags forbid" (main.tex, Implementation). The pre-condition at the front
     // vertices is not read (A18).
@@ -2390,11 +2160,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     // a triangle that is not in O, and is forbidden by its tags or has a face that is
     const auto un_forb = [&](const size_t f) {
         if (inO_f(f)) return false;
-        if (!allowed_face_k(0, f)) return true;
+        if (!allowed_face(f)) return true;
         const auto t = oriented_tri_vids(f);
         if (has_w && std::any_of(t.begin(), t.end(), beyond)) return false; // as 3D's
         for (size_t j = 0; j < 3; ++j)
-            if (!allowed_edge_k(0, t[j], t[(j + 1) % 3]) || !allowed_vertex_k(0, t[j])) return true;
+            if (!allowed_edge(t[j], t[(j + 1) % 3]) || !allowed_vertex(t[j])) return true;
         return false;
     };
     // The gap at the open triangle f0: 0 nothing, 1 it touches two components, 2 it has a triangle
@@ -2463,27 +2233,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     std::set<size_t> nfr_now;
     size_t nfr_refused = 0, nfr_start = 0;
     const auto r3_begin = [&]() {
-        assign_bands();
         std::vector<size_t> all;
         for (const Tuple& t : get_vertices()) all.push_back(t.vid(*this));
         nfr_now = nf_folds(all);
         nfr_refused = 0, nfr_start = nfr_now.size();
 
-        // The band maps after the operation, written on the triangles it made alone. R3 takes
-        // one entry (nb == 1, checked at the start), so a simplex of O is in band 0 wherever it
-        // lies; an operation changes the labels or the existence of the simplices of the
-        // triangles it made alone (above), so after it every simplex of O has an entry: from
-        // r3_begin()'s assign_bands(), or from the operation that made it or put it in O. A
-        // refused operation's entries stay for the simplices its rollback removes; no one reads
-        // them (band_v(), band_e() and band_f() read the labels first, and a simplex of O made
-        // again with the same vertices is in band 0 again). So every read between r3_begin()
-        // and r3_end() gives what assign_bands() would: (C) here, and R3d's roles, which read
-        // on_front() between operations. MEASURED (runs_12-13/remesh4, 16 scene runs, and
-        // remesh4_64, the 64 cases in both placements: out_grow_mesh_end.vtu byte for byte the
-        // same in all 144): with assign_bands() over the whole mesh here, each attempted
-        // operation read every simplex; R3 summed over remesh4_64's 128 runs 3284 -> 206 s,
-        // c_shape 548 -> 24 s (R3d, each move of which comes here, 457 -> 0.8 s), disks 366 ->
-        // 25 s, the scene at delta 1.0 0.65 -> 0.27 s.
         m_t_ops_grow_check = [&](const std::vector<Tuple>& tris) {
             if (r3_fixup) r3_fixup();
             const bool forget = !r3_moves;
@@ -2495,14 +2249,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (forget) {
                 memo_forget(r3_removed);
                 memo_forget(r3_new);
-            }
-            for (const Tuple& t : tris) {
-                const auto t3 = oriented_tri_vids(t);
-                for (size_t j = 0; j < 3; ++j) {
-                    if (inO_v(t3[j])) set_vband(t3[j], 0);
-                    if (inO_e(t3[j], t3[(j + 1) % 3])) eband[ekey(t3[j], t3[(j + 1) % 3])] = 0;
-                }
-                if (inO_f(t.fid(*this))) fband[fkey(t.fid(*this))] = 0;
             }
             // Uday 12-17: R3 keeps the take's rule (claimed_forbidden() says it): an operation that
             // leaves a claimed triangle with a face its band forbids is refused. As 3D's. MEASURED
@@ -2536,8 +2282,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             return true;
         };
     };
-    // The end of R3: the hook off; the band maps from the labels (the hook's entries for the
-    // simplices a refused operation's rollback removed go).
+    // The end of R3: the hook off.
     const auto r3_end = [&]() {
         m_t_ops_grow_check = nullptr;
         logger().info(
@@ -2552,7 +2297,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             round,
             nfr_start,
             nfr_refused);
-        assign_bands();
     };
     // R3a, length splits: the engine's pass
     // (split_all_edges()), longest first until no edge has length >= 4/3 l s (split_edge_is_due()),
@@ -3028,7 +2772,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             size_t n = 0;
             for (const Tuple& t : get_vertices()) {
                 const size_t v = t.vid(*this);
-                n += on_front(v) && std::abs(dist(v) - fdelta) > ftol;
+                n += on_front(v) && std::abs(dist(v) - delta) > tol;
             }
             return n;
         };
@@ -3193,14 +2937,14 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return n;
     };
-    // R3: R3a, R3b, R3c, R3d, each operation keeping (C) (r3_begin(), r3_end(): the band maps
-    // from the labels after); then every triangle's orientation (a collapse, a swap or a move
-    // changes triangles without a new vertex, which the per-batch check reads), and the (C) count.
-    // The envelope's reach after R3: each tracked curve edge, the wall left out, and whether the
-    // held collapse's after-check would test it (TriOptimizerMesh::collapse_cache_edges() collects
-    // an edge at the removed vertex with stored tracking and both ends on the stored surface;
-    // surface_envelope_for_edge() must give it a tube). The stored tracking is the engine's, set
-    // at load from the tags and carried by the operations, not the tracked curves read here.
+    // R3: R3a, R3b, R3c, R3d, each operation keeping (C) (r3_begin(), r3_end()); then every
+    // triangle's orientation (a collapse, a swap or a move changes triangles without a new vertex,
+    // which the per-batch check reads), and the (C) count. The envelope's reach after R3: each
+    // tracked curve edge, the wall left out, and whether the held collapse's after-check would test
+    // it (TriOptimizerMesh::collapse_cache_edges() collects an edge at the removed vertex with
+    // stored tracking and both ends on the stored surface; surface_envelope_for_edge() must give it
+    // a tube). The stored tracking is the engine's, set at load from the tags and carried by the
+    // operations, not the tracked curves read here.
     const auto envelope_reach = [&](RemeshStats& rs) {
         for (const auto& [a, b] : all_edges()) {
             if (!curve_e(a, b) || get_incident_fids_for_edge(a, b).size() < 2) continue;
@@ -3241,10 +2985,10 @@ void TopoOffsetTriMesh::t_ops_grow()
     const auto exit_front = [&]() {
         ExitFront x;
         for (const auto& [a, b] : (settle_level == 1 ? all_edges() : decltype(all_edges()){})) {
-            if (band_e(a, b) < 0) continue;
+            if (!inO_e(a, b)) continue;
             const std::vector<size_t> fs = get_incident_fids_for_edge(a, b);
             bool front = fs.size() == 1; // on dOmega
-            for (const size_t f : fs) front = front || band_f(f) < 0;
+            for (const size_t f : fs) front = front || !inO_f(f);
             if (!front) continue;
             ++x.edges;
             const Vector2r pa = m_vertex_attribute[a].pos(), pb = m_vertex_attribute[b].pos();
@@ -3267,7 +3011,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             if (fails || vf(v).side != grow_exact::Side::Inside) continue;
             ++x.dom_exempt;
             bool full = true;
-            for (const size_t f : get_one_ring_fids_for_vertex(v)) full = full && band_f(f) >= 0;
+            for (const size_t f : get_one_ring_fids_for_vertex(v)) full = full && inO_f(f);
             x.dom_full += full;
         }
         return x;
@@ -3285,14 +3029,14 @@ void TopoOffsetTriMesh::t_ops_grow()
         std::vector<size_t> fpt;
         if (!fv.empty()) {
             for (const size_t fid : all_fids())
-                if (!allowed_face_k(0, fid)) {
+                if (!allowed_face(fid)) {
                     const auto t = oriented_tri_vids(fid);
                     for (int i = 0; i < 3; ++i) fseg.push_back({{t[i], t[(i + 1) % 3]}});
                 }
             for (const auto& e : all_edges())
-                if (!allowed_edge_k(0, e[0], e[1])) fseg.push_back(e);
+                if (!allowed_edge(e[0], e[1])) fseg.push_back(e);
             for (const Tuple& t : get_vertices())
-                if (!allowed_vertex_k(0, t.vid(*this))) fpt.push_back(t.vid(*this));
+                if (!allowed_vertex(t.vid(*this))) fpt.push_back(t.vid(*this));
         }
         size_t far = 0, fresh = 0;
         for (const size_t v : fv) {
@@ -3395,7 +3139,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         if (!positively_oriented(round, 0)) stopped = true;
         rs.c_after = front_breaking_C();
     };
-    // The round's log after R3: the front's f_k / delta_k, edge length / (l s), the worst AMIPS,
+    // The round's log after R3: the front's f / delta, edge length / (l s), the worst AMIPS,
     // and the simplices of O (of I) with a face outside O (outside I), which must be none.
     const auto remesh_state = [&]() {
         double fmin = std::numeric_limits<double>::infinity(), fmax = -fmin, lmin = fmin,
@@ -3403,7 +3147,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         for (const Tuple& t : get_vertices()) {
             const size_t v = t.vid(*this);
             if (!on_front(v)) continue;
-            const double r = dist_k(band_v(v), P(v)) / deltas[size_t(band_v(v))];
+            const double r = dist_at(P(v)) / delta;
             fmin = std::min(fmin, r);
             fmax = std::max(fmax, r);
         }
@@ -3458,7 +3202,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             "\t[grow] R3: target length l {:.6g} ({:.4g} delta, {:.4g} l_k), sizing "
             "scalars s {:.4g} to {:.4g}; split at >= {:.4g} l s, collapse below {:.4g} l s",
             m_params.l,
-            m_params.l / fdelta,
+            m_params.l / delta,
             m_params.l / l_term,
             smin,
             smax,
@@ -3749,10 +3493,10 @@ void TopoOffsetTriMesh::t_ops_grow()
                 auto kc_od_f = od_f;
                 auto kc_od_v = od_v;
                 const auto kc_left = [&](const size_t v) { // a front vertex off the level set
-                    if (band_v(v) < 0 || vf(v).side == grow_exact::Side::OnLevelSet || held_i(v))
+                    if (!inO_v(v) || vf(v).side == grow_exact::Side::OnLevelSet || held_i(v))
                         return false;
                     for (const size_t f : get_one_ring_fids_for_vertex(v))
-                        if (band_f(f) < 0) return true;
+                        if (!inO_f(f)) return true;
                     return false;
                 };
                 un_t.clear(), un_c.clear();
@@ -3794,8 +3538,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                     kc_copy(kc.vx, m_vertex_extra.m_attributes, v);
                 };
                 const auto kc_all = [&]() {
-                    if (nb != 1)
-                        log_and_throw_error("EXPERIMENTAL_t_ops_grow is written for one band only");
                     kc_off.clear();
                     for (size_t v = 0; v < vert_capacity(); ++v) {
                         kc_vtx(v, false);
@@ -3817,7 +3559,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                     const CrT t = cr_test(e);
                     const auto at = [&](const Rational& x) {
                         const double y = x.to_double();
-                        return std::abs(dist_k(0, P(e[0]) + y * (P(e[1]) - P(e[0]))) - delta);
+                        return std::abs(dist_at(P(e[0]) + y * (P(e[1]) - P(e[0]))) - delta);
                     };
                     if (t.rule == 2) {
                         std::tie(d, kc_far_t[e]) = kc_top(e);
@@ -3977,16 +3719,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                     for (size_t f = kc_t0; f < tri_capacity(); ++f) {
                         kc_T[f].m_is_removed = true;
                         kc_tri(f, false);
-                    }
-                    for (const size_t f : fs) {
-                        if (f >= kc_t0 || kc_T[f].m_is_removed) continue;
-                        const auto t = oriented_tri_vids(f);
-                        if (inO_f(f)) fband[fkey(f)] = 0;
-                        for (size_t j = 0; j < 3; ++j) {
-                            const size_t w = t[(j + 1) % 3];
-                            if (inO_e(t[j], w)) eband[ekey(t[j], w)] = 0;
-                            set_vband(t[j], inO_v(t[j]) ? 0 : -1);
-                        }
                     }
                     queue1.clear(), queue2.clear();
                     if (od_o.is_open()) od_f = kc_od_f, od_v = kc_od_v;
@@ -4728,37 +4460,19 @@ void TopoOffsetTriMesh::t_ops_grow()
                 rs.t_passes);
         }
         {
-            const size_t nob = no_band();
-            if (nb > 1 || nob > 0 || in_two_bands > 0) {
-                std::vector<std::array<size_t, 3>> n(nb, {{0, 0, 0}});
-                for (const Tuple& t : get_vertices()) {
-                    const int b = band_v(t.vid(*this));
-                    if (b >= 0) ++n[size_t(b)][0];
-                }
-                for (const auto& [a, b] : all_edges()) {
-                    const int c = band_e(a, b);
-                    if (c >= 0) ++n[size_t(c)][1];
-                }
-                for (const size_t fid : all_fids()) {
-                    const int c = band_f(fid);
-                    if (c >= 0) ++n[size_t(c)][2];
-                }
-                std::string per;
-                for (size_t k = 0; k < nb; ++k) {
-                    per += fmt::format(
-                        "{}band {} holds {} vertices, {} edges, {} faces",
-                        k == 0 ? "" : ", ",
-                        k + 1,
-                        n[k][0],
-                        n[k][1],
-                        n[k][2]);
-                }
+            // A claim writes only simplices not in O (claim(), lk_after()), so this stays 0.
+            if (in_two_bands > 0) {
+                std::array<size_t, 3> n{{0, 0, 0}};
+                for (const Tuple& t : get_vertices()) n[0] += inO_v(t.vid(*this));
+                for (const auto& [a, b] : all_edges()) n[1] += inO_e(a, b);
+                for (const size_t fid : all_fids()) n[2] += inO_f(fid);
                 logger().info(
-                    "\t[grow] round {} bands: {}; simplices of O with no band {}; claims of a "
-                    "simplex already in a band {}",
+                    "\t[grow] round {} bands: band 1 holds {} vertices, {} edges, {} faces; "
+                    "simplices of O with no band 0; claims of a simplex already in a band {}",
                     round,
-                    per,
-                    nob,
+                    n[0],
+                    n[1],
+                    n[2],
                     in_two_bands);
             }
         }
@@ -4853,10 +4567,9 @@ void TopoOffsetTriMesh::t_ops_grow()
         // at x that a tagged object forbids to x's band. And the vertices of I_{<k} whose closed
         // star is not wholly in O; an allowed triangle left out there must be smaller than l_k.
         const auto forb_in_star = [&](const size_t x) {
-            const int k = std::max(band_v(x), 0);
-            bool r = !allowed_vertex_k(k, x);
-            for (const size_t y : link(x)) r = r || !allowed_edge_k(k, x, y);
-            for (const size_t f : get_one_ring_fids_for_vertex(x)) r = r || !allowed_face_k(k, f);
+            bool r = !allowed_vertex(x);
+            for (const size_t y : link(x)) r = r || !allowed_edge(x, y);
+            for (const size_t f : get_one_ring_fids_for_vertex(x)) r = r || !allowed_face(f);
             return r;
         };
         size_t n_touch = 0, touch_low = 0, touch_forb = 0, n_low = 0, open = 0, open_forb = 0,
@@ -4871,7 +4584,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                 bool whole = true, left = false; // left: an allowed triangle at x not in O
                 for (const size_t f : get_one_ring_fids_for_vertex(x)) {
                     whole = whole && inO_f(f);
-                    if (inO_f(f) || !allowed_face_k(std::max(band_v(x), 0), f)) continue;
+                    if (inO_f(f) || !allowed_face(f)) continue;
                     left = true;
                     const auto t = oriented_tri_vids(f);
                     const Vector2d u = P(t[1]) - P(t[0]), w = P(t[2]) - P(t[0]);
@@ -4941,12 +4654,12 @@ void TopoOffsetTriMesh::t_ops_grow()
         elapsed());
     if (frames) frame(out + "_grow_mesh_end.vtu", true);
 
-    // The output: band k's faces carry entry k's output tags (the loop's add_band()); O's edges
-    // and vertices without a face are in the frames only.
+    // The output: the faces of O not in I carry the entry's output tags (the loop's add_band());
+    // O's edges and vertices without a face are in the frames only.
     for (const size_t fid : all_fids()) {
-        if (!inO_f(fid) || m_face_extra[fid].label == 1 || band_f(fid) < 0) continue;
+        if (!inO_f(fid) || m_face_extra[fid].label == 1) continue;
         CellTag t = m_face_attribute[fid].tags;
-        t.insert(out_ids_k[size_t(band_f(fid))].begin(), out_ids_k[size_t(band_f(fid))].end());
+        t.insert(out_ids.begin(), out_ids.end());
         if (has_body(t)) {
             t.erase(0);
         } else {
