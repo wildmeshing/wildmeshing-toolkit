@@ -382,6 +382,7 @@ void Growth2d::first_pass()
                 m_redo_n);
         m_redo_vs.clear();
         m_redo_first = false;
+        m_no_start_cut.clear();
         copy_all();
         return;
     }
@@ -586,8 +587,9 @@ void Growth2d::trials()
         std::sort(farthest_first.begin(), farthest_first.end());
         for (const auto& [d, v] : farthest_first) {
             if (m_stopped) return;
+            if (!m_off_before.count(v)) continue; // a trial before took it to the level set
             const bool reach = !unreachable(v);
-            if (!m_off_before.count(v) || (!reach && gap_cut_due(v).n == 0)) continue;
+            if (!reach && gap_cut_due(v).n == 0) continue;
             bool kept = false;
             for (const bool all : {false, true}) // it alone, then with the others off
                 kept = kept || (reach && !m_stopped && try_vertex(v, all));
@@ -628,7 +630,7 @@ double Growth2d::distance_off_e(const E2& e)
     return d;
 }
 
-bool Growth2d::cut_due(const std::vector<size_t>& fs)
+bool Growth2d::grows_at(const std::vector<size_t>& fs)
 {
     return std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
         const F3 q = m_mesh.oriented_tri_vids(f);
@@ -642,7 +644,7 @@ bool Growth2d::max_tol_cut(const E2& e)
 {
     const std::vector<size_t> fs = fids_at(e);
     const std::vector<size_t> id{e[0], e[1]};
-    if (!cut_due(fs) || was_undone(id)) return false;
+    if (!grows_at(fs) || was_undone(id)) return false;
     trial_begin(fs, distance_off_e(e));
     const size_t m = cut_edge(e);
     m_stopped = !positively_oriented();
@@ -659,7 +661,7 @@ bool Growth2d::max_tol_sweep()
 {
     std::vector<E2> es = front_edges();
     std::erase_if(es, [&](const E2& e) {
-        return !past_max_tol(edge_rule(e)) || !cut_due(fids_at(e));
+        return !past_max_tol(edge_rule(e)) || !grows_at(fids_at(e));
     });
     std::sort(es.begin(), es.end(), [&](const E2& x, const E2& y) {
         const double a = distance_off_e(x), b = distance_off_e(y);
@@ -677,7 +679,7 @@ void Growth2d::max_tol_cuts()
     for (int sweep = 1; !m_stopped && m_redo_vs.empty(); ++sweep) {
         const bool kept = max_tol_sweep();
         size_t past = 0;
-        for (const E2& e : front_edges()) past += distance_off_e(e) > 0;
+        for (const E2& e : front_edges()) past += past_max_tol(edge_rule(e));
         if (past >= std::exchange(past_before, past) || !kept) break;
         if (sweep >= max_sweeps) {
             logger().warn("\t[grow] round {}: {} sweeps of max_tol cuts, no more", m_round, sweep);
@@ -847,6 +849,7 @@ bool Growth2d::refine_sizing()
 // utils::gradation_smooth_sizing() without its stop at 1: init_sizing() sets larger scalars.
 void Growth2d::grade_sizing(const std::set<size_t>& from)
 {
+    if (m_mesh.m_offset_params.sizing_gradation <= 1.) return; // no gradation, as the engine
     std::deque<size_t> q(from.begin(), from.end());
     while (!q.empty()) {
         const double cap = m_mesh.m_offset_params.sizing_gradation *

@@ -196,7 +196,7 @@ Growth2d::F3 Growth2d::sorted_tri(const size_t f)
     return sorted<3>(m_mesh.oriented_tri_vids(f));
 }
 
-std::array<Growth2d::E2, 3> Growth2d::edges_of(const F3& f)
+std::array<E2, 3> Growth2d::edges_of(const F3& f)
 {
     return {{{{f[0], f[1]}}, {{f[0], f[2]}}, {{f[1], f[2]}}}};
 }
@@ -221,12 +221,10 @@ std::vector<size_t> Growth2d::link(const size_t v)
 
 std::vector<size_t> Growth2d::all_vids()
 {
-    std::vector<size_t> vs;
-    for (const Tuple& v : m_mesh.get_vertices()) vs.push_back(v.vid(m_mesh));
-    return vs;
+    return m_mesh.all_vertex_ids();
 }
 
-std::vector<Growth2d::E2> Growth2d::all_edges()
+std::vector<E2> Growth2d::all_edges()
 {
     std::vector<E2> es;
     for (const Tuple& e : m_mesh.get_edges())
@@ -292,14 +290,14 @@ bool Growth2d::front_edge(const E2& e)
     return n == 1;
 }
 
-std::vector<Growth2d::E2> Growth2d::front_edges()
+std::vector<E2> Growth2d::front_edges()
 {
     std::vector<E2> es = all_edges();
     std::erase_if(es, [&](const E2& e) { return !front_edge(e); });
     return es;
 }
 
-std::vector<Growth2d::E2> Growth2d::front_edges_at(const std::vector<size_t>& vs)
+std::vector<E2> Growth2d::front_edges_at(const std::vector<size_t>& vs)
 {
     std::vector<E2> es;
     for (const size_t v : vs)

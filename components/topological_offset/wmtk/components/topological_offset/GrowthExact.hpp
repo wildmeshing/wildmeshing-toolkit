@@ -166,7 +166,8 @@ public:
     Rational between_tol(const CutParams& p) const;
     /// Whether x is within eps of both level sets, |f_I - delta| <= eps and |d_W - l| <= eps.
     bool on_crossing(const Vector3d& x, double delta, double eps) const;
-    /// The barycentric coordinates of such a point of the triangle t, if there is one.
+    /// The barycentric coordinates of such a point of the triangle t, if there is one. Parts of t
+    /// smaller than eps / 10 are not searched, so a point near the bound eps can be missed.
     std::optional<Vector3d> crossing(const std::array<Vector3d, 3>& t, double delta, double eps)
         const;
 

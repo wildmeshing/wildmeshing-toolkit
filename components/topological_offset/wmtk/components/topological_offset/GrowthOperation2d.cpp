@@ -32,7 +32,7 @@ size_t Growth2d::split_edge(const E2& e, const Rational& t)
     return m;
 }
 
-const Growth2d::OptionalCut& Growth2d::rise_or_dip(const E2& e, const bool rise)
+const OptionalCut& Growth2d::rise_or_dip(const E2& e, const bool rise)
 {
     const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
     EdgeCuts& k = m_edge_cut_memo[e];
@@ -45,7 +45,7 @@ const Growth2d::OptionalCut& Growth2d::rise_or_dip(const E2& e, const bool rise)
     return *x;
 }
 
-const Growth2d::OptionalCut& Growth2d::root_cut_at_contact(const E2& e)
+const OptionalCut& Growth2d::root_cut_at_contact(const E2& e)
 {
     static const OptionalCut none;
     const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
@@ -131,8 +131,9 @@ void Growth2d::start_cut()
 {
     std::vector<E2> es = all_edges();
     std::sort(es.begin(), es.end());
-    // Per vertex: no face of I within delta + tau, so it is beyond and f is not read; with a
-    // forbidden set the cuts there have read it. to_double() cuts off less than 2.3e-16 of c.
+    // far: no face of I is within c >= delta + tau of the vertex, so it is beyond, and its exact f
+    // need not be read. Not with a forbidden set: start_cut_beside_forbidden() has read f at most
+    // of them. to_double() cuts off less than 2.3e-16 of c.
     std::vector<char> far(m_mesh.vert_capacity(), 0);
     const double c = (m_cp.delta + m_cp.tau).to_double() * (1 + 1e-15);
     for (const size_t v : all_vids())
@@ -290,7 +291,7 @@ bool Growth2d::large(const size_t f)
 // than l if every triangle at it is. For one with such a face through s, every edge (s, w) of it is
 // split; for any other, the edges (s, w) to that face, and its edge off s if that is allowed and
 // has a forbidden end.
-Growth2d::GapCut Growth2d::gap_cut_due(const size_t s)
+GapCut Growth2d::gap_cut_due(const size_t s)
 {
     GapCut g;
     const bool through_s = forbidden_v(s, s);

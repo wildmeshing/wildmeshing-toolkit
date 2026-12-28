@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -20,8 +21,8 @@ namespace wmtk::components::topological_offset {
 
 using label_change::detail::sorted;
 
-// The fixed numbers of the method. "tau" is the tolerance at a vertex, "l" the smallest target
-// length.
+// The fixed numbers of the method; those of the exact tests are in GrowthExact.cpp. "tau" is the
+// tolerance at a vertex, "l" the smallest target length.
 
 /// The passes from I that are undone at most; each halves the sizing where it failed, so 12 take it
 /// from 4096 l to l. The pass after them is kept with its faults, with a warning.
@@ -82,6 +83,43 @@ struct QueueOrder
         return grow_exact::f_order_less(x.first, int64_t(x.second), y.first, int64_t(y.second));
     }
 };
+using Queue = std::set<Key, QueueOrder>;
+
+/// An edge by its sorted vertices.
+using E2 = std::array<size_t, 2>;
+/// The rise, dip and root cut of an edge from its first vertex, read when first asked, for the ends'
+/// ids `at`.
+using OptionalCut = std::optional<grow_exact::Cut>;
+struct EdgeCuts
+{
+    std::array<size_t, 2> at{};
+    std::array<std::optional<OptionalCut>, 3> cut;
+};
+/// The number of simplices of St(s) that fail the pre-condition, and the edges their gap cut splits:
+/// (s, w) and `opposite`.
+struct GapCut
+{
+    size_t n = 0;
+    std::set<size_t> w;
+    std::set<E2> opposite;
+};
+
+/// The trial under way.
+struct Trial
+{
+    bool on = false; // growth takes the trial's own vertices only, but see takes_all
+    long vertex = -1; // the front vertex it is for, -1 for a max_tol cut
+    double vertex_off = 0; // |f - delta| there before
+    double distance_off = 0; // the largest |f - delta| of the front simplex it cuts
+    bool takes_all = false; // it takes the other front vertices off the level set too
+    std::set<size_t> taken; // the front vertices off the level set that it took
+    std::set<size_t> around; // the vertices of the cells at what is cut
+    std::set<size_t> changed; // the vertices whose stars it may have changed
+    std::vector<size_t> left_off; // the vertices it leaves off the level set
+    size_t first_vertex = 0, first_cell = 0; // the ids from there on are its own
+};
+/// How a trial ends: by trial_ok(), kept in any case, or undone in any case.
+enum class TrialEnd { Test, Keep, Undo };
 
 /// Whether O can claim the open cells of a gap at once: yes, not without a change of topology, or
 /// not as one of them is forbidden or has a forbidden face.
@@ -93,7 +131,8 @@ struct FrontCounts
     size_t vertices = 0;
     size_t off = 0; // off the level set, those left out not counted
     /// Off the level set too, but left out of the exit: where the level set cannot be reached
-    /// (unreachable()), and vertices of I nearer than l to the forbidden set.
+    /// (unreachable()), vertices of I nearer than l to the forbidden set, and vertices on the
+    /// boundary of the domain with no cell off O.
     size_t left_out = 0;
     size_t past = 0; // its simplices past max_tol
 };

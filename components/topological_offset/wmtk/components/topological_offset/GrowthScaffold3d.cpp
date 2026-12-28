@@ -395,7 +395,7 @@ std::array<Growth3d::F3, 4> Growth3d::faces_of(const T4& t)
         {{{t[0], t[1], t[2]}}, {{t[0], t[1], t[3]}}, {{t[0], t[2], t[3]}}, {{t[1], t[2], t[3]}}}};
 }
 
-std::array<Growth3d::E2, 6> Growth3d::edges_of_tet(const T4& t)
+std::array<E2, 6> Growth3d::edges_of_tet(const T4& t)
 {
     return {
         {{{t[0], t[1]}},
@@ -406,7 +406,7 @@ std::array<Growth3d::E2, 6> Growth3d::edges_of_tet(const T4& t)
          {{t[2], t[3]}}}};
 }
 
-std::array<Growth3d::E2, 3> Growth3d::edges_of_face(const F3& f)
+std::array<E2, 3> Growth3d::edges_of_face(const F3& f)
 {
     return {{{{f[0], f[1]}}, {{f[0], f[2]}}, {{f[1], f[2]}}}};
 }
@@ -449,12 +449,10 @@ std::vector<size_t> Growth3d::link(const size_t v)
 
 std::vector<size_t> Growth3d::all_vids()
 {
-    std::vector<size_t> vs;
-    for (const Tuple& v : m_mesh.get_vertices()) vs.push_back(v.vid(m_mesh));
-    return vs;
+    return m_mesh.all_vertex_ids();
 }
 
-std::vector<Growth3d::E2> Growth3d::all_edges()
+std::vector<E2> Growth3d::all_edges()
 {
     std::vector<E2> es;
     for (const Tuple& e : m_mesh.get_edges())
@@ -542,7 +540,7 @@ std::vector<Growth3d::F3> Growth3d::front_faces_at(const size_t v)
     return front_simplices({v}).second;
 }
 
-std::pair<std::vector<Growth3d::E2>, std::vector<Growth3d::F3>> Growth3d::front_simplices(
+std::pair<std::vector<E2>, std::vector<Growth3d::F3>> Growth3d::front_simplices(
     const std::vector<size_t>& vs)
 {
     std::vector<size_t> ts; // the tets of O at vs; a front face is in exactly one
@@ -567,7 +565,7 @@ std::pair<std::vector<Growth3d::E2>, std::vector<Growth3d::F3>> Growth3d::front_
     return {es, fs};
 }
 
-std::set<Growth3d::E2> Growth3d::folds_among(const std::vector<E2>& es)
+std::set<E2> Growth3d::folds_among(const std::vector<E2>& es)
 {
     std::set<E2> folds;
     for (const E2& e : es) {
@@ -594,7 +592,7 @@ std::set<Growth3d::E2> Growth3d::folds_among(const std::vector<E2>& es)
     return folds;
 }
 
-std::set<Growth3d::E2> Growth3d::reachable_folds(const std::vector<E2>& es)
+std::set<E2> Growth3d::reachable_folds(const std::vector<E2>& es)
 {
     std::set<E2> folds = folds_among(es);
     for (auto it = folds.begin(); it != folds.end();) {

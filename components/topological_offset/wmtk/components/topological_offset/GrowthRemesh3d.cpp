@@ -249,7 +249,7 @@ void Growth3d::memo_forget(const std::vector<T4>& ts)
     }
 }
 
-std::vector<Growth3d::E2> Growth3d::edges_of_cells(const std::vector<T4>& ts)
+std::vector<E2> Growth3d::edges_of_cells(const std::vector<T4>& ts)
 {
     std::vector<E2> es;
     for (const T4& t4 : ts)
@@ -519,6 +519,9 @@ void Growth3d::smooth_vertices()
     m_mesh.m_t_ops_grow_smooth_role = [&](const size_t v) {
         return v < nv && role[v] != 0 ? 1 : 0;
     };
+    // A move leaves no vertex of O beyond that was not one before, and does not raise f at one that
+    // was; at a front vertex not in I the same holds inside. The front faces it moves stay within
+    // the envelopes.
     m_mesh.m_t_ops_grow_side_ok = [&](const size_t v, const Vector3d& p) {
         if (v >= nv || side[v] == 0) return true;
         const Rational q = m_I0.sq_dist(Vector3r(Rational(p[0]), Rational(p[1]), Rational(p[2])));

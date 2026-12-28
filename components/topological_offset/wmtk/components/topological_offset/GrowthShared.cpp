@@ -89,7 +89,7 @@ void warn_of_faults(
     if (front.off + front.left_out > 0)
         logger().warn(
             "\t[grow] {} of {} front vertices are off the level set; {} of them are left out of "
-            "the exit test, as the level set cannot be reached there on this mesh",
+            "the exit test: on this mesh the level set cannot be reached there",
             front.off + front.left_out,
             front.vertices,
             front.left_out);

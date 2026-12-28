@@ -246,7 +246,7 @@ void Growth3d::grow()
     std::erase_if(m_edge_cut_memo, gone);
     std::erase_if(m_triangle_cut_memo, gone);
     m_farthest_memo.clear();
-    m_not_cut.clear();
+    m_not_cut_memo.clear();
     m_undone_cuts.clear();
     m_queue1_taken = 0;
     m_redo_vs.clear();
@@ -385,6 +385,7 @@ void Growth3d::first_pass()
                 m_redo_n);
         m_redo_vs.clear();
         m_redo_first = false;
+        m_no_start_cut.clear();
         copy_all();
         return;
     }
@@ -600,8 +601,9 @@ void Growth3d::trials()
         std::sort(farthest_first.begin(), farthest_first.end());
         for (const auto& [d, v] : farthest_first) {
             if (m_stopped) return;
+            if (!m_off_before.count(v)) continue; // a trial before took it to the level set
             const bool reach = !unreachable(v);
-            if (!m_off_before.count(v) || (!reach && gap_cut_due(v).n == 0)) continue;
+            if (!reach && gap_cut_due(v).n == 0) continue;
             bool kept = false;
             for (const bool all : {false, true}) // it alone, then with the others off
                 kept = kept || (reach && !m_stopped && try_vertex(v, all));
@@ -659,7 +661,7 @@ double Growth3d::distance_off_f(const F3& f)
     return d;
 }
 
-bool Growth3d::cut_due(const std::vector<size_t>& ts)
+bool Growth3d::grows_at(const std::vector<size_t>& ts)
 {
     return std::any_of(ts.begin(), ts.end(), [&](const size_t t) {
         const T4 q = m_mesh.oriented_tet_vids(t);
@@ -674,7 +676,7 @@ bool Growth3d::max_tol_cut(const std::vector<size_t>& x)
     const bool edge = x.size() == 2;
     const std::vector<size_t> ts =
         edge ? tids_at_edge(x[0], x[1]) : tids_at_face({{x[0], x[1], x[2]}});
-    if (!cut_due(ts) || was_undone(x)) return false;
+    if (!grows_at(ts) || was_undone(x)) return false;
     trial_begin(ts, edge ? distance_off_e({{x[0], x[1]}}) : distance_off_f({{x[0], x[1], x[2]}}));
     const size_t m = edge ? cut_edge({{x[0], x[1]}}) : cut_triangle({{x[0], x[1], x[2]}});
     m_stopped = !positively_oriented();
@@ -696,7 +698,7 @@ bool Growth3d::max_tol_sweep()
         for (const E2& e : edges_of_face(f))
             if (past_max_tol(edge_rule(e))) es.push_back(e);
         const bool past = triangle_cut(f).has_value();
-        if ((past || es.size() > n) && !cut_due(tids_at_face(f)))
+        if ((past || es.size() > n) && !grows_at(tids_at_face(f)))
             es.resize(n);
         else if (past)
             fs.push_back(f);
@@ -734,7 +736,7 @@ void Growth3d::max_tol_cuts()
         const auto [es, fs] = front_simplices(all_vids());
         size_t past = 0;
         for (const F3& f : fs) past += triangle_cut(f).has_value();
-        for (const E2& e : es) past += distance_off_e(e) > 0;
+        for (const E2& e : es) past += past_max_tol(edge_rule(e));
         if (past >= std::exchange(past_before, past) || !kept) break;
         if (sweep >= max_sweeps) {
             logger().warn("\t[grow] round {}: {} sweeps of max_tol cuts, no more", m_round, sweep);
@@ -889,6 +891,7 @@ bool Growth3d::refine_sizing()
 // utils::gradation_smooth_sizing() without its stop at 1: init_sizing() sets larger scalars.
 void Growth3d::grade_sizing(const std::set<size_t>& from)
 {
+    if (m_mesh.m_offset_params.sizing_gradation <= 1.) return; // no gradation, as the engine
     std::deque<size_t> q(from.begin(), from.end());
     while (!q.empty()) {
         const double cap = m_mesh.m_offset_params.sizing_gradation *

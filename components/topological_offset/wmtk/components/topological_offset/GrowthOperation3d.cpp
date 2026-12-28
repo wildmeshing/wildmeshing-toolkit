@@ -55,7 +55,7 @@ size_t Growth3d::split_face(const F3& f, const Vector3r& x)
     return m;
 }
 
-const Growth3d::OptionalCut& Growth3d::rise_or_dip(const E2& e, const bool rise)
+const OptionalCut& Growth3d::rise_or_dip(const E2& e, const bool rise)
 {
     const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
     EdgeCuts& k = m_edge_cut_memo[e];
@@ -68,7 +68,7 @@ const Growth3d::OptionalCut& Growth3d::rise_or_dip(const E2& e, const bool rise)
     return *x;
 }
 
-const Growth3d::OptionalCut& Growth3d::root_cut_at_contact(const E2& e)
+const OptionalCut& Growth3d::root_cut_at_contact(const E2& e)
 {
     static const OptionalCut none;
     const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
@@ -171,13 +171,13 @@ bool Growth3d::cut_star(const size_t s)
         std::vector<F3> fs;
         for (const size_t t : tids_at(s)) {
             const T4 q = sorted_tet(t);
-            if (m_not_cut.count(q)) continue;
+            if (m_not_cut_memo.count(q)) continue;
             const size_t n = es.size() + fs.size();
             for (const E2& e : edges_of_tet(q))
                 if (edge_rule(e, false) != CutRule::None) es.push_back(e);
             for (const F3& f : faces_of(q))
                 if (rise_or_dip(f, true)) fs.push_back(f);
-            if (es.size() + fs.size() == n) m_not_cut.insert(q);
+            if (es.size() + fs.size() == n) m_not_cut_memo.insert(q);
         }
         if (es.empty() && fs.empty()) return pass > 0;
         vector_unique(es);
@@ -194,8 +194,9 @@ void Growth3d::start_cut()
 {
     std::vector<E2> es = all_edges();
     std::sort(es.begin(), es.end());
-    // Per vertex: no face of I within delta + tau, so it is beyond and f is not read; with a
-    // forbidden set the cuts there have read it. to_double() cuts off less than 2.3e-16 of c.
+    // far: no face of I is within c >= delta + tau of the vertex, so it is beyond, and its exact f
+    // need not be read. Not with a forbidden set: start_cut_beside_forbidden() has read f at most
+    // of them. to_double() cuts off less than 2.3e-16 of c.
     std::vector<char> far(m_mesh.vert_capacity(), 0);
     const double c = (m_cp.delta + m_cp.tau).to_double() * (1 + 1e-15);
     for (const size_t v : all_vids())
@@ -346,7 +347,7 @@ bool Growth3d::large(const size_t t)
 // than l if every tet at it is. For one with such a face through s, every edge (s, w) of it is
 // split; for any other, the edges (s, w) to that face, and its edges off s that are allowed and
 // have a forbidden end.
-Growth3d::GapCut Growth3d::gap_cut_due(const size_t s)
+GapCut Growth3d::gap_cut_due(const size_t s)
 {
     // The link of s: per vertex x whether x and (s, x) are forbidden, per edge x whether x and the
     // face (s, x) are; per face its tet. Each is in several tets at s, so it is read once.
