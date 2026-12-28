@@ -90,6 +90,10 @@ TEST_CASE("volume-surfaces-random-ops", "[volume_surfaces]" + release_only)
             const auto c = check_surface(map, in, out, planes, 0, 4);
             require_clean(c, st);
             if (conforming) CHECK(c.seam_edges > 0);
+            // Bit-length capping still rounds (nearly) every vertex it means to: the guard
+            // against intersections refuses few, and those are rounded more finely instead.
+            CAPTURE(st.capping_candidates, st.capping_rounded, st.capping_refused_meeting);
+            CHECK(st.capping_rounded * 10 >= st.capping_candidates * 9);
             VolumeSurfaceStats sb;
             const auto back = map.surfaces_to_input(out, &sb);
             CHECK(sb.ops_failed == 0);
@@ -1011,5 +1015,537 @@ TEST_CASE("volume-surfaces-grid-bounds-and-validation", "[volume_surfaces]")
         for (const auto& v : back.vertices) {
             CHECK(std::abs(v.position[2] - apex[2]) < 1e-13);
         }
+    }
+}
+
+TEST_CASE("volume-surfaces-bit-length-capping-no-self-intersection", "[volume_surfaces]")
+{
+    // Regression test for the intermediate bit-length capping bug (found on #50740 and #856325
+    // backward): when a vertex's exact coordinate exceeds kLimbs=20 machine words and sits
+    // closer to a non-incident sheet than the 4/8/12-term rounding perturbation (~2^-212..2^-636),
+    // rounding without checking non-incident intersections punches the vertex across the nearby
+    // sheet. A >20-limb sheet sandwiched between two parallel sheets `gap` away must come out
+    // with no exact triangle-pair intersection, every candidate the guard refuses kept exact or
+    // rounded more finely. At 2^-745 some keep their exact coordinates; at 2^-300 the 4-term
+    // rounding (~2^-212) would cross the sheets but the 8-term one (~2^-424) does not, so every
+    // candidate is rounded. The sheets are 106-bit identical, so only the guard's exact check
+    // can tell a safe rounding from one that crosses.
+    Scene sc = Scene::grid(3, 1, 3);
+    sc.start();
+    const auto done = random_run(sc, 3, 25);
+    REQUIRE(done[0] + done[1] + done[2] > 0);
+    const VolumeMap map(sc.surface_history(), sc.volume_history(), judge_options());
+
+    auto make_sheet = [](VolumeSurfaceMesh& mesh,
+                         const uint32_t sheet_id,
+                         const double base_z,
+                         const double dz_offset) {
+        const uint32_t v0 = uint32_t(mesh.vertices.size());
+        const double xs[2] = {0.25, 2.75};
+        const double ys[2] = {0.25, 2.75};
+        for (int iy = 0; iy < 2; ++iy) {
+            for (int ix = 0; ix < 2; ++ix) {
+                VolumePoint vp;
+                vp.position = Eigen::Vector3d(xs[ix], ys[iy], base_z);
+                // 14 expansion terms (down to 2^-742) push exact coordinate bit-length past 24
+                // limbs (> kLimbs = 20) while staying well above double subnormals (2^-1022).
+                for (int k = 1; k <= 14; ++k) {
+                    const double term = std::ldexp((k & 1) ? 1.0 : -1.0, -53 * k);
+                    vp.tail.emplace_back(0.0, 0.0, term);
+                }
+                if (dz_offset != 0.0) {
+                    vp.tail.emplace_back(0.0, 0.0, dz_offset);
+                }
+                mesh.vertices.push_back(std::move(vp));
+            }
+        }
+        mesh.triangles.push_back({{{v0 + 0, v0 + 1, v0 + 3}}, sheet_id, VolumePoint::kAnyRegion});
+        mesh.triangles.push_back({{{v0 + 0, v0 + 3, v0 + 2}}, sheet_id, VolumePoint::kAnyRegion});
+    };
+
+    for (const int gap_exp : {-745, -300}) {
+        CAPTURE(gap_exp);
+        VolumeSurfaceMesh in;
+        const double base_z = 1.05;
+        const double gap = std::ldexp(1.0, gap_exp);
+        make_sheet(in, 0, base_z, 0.0);
+        make_sheet(in, 1, base_z, gap);
+        make_sheet(in, 2, base_z, -gap);
+        REQUIRE(count_exact_intersections(in) == 0);
+
+        VolumeSurfaceStats st;
+        const auto out = map.surfaces_to_output(in, &st, true);
+        CHECK(st.ops_touched > 0);
+        CHECK(st.warnings() == 0);
+        CHECK(out.triangles.size() >= in.triangles.size());
+        CHECK(count_exact_intersections(out) == 0);
+        // The guard refused roundings, yet capping went on.
+        CHECK(st.capping_refused_meeting > 0);
+        CHECK(st.capping_rounded > 0);
+        if (gap_exp == -300) CHECK(st.capping_rounded == st.capping_candidates);
+    }
+}
+
+TEST_CASE("volume-surfaces-capping-extreme-scales", "[volume_surfaces]")
+{
+    // End-to-end VolumeMap::map_surfaces across tiny, far-from-origin, and large scales. Scaled,
+    // a model's surfaces must touch the operations they touch unscaled, at about the cost: pads
+    // that do not scale with the coordinates are wider than a tiny model. The spatial grid's
+    // (grid_pad) dropped every polygon at 2^-60, silently, and the capping guard's made every
+    // triangle near every other.
+    // - 2^-60 (~1e-18) comes first: with absolute pads it fails at once, 2^-45 takes minutes.
+    // - a 3e-6-wide box at 1e6 is narrower than its grid_pad: the grid's cells are no finer.
+    // - 2^-200 and 2^+200 test wide power-of-two scaling of both geometry and capping guard.
+    // - 2^-700 (with exact edit positions so tet orientations stay exact) puts grid_k ~= 1084
+    //   (> 1074), the subnormal regime of fixed::difference, end-to-end.
+    Scene sc = Scene::grid(3, 1, 3);
+    sc.start();
+    const auto done = random_run(sc, 3, 25);
+    REQUIRE(done[0] + done[1] + done[2] > 0);
+    const auto sh0 = sc.surface_history();
+    const auto vh0 = sc.volume_history();
+
+    struct ScaleCase
+    {
+        int scale_exp;
+        double offset;
+        bool use_exact;
+        bool back;
+    };
+    const ScaleCase cases[] = {
+        {0, 0.0, false, false}, // the others are compared to it
+        {-60, 0.0, false, true},
+        {-20, 1e6, false, false},
+        {-200, 0.0, false, false},
+        {200, 0.0, false, false},
+        {-700, 0.0, true, false},
+    };
+    VolumeSurfaceStats unscaled;
+    for (const auto& cs : cases) {
+        CAPTURE(cs.scale_exp, cs.offset, cs.use_exact);
+        const double s = std::ldexp(1.0, cs.scale_exp);
+        const Eigen::Vector3d off = Eigen::Vector3d::Constant(cs.offset);
+        auto sh = sh0;
+        for (auto& v : sh.vertices) v = v * s + off;
+        for (auto& v : sh.vertices_lo) v *= s;
+        for (auto& e : sh.edits) {
+            for (auto& m : e.moves) {
+                m.pos = m.pos * s + off;
+                m.lo *= s;
+            }
+        }
+        auto vh = vh0;
+        for (auto& e : vh.edits) {
+            for (auto& p : e.positions) p = p * s + off;
+            for (auto& p : e.positions_lo) p *= s;
+            for (auto& mv : e.moved) mv.second = mv.second * s + off;
+            for (auto& p : e.moved_lo) p *= s;
+            if (cs.use_exact) {
+                for (uint32_t v = 0; v < uint32_t(e.positions.size()); ++v) {
+                    const auto& p = e.positions[v];
+                    e.exact.emplace(
+                        v,
+                        history::ExactPoint{{Rational(p[0]), Rational(p[1]), Rational(p[2])}});
+                }
+                for (const auto& [v, p] : e.moved) {
+                    e.moved_exact.emplace(
+                        v,
+                        history::ExactPoint{{Rational(p[0]), Rational(p[1]), Rational(p[2])}});
+                }
+            }
+        }
+        vh.surface = history::surface_key(sh);
+
+        const VolumeMap map(sh, vh, judge_options());
+
+        VolumeSurfaceMesh in;
+        const double xs[2] = {0.25 * s + cs.offset, 2.75 * s + cs.offset};
+        const double ys[2] = {0.25 * s + cs.offset, 2.75 * s + cs.offset};
+        const double base_z = 1.05 * s + cs.offset;
+        const auto add_sheet = [&](const uint32_t sid, const double dz_scale) {
+            const uint32_t v0 = uint32_t(in.vertices.size());
+            for (int iy = 0; iy < 2; ++iy) {
+                for (int ix = 0; ix < 2; ++ix) {
+                    VolumePoint vp;
+                    vp.position = Eigen::Vector3d(xs[ix], ys[iy], base_z);
+                    for (int k = 1; k <= 14; ++k) {
+                        const double term = std::ldexp((k & 1) ? 1.0 : -1.0, cs.scale_exp - 53 * k);
+                        if (term != 0.0) vp.tail.emplace_back(0.0, 0.0, term);
+                    }
+                    if (dz_scale != 0.0) {
+                        vp.tail.emplace_back(0.0, 0.0, dz_scale);
+                    }
+                    in.vertices.push_back(std::move(vp));
+                }
+            }
+            in.triangles.push_back({{{v0 + 0, v0 + 1, v0 + 3}}, sid, VolumePoint::kAnyRegion});
+            in.triangles.push_back({{{v0 + 0, v0 + 3, v0 + 2}}, sid, VolumePoint::kAnyRegion});
+        };
+        const double gap =
+            (cs.scale_exp <= -700) ? std::ldexp(1.0, -1070) : std::ldexp(1.0, cs.scale_exp - 300);
+        add_sheet(0, 0.0);
+        add_sheet(1, gap);
+        add_sheet(2, -gap);
+        REQUIRE(count_exact_intersections(in) == 0);
+
+        VolumeSurfaceStats st;
+        const auto out = map.surfaces_to_output(in, &st, true);
+        CAPTURE(
+            st.ops_touched,
+            st.ops_failed,
+            st.warnings(),
+            st.capping_candidates,
+            st.capping_rounded,
+            st.capping_refused_meeting,
+            st.capping_pairs,
+            st.edge_cells,
+            st.exact_vertices,
+            out.triangles.size());
+        if (cs.scale_exp == 0) unscaled = st;
+        REQUIRE(st.ops_touched > 0);
+        CHECK(st.ops_touched == unscaled.ops_touched);
+        // the costs: the grid's cells searched, and the guard's pairs for each vertex to round
+        // (far off, pads as wide as the box take in more)
+        const size_t most = cs.offset == 0.0 ? 2 : 10;
+        CHECK(st.edge_cells < most * unscaled.edge_cells);
+        CHECK(
+            st.capping_pairs * unscaled.capping_candidates <
+            most * unscaled.capping_pairs * st.capping_candidates);
+        CHECK(st.warnings() == 0);
+        CHECK(st.capping_refused_meeting > 0);
+        CHECK(st.capping_rounded > 0);
+        CHECK(out.triangles.size() >= in.triangles.size());
+        CHECK(count_exact_intersections(out) == 0);
+
+        if (cs.back) {
+            VolumeSurfaceStats sb;
+            const auto back = map.surfaces_to_input(out, &sb, true);
+            CAPTURE(
+                sb.ops_touched,
+                sb.warnings(),
+                sb.capping_candidates,
+                sb.capping_rounded,
+                sb.capping_refused_meeting,
+                sb.exact_vertices);
+            CHECK(sb.ops_touched == st.ops_touched);
+            CHECK(sb.warnings() == 0);
+            CHECK(back.triangles.size() >= out.triangles.size());
+        }
+    }
+}
+
+TEST_CASE("volume-surfaces-shared-star-patch-side-check", "[volume_surfaces]")
+{
+    // A boundary vertex smooth whose pre-move star is not star-shaped while its post-move star is:
+    // VolumeMap::add() shares one StarPatch between Sb and Sa (p->Sb = p->Sa). The identity-region
+    // check in map_surfaces must still compare S2 against the second side's positions, rather than
+    // aliasing both sides to s1 via pointer equality and leaving moving triangles unmapped.
+    using namespace wmtk::history;
+
+    const std::vector<Eigen::Vector3d> vol_pos = {
+        {59.610534641455288, 11.150524861581856, 2.8932568787132995},
+        {60.316855940867171, 8.59793528713179, 3.5300106502405475},
+        {62.607780962516493, 6.2845609448164188, 4.0725495520606882},
+        {63.625697522587451, 9.5422586803431013, 4.9514566889430194},
+        {63.896516335657083, 7.5519258318365683, 4.367485505181433},
+        {65.166269900398035, 9.9706759859620853, 4.8846383129048085},
+        {63.254345592440622, 10.004707247502896, 2.9029127405855384},
+        {63.171701288610336, 14.028948612187829, 2.6617221065566739},
+        {62.309772478162408, 10.282114763979109, -0.095863266121927332},
+        {62.612850546262592, 10.069894943843149, 4.9270254258099078},
+        {63.132228279819678, 6.8639768008070101, 2.2841257181604711},
+        {62.473454042884768, 13.973091672012265, -0.080906376614366088},
+    };
+    const Eigen::Vector3d moved_pos(63.238451571600343, 10.033132594579877, 3.009713073211588);
+    const std::vector<uint64_t> vol_to_surf = {0, kNoVertex, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+
+    SurfaceHistory sh;
+    sh.vertices = {
+        vol_pos[0],
+        vol_pos[2],
+        vol_pos[3],
+        vol_pos[4],
+        vol_pos[5],
+        vol_pos[6],
+        vol_pos[7],
+        vol_pos[8],
+        vol_pos[9],
+        vol_pos[10],
+        vol_pos[11],
+    };
+    sh.faces = {
+        {0, 5, 6},
+        {5, 0, 8},
+        {1, 3, 2},
+        {1, 2, 5},
+        {1, 9, 3},
+        {1, 5, 8},
+        {2, 4, 5},
+        {4, 3, 5},
+        {3, 9, 5},
+        {5, 10, 6},
+        {9, 7, 5},
+        {5, 7, 10},
+    };
+    sh.vertex_alive.assign(sh.vertices.size(), 1);
+    sh.face_alive.assign(sh.faces.size(), 1);
+    Edit se;
+    se.kind = EditKind::move_vertices;
+    se.moves.push_back(VertexMove{5, moved_pos, Eigen::Vector3d::Zero()});
+    sh.edits.push_back(se);
+
+    VolumeHistory vh;
+    vh.regions = {{0}};
+    vh.surface = surface_key(sh);
+    VolumeEdit ve;
+    ve.op = VolumeOp::smooth;
+    ve.first_edit = 0;
+    ve.n_edits = 1;
+    ve.vertices = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+    ve.positions = vol_pos;
+    ve.surface_before = vol_to_surf;
+    ve.surface_after = vol_to_surf;
+    ve.moved = {{6, moved_pos}};
+    ve.tets = {
+        {{3, 5, 4, 6}},
+        {{2, 6, 3, 4}},
+        {{1, 6, 0, 9}},
+        {{2, 6, 1, 9}},
+        {{10, 6, 1, 2}},
+        {{2, 4, 10, 6}},
+        {{6, 0, 8, 1}},
+        {{0, 6, 11, 7}},
+        {{0, 6, 8, 11}},
+        {{1, 10, 8, 6}},
+    };
+    ve.regions.assign(ve.tets.size(), 0);
+    ve.op_vertices = {6};
+    vh.edits.push_back(ve);
+
+    VolumeMap vm(sh, vh);
+    vm.build_all();
+    const auto st_map = vm.stats();
+    REQUIRE(st_map.built == 1);
+    REQUIRE(st_map.failed == 0);
+    REQUIRE(st_map.real_pairs == 1);
+
+    // Triangle inside the moving star (outside the cap cones) that must move under
+    // surfaces_to_input.
+    VolumePoint p0, p1, p2;
+    p0.position = Eigen::Vector3d(63.188771628426352, 8.1526540313793543, 4.5657646384409745);
+    p1.position = Eigen::Vector3d(63.191172374106806, 8.156028246278364, 4.5719219658699899);
+    p2.position = Eigen::Vector3d(63.188763807794281, 8.1526512926356567, 4.5657401986127431);
+    const auto ref = vm.to_input({p0, p1, p2});
+    REQUIRE((ref[0].position - p0.position).norm() > 1e-4);
+
+    VolumeSurfaceMesh in;
+    in.vertices = {p0, p1, p2};
+    in.triangles.push_back({{{0, 1, 2}}, 0, VolumePoint::kAnyRegion});
+    VolumeSurfaceStats st;
+    const auto out = vm.surfaces_to_input(in, &st, true);
+    CHECK(st.ops_touched == 1);
+    CHECK(st.warnings() == 0);
+    REQUIRE(out.vertices.size() >= 3);
+    for (int i = 0; i < 3; ++i) {
+        double best = 1e30;
+        for (const auto& v : out.vertices) {
+            best = std::min(best, (v.position - ref[i].position).norm());
+        }
+        CHECK(best < 1e-12);
+    }
+}
+
+TEST_CASE("volume-surfaces-tilted-outer-boundary-exactness", "[volume_surfaces]")
+{
+    // A closed mesh with a tilted outer boundary on x + y + z = 1 (slanted_histories).
+    using namespace wmtk::history;
+    const auto [sh, vh] = slanted_histories();
+    VolumeMap vm(sh, vh);
+    vm.build_all();
+    REQUIRE(vm.stats().built == 1);
+    REQUIRE(vm.stats().failed == 0);
+
+    const auto check_tilted_coplanar = [](const VolumeSurfaceMesh& out, const size_t min_expected) {
+        size_t checked = 0;
+        for (const auto& v_out : out.vertices) {
+            if (v_out.position[2] < 0.245) continue;
+            ++checked;
+            ExactPoint q_out;
+            if (v_out.exact) {
+                q_out = *v_out.exact;
+            } else {
+                for (int d = 0; d < 3; ++d) {
+                    wmtk::Rational s(v_out.position[d]);
+                    for (const auto& t : v_out.tail) s = s + wmtk::Rational(t[d]);
+                    q_out[d] = s;
+                }
+            }
+            const wmtk::Rational residual = q_out[0] + q_out[1] + q_out[2] - wmtk::Rational(1);
+            CHECK(residual.get_sign() == 0);
+        }
+        CHECK(checked >= min_expected);
+    };
+
+    SECTION("capping keeps exact coordinates outside T2 on a tilted boundary")
+    {
+        // Exact point p1 on x+y+z = 1 (x < y, z > 0) with > 20 GMP limbs so clipping against
+        // Tet B's face plane x = y creates a > 20 limb cut vertex outside Tet B.
+        wmtk::Rational p_pow(1);
+        for (int i = 0; i < 500; ++i) p_pow = p_pow * wmtk::Rational(3);
+        wmtk::Rational q_pow(1);
+        for (int i = 0; i < 350; ++i) q_pow = q_pow * wmtk::Rational(5);
+        const wmtk::Rational x1 = wmtk::Rational(1) / wmtk::Rational(8) + wmtk::Rational(1) / p_pow;
+        const wmtk::Rational y1 = wmtk::Rational(5) / wmtk::Rational(8) + wmtk::Rational(1) / q_pow;
+        const wmtk::Rational z1 = wmtk::Rational(1) - x1 - y1;
+        REQUIRE(x1 + y1 + z1 == wmtk::Rational(1));
+        REQUIRE(mpz_size(mpq_numref(z1.value)) + mpz_size(mpq_denref(z1.value)) > 20);
+
+        VolumePoint p0, p1, p2;
+        p0.position = Eigen::Vector3d(0.55, 0.05, -0.05);
+        p1.exact = std::make_shared<ExactPoint>(ExactPoint{{x1, y1, z1}});
+        p1.position = Eigen::Vector3d(x1.to_double(), y1.to_double(), z1.to_double());
+        p2.position = Eigen::Vector3d(0.625, 0.125, 0.25);
+
+        VolumeSurfaceMesh in;
+        in.vertices = {p0, p1, p2};
+        in.triangles.push_back({{{0, 1, 2}}, 0, VolumePoint::kAnyRegion});
+
+        VolumeSurfaceStats st;
+        const auto out = vm.surfaces_to_output(in, &st, true);
+        CHECK(st.ops_touched == 1);
+        CHECK(st.capping_candidates >= 1);
+        CHECK(st.warnings() == 0);
+        check_tilted_coplanar(out, 3);
+    }
+
+    SECTION("emission keeps exact coordinates on a tilted boundary without capping")
+    {
+        // Short-limb non-dyadic point on x+y+z = 1: bit-length capping does not fire, so only
+        // output emission is tested.
+        const wmtk::Rational x1 = wmtk::Rational(1) / wmtk::Rational(6);
+        const wmtk::Rational y1 = wmtk::Rational(1) / wmtk::Rational(2);
+        const wmtk::Rational z1 = wmtk::Rational(1) / wmtk::Rational(3);
+
+        VolumePoint p0, p1, p2;
+        p0.position = Eigen::Vector3d(0.55, 0.05, -0.05);
+        p1.exact = std::make_shared<ExactPoint>(ExactPoint{{x1, y1, z1}});
+        p1.position = Eigen::Vector3d(x1.to_double(), y1.to_double(), z1.to_double());
+        p2.position = Eigen::Vector3d(0.625, 0.125, 0.25);
+
+        VolumeSurfaceMesh in;
+        in.vertices = {p0, p1, p2};
+        in.triangles.push_back({{{0, 1, 2}}, 0, VolumePoint::kAnyRegion});
+
+        VolumeSurfaceStats st;
+        const auto out = vm.surfaces_to_output(in, &st, true);
+        CHECK(st.ops_touched == 1);
+        CHECK(st.capping_candidates == 0);
+        CHECK(st.warnings() == 0);
+        check_tilted_coplanar(out, 2);
+    }
+}
+
+TEST_CASE("volume-surfaces-vertices-on-outer-faces", "[volume_surfaces]")
+{
+    // Which vertices are written exactly to stay on a slanted face: any on an outer face, on the
+    // border of its sheet or not, whatever low parts the face's corners have; not those where a
+    // sheet crosses an inner face.
+    using wmtk::history::ExactPoint;
+    const auto exactly = [](const double x, const double y, const double z) {
+        return ExactPoint{{Q(x), Q(y), Q(z)}};
+    };
+    const auto combination = [](const std::array<int, 3>& w, const std::array<ExactPoint, 3>& c) {
+        ExactPoint x{{Q(0), Q(0), Q(0)}};
+        for (int k = 0; k < 3; ++k) {
+            for (int d = 0; d < 3; ++d) x[d] = x[d] + Q(w[k]) / Q(w[0] + w[1] + w[2]) * c[k][d];
+        }
+        VolumePoint p;
+        p.exact = std::make_shared<const ExactPoint>(x);
+        p.position = Eigen::Vector3d(x[0].to_double(), x[1].to_double(), x[2].to_double());
+        return p;
+    };
+    // the vertices of `s` by the plane of the face c: within 1e-9 of it, and exactly on it
+    const auto on_plane = [](const VolumeSurfaceMesh& s, const std::array<ExactPoint, 3>& c) {
+        std::pair<size_t, size_t> n = {0, 0};
+        for (const auto& p : s.vertices) {
+            const Q det = volume::qdet(c[0], c[1], c[2], exact_point(p));
+            n.first += std::abs(det.to_double()) < 1e-9;
+            n.second += det.get_sign() == 0;
+        }
+        return n;
+    };
+
+    SECTION("a sheet's border on a face whose corner has a low part")
+    {
+        for (const bool has_low : {false, true}) {
+            CAPTURE(has_low);
+            const double low = has_low ? 0x1p-60 : 0.;
+            const auto [sh, vh] = slanted_histories(low);
+            const VolumeMap vm(sh, vh);
+            const std::array<ExactPoint, 3> face = {
+                {exactly(0.5, 0.5, 0), {{Q(0), Q(1) + Q(low), Q(0)}}, exactly(0, 0, 1)}};
+            VolumeSurfaceMesh in;
+            in.vertices.resize(3);
+            in.vertices[0].position = Eigen::Vector3d(0.55, 0.05, -0.05);
+            in.vertices[1] = combination({{1, 1, 1}}, face);
+            in.vertices[2] = combination({{1, 2, 2}}, face);
+            in.triangles.push_back({{{0, 1, 2}}, 0, VolumePoint::kAnyRegion});
+            for (const bool forward : {true, false}) {
+                CAPTURE(forward);
+                VolumeSurfaceStats st;
+                const auto out = forward ? vm.surfaces_to_output(in, &st, true)
+                                         : vm.surfaces_to_input(in, &st, true);
+                CHECK(st.ops_touched == 1);
+                const auto [near, on] = on_plane(out, face);
+                CHECK(near == 2);
+                CHECK(on == 2);
+            }
+        }
+    }
+
+    SECTION("a sheet lying in the face")
+    {
+        const auto [sh, vh] = slanted_histories();
+        const VolumeMap vm(sh, vh);
+        const std::array<ExactPoint, 3> face = {
+            {exactly(0.5, 0.5, 0), exactly(0, 1, 0), exactly(0, 0, 1)}};
+        VolumeSurfaceMesh in;
+        in.vertices = {
+            combination({{1, 0, 0}}, face),
+            combination({{0, 1, 0}}, face),
+            combination({{0, 0, 1}}, face),
+            combination({{1, 2, 4}}, face)};
+        for (uint32_t k = 0; k < 3; ++k) {
+            in.triangles.push_back({{{k, (k + 1) % 3, 3}}, 0, VolumePoint::kAnyRegion});
+        }
+        VolumeSurfaceStats st;
+        const auto out = vm.surfaces_to_output(in, &st, true);
+        const auto [near, on] = on_plane(out, face);
+        CHECK(near == 4);
+        CHECK(on == 4);
+        CHECK(st.exact_vertices == 1);
+    }
+
+    SECTION("a sheet crossing an inner face")
+    {
+        const std::array<Eigen::Vector3d, 3> inner = {{{4, 4, 4}, {5, 4, 3}, {4, 5, 3}}};
+        const std::array<ExactPoint, 3> face = {
+            {exactly(4, 4, 4), exactly(5, 4, 3), exactly(4, 5, 3)}};
+        const auto [sh, vh] = slanted_histories(0, {inner});
+        const VolumeMap vm(sh, vh);
+        VolumeSurfaceMesh in;
+        in.vertices.resize(4);
+        in.vertices[0].position = Eigen::Vector3d(5, 4.3, 4);
+        in.vertices[1].position = Eigen::Vector3d(4, 4.3, 5);
+        in.vertices[2].position = Eigen::Vector3d(3.5, 4.3, 3.5);
+        in.vertices[3].position = Eigen::Vector3d(5, 4.3, 2.5);
+        in.vertices.push_back(combination({{1, 1, 1}}, face));
+        for (uint32_t k = 0; k < 4; ++k) {
+            in.triangles.push_back({{{k, (k + 1) % 4, 4}}, 0, VolumePoint::kAnyRegion});
+        }
+        VolumeSurfaceStats st;
+        const auto out = vm.surfaces_to_output(in, &st, true);
+        CHECK(on_plane(out, face).first == 1);
+        CHECK(st.exact_vertices == 0);
     }
 }

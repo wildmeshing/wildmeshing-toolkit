@@ -350,7 +350,7 @@ def test_a_frozen_region_takes_axes_in_the_window(tmp_path, monkeypatch):
     rules = b.spec("minimum_separation")[0]
     assert gui._widens(rules["/frozen_regions/*"]) == ["axes"]
     assert gui._widens(rules["/collision_pairs/*/*"]) == []  # a string alone
-    assert gui._widens(rules["/amips_weights/*/selection"]) == []  # a string alone
+    assert gui._widens(rules["/materials/*/selection"]) == []  # a string alone
     assert gui._widens(b.spec("polyfem_sim")[0]["/boundary_conditions"]) == []  # JSON
     b.set_option("push", "frozen_regions", ["box", {"region": "box", "axes": "z"}])
 
@@ -1374,9 +1374,14 @@ INFO = "[2026-12-15 16:53:01.574] [polyfem] [info] "
 CALL = INFO + "Using variational formulation: NonlinearElasticTransient"
 
 
-def _newton(k, gradient):
-    return (DEBUG + f"[SparseNewton][RobustArmijo] iters={k} Δf=nan ‖∇f‖={gradient} "
+def _newton(k, gradient, change="nan"):
+    return (DEBUG + f"[SparseNewton][RobustArmijo] iters={k} Δf={change} ‖∇f‖={gradient} "
             "‖∇f‖_rel=nan ‖Δx‖=0.02 (stopping criteria: iters=1000 Δf=0 ‖∇f‖=1e-06)")
+
+
+def _starting(f0):
+    return (DEBUG + f"Starting SparseNewton with RobustArmijo solve f₀={f0} (stopping criteria: "
+            "iters=1000 Δf=0 ‖∇f‖=1e-06 ‖∇f‖_rel=1e-08)")
 
 
 def _finished(reason, iterations, gradient):
@@ -1414,7 +1419,7 @@ def test_a_separation_log_tells_its_solves():
     assert (p["strategy"], p["sep"], p["solve_cap"], p["newton_cap"], p["ended"]) == (
         "stiffness", 2e-3, 10, 1000, None)
     first, second = p["solves"]
-    assert first == {"newton": [(0, 9365.64), (1, 8684.14)],
+    assert first == {"newton": [(0, 9365.64), (1, 8684.14)], "f0": None, "energy": [None, None],
                      "finished": ("Relative gradient vector too small", 2, 1.1e-05),
                      "active": 7.9e-05, "dhat": 0.00202, "gap": 1.777508e-03, "kappa": 1.0,
                      "probe": False, "overshot": False}
@@ -1472,6 +1477,26 @@ def test_a_dhat_ramp_log_tells_its_probe_and_overshoot():
                "Probe: initial gap 2.000000e-03 >= sep 1.000000e-03 — already separated. Stopping."]
     p = gui._polyfem(already)
     assert p["ended"] == "already separated" and p["solves"][0]["gap"] == 2e-3
+
+
+def test_each_newton_iteration_has_its_energy():
+    """The energy at each Newton iterate: the solve's f₀, then the last iterate's minus the |Δf|
+    its Newton line logs; each solve from its own f₀; None in a log without f₀. The plot's
+    series run one solve after another, nan where the log does not tell."""
+    lines = [CALL, _starting(1.0), _newton(0, 10.0), _newton(1, 5.0, 0.25),
+             _newton(2, 1.0, 0.125), _finished("Gradient vector norm too small", 3, 1e-09),
+             CALL, _starting("0.5"), _newton(0, 2.0), _newton(1, 1.0, 0.5),
+             CALL, _newton(0, 3.0), _newton(1, 2.0, 0.1)]
+    p = gui._polyfem(lines)
+    first, second, third = p["solves"]
+    assert (first["f0"], first["energy"]) == (1.0, [1.0, 0.75, 0.625])
+    assert first["newton"] == [(0, 10.0), (1, 5.0), (2, 1.0)]
+    assert (second["f0"], second["energy"]) == (0.5, [0.5, 0.0])
+    assert (third["f0"], third["energy"]) == (None, [None, None])
+    gradients, energies, starts = gui._newton_series(p)
+    np.testing.assert_array_equal(gradients, [10.0, 5.0, 1.0, 2.0, 1.0, 3.0, 2.0])
+    np.testing.assert_array_equal(energies, [1.0, 0.75, 0.625, 0.5, 0.0, np.nan, np.nan])
+    assert starts == [0, 3, 5]
 
 
 def test_a_solve_through_regularized_newton_keeps_every_iteration():

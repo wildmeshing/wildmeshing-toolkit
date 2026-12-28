@@ -143,17 +143,23 @@ size_t simplify_segments(
             continue; // defensive: the invariant above should make this unreachable
         }
 
-        // Every segment incident to either endpoint changes geometry: those on `drop` are
-        // relabelled onto `keep`, and those on `keep` move because `keep` moves to m.
+        // The segments whose geometry changes: those on `drop` are relabelled onto `keep`, and
+        // those on `keep` move with it -- unless `keep` stays where it is (a collapse onto a
+        // frozen endpoint), when they are left as they were and testing them again could only
+        // pass: every alive segment is inside its envelope (an input segment is inside the
+        // envelope built around it, and each collapse tests the ones it moves). At a frozen
+        // junction of valence d, that was d envelope tests for every collapse onto it.
         touched.clear();
         for (const int f : v2e[drop]) {
             if (f != e && edge_alive[f]) {
                 touched.push_back(f);
             }
         }
-        for (const int f : v2e[keep]) {
-            if (f != e && edge_alive[f]) {
-                touched.push_back(f);
+        if (m != pos[keep]) {
+            for (const int f : v2e[keep]) {
+                if (f != e && edge_alive[f]) {
+                    touched.push_back(f);
+                }
             }
         }
 

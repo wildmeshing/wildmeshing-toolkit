@@ -84,6 +84,14 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             "save_offset_correspondence requires optimize_offset false: corr_input_vid is "
             "recorded by the march and not carried through the optimization");
     }
+    // Label growth moves the front off the march's vertices, and the vertices it makes have no
+    // correspondence, which prismatic_mesh refuses. MEASURED (2026-12-03, a rod at 0.3 beyond its
+    // maximum marchable distance 0.25): 268 of 268 front vertices without one after growth.
+    if (params.save_offset_correspondence && params.label_growth) {
+        log_and_throw_error(
+            "save_offset_correspondence requires label_growth false: the vertices growth makes "
+            "have no corr_input_vid");
+    }
     bool check_manifoldness = json_params["check_manifoldness"];
 
     std::filesystem::path output_filename = params.output_path;
@@ -161,10 +169,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     }
 
     if (input_data.T_input.cols() == 3) { // input is a 2d tri mesh
-        if (params.construction_curve_target_distance > 0 ||
-            params.construction_mode == "per_edge_target")
-            log_and_throw_error(
-                "per_edge_target and construction_curve_target_distance are 3D only");
+        if (params.construction_curve_target_distance > 0)
+            log_and_throw_error("construction_curve_target_distance is 3D only");
         // The 3D branch below, one dimension down, step for step; where 2D differs the comment
         // says why.
         logger().info("Input mesh (2D trimesh): {}", input_path);
@@ -400,8 +406,11 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
 
         // report
         // Un-rounded output vertices: logged as an error, thrown with throw_on_fail (after the
-        // report), their exact positions returned on the memory route (V_rational).
-        const size_t unrounded = mesh.count_unrounded();
+        // report), their exact positions returned on the memory route (V_rational). Those kept
+        // exact on the input on purpose (zero_width_envelope) are returned the same way, and
+        // reported apart: not an error.
+        const size_t kept_exact = mesh.count_kept_exact();
+        const size_t unrounded = mesh.count_unrounded() - kept_exact;
         const std::string report_file = json_params["report"];
         if (component_io.memory() || !report_file.empty()) {
             nlohmann::json report;
@@ -456,6 +465,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             if (t_ops) report["converged"] = mesh.m_converged;
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
+            if (kept_exact > 0) report["#kept_exact"] = kept_exact;
             component_io.result.second = report;
             if (!component_io.memory()) {
                 std::ofstream f_out(report_file);
@@ -731,8 +741,11 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
 
         // report
         // Un-rounded output vertices: logged as an error, thrown with throw_on_fail (after the
-        // report), their exact positions returned on the memory route (V_rational).
-        const size_t unrounded = mesh.count_unrounded();
+        // report), their exact positions returned on the memory route (V_rational). Those kept
+        // exact on the input on purpose (zero_width_envelope) are returned the same way, and
+        // reported apart: not an error.
+        const size_t kept_exact = mesh.count_kept_exact();
+        const size_t unrounded = mesh.count_unrounded() - kept_exact;
         const std::string report_file = json_params["report"];
         if (component_io.memory() || !report_file.empty()) {
             nlohmann::json report;
@@ -786,6 +799,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             if (t_ops) report["converged"] = mesh.m_converged;
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
+            if (kept_exact > 0) report["#kept_exact"] = kept_exact;
             component_io.result.second = report;
             if (!component_io.memory()) {
                 std::ofstream f_out(report_file);

@@ -261,11 +261,14 @@ public:
     std::vector<const Cell*> cells_of(size_t edit) const;
 
 
-    /// The complex at the start and at the end, every slot, as the history holds them.
+    /// The complex at the start and at the end, every slot, as the history holds them; a vertex
+    /// is its position plus its low part, where the history has any (History::vertices_lo).
     const std::vector<Eigen::Vector3d>& input_vertices() const { return m_in_vertices; }
+    const std::vector<Eigen::Vector3d>& input_vertices_lo() const { return m_in_vertices_lo; }
     const std::vector<std::array<uint64_t, 3>>& input_faces() const { return m_in_faces; }
     const std::vector<uint8_t>& input_face_alive() const { return m_in_face_alive; }
     const std::vector<Eigen::Vector3d>& output_vertices() const { return m_out_vertices; }
+    const std::vector<Eigen::Vector3d>& output_vertices_lo() const { return m_out_vertices_lo; }
     const std::vector<std::array<uint64_t, 3>>& output_faces() const { return m_out_faces; }
     const std::vector<uint8_t>& output_face_alive() const { return m_out_face_alive; }
     /// The feature edges at the end, smaller vertex id first.
@@ -348,6 +351,7 @@ private:
     bool m_certify = true;
     double m_source_accuracy = 0x1p-50;
     std::vector<Eigen::Vector3d> m_in_vertices, m_out_vertices;
+    std::vector<Eigen::Vector3d> m_in_vertices_lo, m_out_vertices_lo;
     std::vector<std::array<uint64_t, 3>> m_in_faces, m_out_faces;
     std::vector<uint8_t> m_in_face_alive, m_out_face_alive;
     std::set<std::array<uint64_t, 2>> m_out_features;

@@ -23,6 +23,8 @@ struct OrientationRepair
     /// Linked components no orientation makes consistent (a Moebius strip, or links that
     /// contradict each other some other way); they are left as they were.
     size_t n_non_orientable = 0;
+    /// Per element: is it in such a component.
+    std::vector<bool> non_orientable;
 };
 
 /**

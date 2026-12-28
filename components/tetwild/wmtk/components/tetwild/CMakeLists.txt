@@ -16,6 +16,7 @@ set(SRC_FILES
 
 	DelaunayBoxMesh.cpp
 	VolumemesherInsertion.cpp
+	Freeze.cpp
 	read_tagged_mesh.hpp
 	read_tagged_mesh.cpp
 

@@ -397,6 +397,11 @@ public:
         const FeatureEdgeAttributes& tags,
         const Eigen::Vector3d& a,
         const Eigen::Vector3d& b) const;
+    /// The same for the mesh edge `vids` where it lies now, through vertices_outside(): at the
+    /// vertices' exact positions in a zero-width tube.
+    uint8_t tagged_edge_leaves_tube(
+        const FeatureEdgeAttributes& tags,
+        const std::array<size_t, 2>& vids) const;
     /// Build the per-input tubes of kind `k` (above), of half-width `eps`, around each input's
     /// edges among `eids` as they lie now; leaves them empty when the edges have one input.
     void init_tagged_edge_input_envelopes(
@@ -1055,8 +1060,14 @@ protected:
 
 public:
     /// split_all_edges's gate: length^2 >= splitting_l2 * s^2, s the mean of the endpoints'
-    /// sizing scalars, or a force-split edge.
-    bool split_edge_is_due(const Tuple& e) const;
+    /// sizing scalars, or a force-split edge. An application whose split_edge_before() refuses
+    /// an edge whatever its length (tetwild's frozen edges) says it is not due here: the pass
+    /// sets a split aside while a longer due edge around it is queued, and would wait on an
+    /// edge refused every time.
+    virtual bool split_edge_is_due(const Tuple& e) const;
+    /// The vertices split_all_edges() made in its current pass are those from this id on: it
+    /// sets it to vert_capacity() as it starts, and a split appends its vertex.
+    size_t m_split_pass_first_vid = 0;
     /// The current split pass's ExecutePass::waits() and wait_defects().
     size_t m_split_order_waits = 0;
     size_t m_split_order_wait_defects = 0;
@@ -1281,12 +1292,73 @@ public:
     std::optional<history::CurveHistory> finish_curve_history(
         const history::CurveHistory* input = nullptr);
 
-    /// m_params.check_surface_folds; see there.
-    bool checks_tracked_surface() const override { return m_params.check_surface_folds; }
+    /// m_params.check_surface_folds or m_params.check_extrusion_directions; see there.
+    bool checks_tracked_surface() const override
+    {
+        return m_params.check_surface_folds || m_params.check_extrusion_directions;
+    }
     void tracked_surface_before(const std::vector<size_t>& vs, bool all) override;
     bool tracked_surface_after(const std::vector<size_t>& vs, bool all) override;
     /// The operations check_surface_folds refused.
     std::atomic<size_t> m_surface_fold_refusals = 0;
+    /// The operations check_extrusion_directions refused.
+    std::atomic<size_t> m_extrusion_refusals = 0;
+
+    /**
+     * @brief The extrusion directions of the whole tracked surface (OptimizerParameters::
+     * check_extrusion_directions), from one pass over the tets and one solve per vertex.
+     *
+     * The surface is every tracked face once, oriented as orient_tracked_face() orients it -- as
+     * the tagged output's triangle block has it -- except where a component of faces joined at
+     * manifold edges is not oriented consistently: there the faces against the side with the
+     * larger area are turned (utils::orient_by_majority()). A vertex has no feasible direction
+     * (`feasible` 0) when it is on an edge with more than two tracked faces, where its faces form
+     * more than one fan (the surface touches itself there: pinched), in a component no
+     * orientation makes consistent, on a face of zero area, or when no unit d has d . n >=
+     * extrusion_direction_epsilon for the unit normal n of each of its faces.
+     */
+    struct ExtrusionDirections
+    {
+        /// The tracked faces, each once, oriented as above; vertex ids index m_vertex_attribute.
+        std::vector<std::array<size_t, 3>> faces;
+        /// The vertices of `faces`, ascending, and per vertex: the maximum-margin direction over
+        /// its faces of nonzero area (utils::max_margin_extrusion_direction(): for a vertex
+        /// without a feasible direction the best candidate, zero if it has no such face), its
+        /// margin, and whether it is feasible.
+        std::vector<size_t> vertices;
+        std::vector<Vector3d> directions;
+        std::vector<double> margins;
+        std::vector<uint8_t> feasible;
+        size_t n_failures = 0;
+        /// The failures, each in the first class that applies, so that the four add up to
+        /// n_failures: on an edge with more than two tracked faces or pinched; in a component no
+        /// orientation makes consistent; on a face of zero area; and the rest, a single fan of
+        /// valid faces whose normals alone admit no direction -- by mesh vertex id, the vertices
+        /// force_extrusion_directions refines around.
+        size_t n_non_manifold_failures = 0;
+        size_t n_non_orientable_failures = 0;
+        size_t n_degenerate_failures = 0;
+        std::vector<size_t> manifold_failures;
+        /// The vertices on an edge with more than two tracked faces, pinched, in a component no
+        /// orientation makes consistent, and on a face of zero area (a vertex may be several).
+        size_t n_non_manifold_vertices = 0;
+        size_t n_pinched_vertices = 0;
+        size_t n_non_orientable_vertices = 0;
+        size_t n_degenerate_vertices = 0;
+        /// Edges with more than two tracked faces; components no orientation makes consistent;
+        /// faces whose area vector is zero; faces turned to orient their component consistently;
+        /// faces whose orientation count is 0 -- coincident sheets facing opposite ways -- which
+        /// the tie-break orients (orient_tied_faces()).
+        size_t n_non_manifold_edges = 0;
+        size_t n_non_orientable_components = 0;
+        size_t n_degenerate_faces = 0;
+        size_t n_turned_faces = 0;
+        size_t n_zero_orientation_faces = 0;
+    };
+    ExtrusionDirections extrusion_directions() const;
+    int m_extrusion_recovery_passes = 0;
+    /// Returns true only if sizing was lowered for another optimization iteration.
+    bool refine_extrusion_failures();
 
     /// Shared TetWild/SimWild outer optimization schedule.
     int m_iterations_used = 0;
@@ -1305,6 +1377,24 @@ public:
         size_t star_folds = 0;
     };
     wmtk::threading::enumerable_thread_specific<SurfaceFolds> m_surface_folds_before;
+    /// For check_extrusion_directions: the vertices of the tracked faces around an operation
+    /// with no feasible extrusion direction before it, sorted.
+    wmtk::threading::enumerable_thread_specific<std::vector<size_t>> m_extrusion_infeasible_before;
+    /**
+     * @brief Whether vertex v has a feasible extrusion direction (check_extrusion_directions),
+     * from its star alone (faces_at_vertex()) as the fold checks read it: its tracked faces,
+     * oriented by orient_tracked_face(), meet two by two at each edge with opposite orientations,
+     * have a nonzero area, and admit a unit d with d . n >= extrusion_direction_epsilon. True
+     * for a vertex with no tracked face.
+     */
+    bool extrusion_feasible_at(size_t v) const;
+    /// Of `vs`, sorted, those extrusion_feasible_at() refuses.
+    std::vector<size_t> extrusion_infeasible_among(const std::vector<size_t>& vs) const;
+    /// The corners of `faces`, sorted, each once.
+    static std::vector<size_t> face_corners(const std::vector<std::array<size_t, 3>>& faces);
+    /// Whether every vertex of `vs` without a feasible extrusion direction is in `before`
+    /// (sorted): what check_extrusion_directions requires after an operation.
+    bool extrusion_kept(const std::vector<size_t>& vs, const std::vector<size_t>& before) const;
     /// The tracked faces, oriented, their area vectors summed; and, over their vertices, the
     /// faces of each one's tracked star not facing along that star's sum.
     Eigen::Vector3d tracked_area_normal(const std::vector<std::array<size_t, 3>>& faces) const;
@@ -1347,6 +1437,9 @@ protected:
     // the vid and the one-ring, and the one-ring query is answered from
     // m_vertex_connectivity[vid] regardless of which cell the tuple names.
     bool round_vertex(const size_t vid) override { return round(tuple_from_vertex(vid)); }
+    /// With zero_width_envelope, a vertex not rounded whose rounding would leave the input
+    /// (held_at_vertex() at its double position): kept exact on purpose.
+    bool vertex_kept_exact(const size_t vid) override;
     void rounded_outside_operations(const std::vector<size_t>& vids) override
     {
         history_record_moves(vids);
@@ -1419,6 +1512,23 @@ public:
         return m_envelope;
     }
 
+    /// A new envelope around the input (a surface envelope, a tube), of the width the parameters
+    /// ask: zero-width with zero_width_envelope (its eps then ignored), else exact as `exact`.
+    /// Every envelope the engine builds around the input comes from here, and an application's
+    /// should too.
+    std::shared_ptr<Envelope> make_input_envelope(bool exact) const;
+    /// Whether the mesh triangle, segment or vertex `vids`, where it lies now, is outside `env`:
+    /// at the vertices' exact positions when `env` is zero-width and one of them is not rounded
+    /// -- its double position is then not where it is, and width zero sees the difference --
+    /// at their doubles otherwise, as every envelope test asked before zero width.
+    bool vertices_outside(const Envelope& env, const std::array<size_t, 3>& vids) const;
+    bool vertices_outside(const Envelope& env, const std::array<size_t, 2>& vids) const;
+    bool vertices_outside(const Envelope& env, size_t vid) const;
+    /// With zero_width_envelope: do the held objects at `vid` hold it where it is -- each tracked
+    /// face at it in its envelope, each tagged edge at it in its tubes, its anchor's ball? The
+    /// test rounding asks before it moves a vertex, and smoothing after it does.
+    bool held_at_vertex(size_t vid) const;
+
     /// Whether the tracked-surface triangle (a,b,c) with attributes `attr` (see
     /// surface_envelope_for_face()) is outside its containment envelope. False when it has none.
     /// Every surface containment check in the operations goes through here.
@@ -1430,8 +1540,7 @@ public:
     {
         const std::shared_ptr<Envelope> env = surface_envelope_for_face({{a, b, c}}, attr);
         if (!env) return false;
-        const auto& VA = m_vertex_attribute;
-        return env->is_outside({{VA[a].m_posf, VA[b].m_posf, VA[c].m_posf}});
+        return vertices_outside(*env, {{a, b, c}});
     }
 
     bool vertex_is_on_surface(const size_t vid) const override;
@@ -1442,6 +1551,13 @@ public:
         std::function<bool(const FaceAttributes&)> cond) const;
 
     void output_faces(std::string file, std::function<bool(const FaceAttributes&)> cond);
+
+    /// Reduce sizing once per vertex in the union of the seed neighborhoods,
+    /// then grade outward. Returns {number directly refined, region size}. Virtual for an
+    /// application that keeps some vertices' sizing (tetwild's frozen vertices).
+    virtual std::pair<size_t, size_t> refine_sizing_near_vertices(
+        const std::vector<size_t>& seeds,
+        int n_rings);
 
     /// Grade the refined sizing region into its surroundings (monotone, only lowers).
     void gradation_smooth_sizing(double grade, const std::vector<size_t>& seeds);
@@ -1782,15 +1898,20 @@ protected:
     /// default the rounding of `exact` -- if that inverts no child (is_inverted(): exact whenever
     /// a corner is un-rounded), else at `exact`, un-rounded, m_posf its rounding. A point of the
     /// split simplex (an edge's, a face's, a cell's interior) inverts no child of a parent that
-    /// was not inverted already; if `exact` does, this throws.
+    /// was not inverted already; if `exact` does, this throws. `held`: the point lies on a simplex
+    /// the input holds, and with zero_width_envelope its double is kept only if it IS `exact` --
+    /// any other double may be off the input, and an un-rounded vertex the rounding sweep can
+    /// round later, once its faces and edges are written and held_at_vertex() can tell.
     void place_split_vertex(
         size_t v_id,
         const Vector3r& exact,
         const std::vector<Tuple>& children,
-        const Vector3d* posf = nullptr);
+        const Vector3d* posf = nullptr,
+        bool held = false);
     /// place_split_vertex() at `fraction` of the way from vertex `from` to vertex `to` (the split
     /// edge's ends). split_edge_after() calls it when m_edge_split_at is set; a split that does
-    /// not go through split_edge_after() (topological_offset's march) calls it itself.
+    /// not go through split_edge_after() (topological_offset's march) calls it itself. Held, for
+    /// place_split_vertex(), when both ends are on the surface or a tagged curve.
     void place_split_vertex_at(
         size_t v_id,
         size_t from,
@@ -2057,6 +2178,11 @@ protected:
         std::vector<std::pair<FaceAttributes, std::array<size_t, 3>>> changed_faces;
         /// Edge tag bits of the affected tets, by sorted vid pair (m_track_feature_edges).
         std::map<std::array<size_t, 2>, FeatureEdgeAttributes> changed_edges;
+        /// check_extrusion_directions, on a surface edge: the ends and the third corners of its
+        /// tracked faces, the vertices whose stars the split changes, sorted; and those of them
+        /// with no feasible extrusion direction before it.
+        std::vector<size_t> extrusion_vertices;
+        std::vector<size_t> extrusion_infeasible;
     };
     wmtk::threading::enumerable_thread_specific<SplitInfoCache> split_cache;
 
@@ -2066,6 +2192,10 @@ protected:
         size_t v2_id = 0;
         double max_energy = 0.;
         double edge_length = 0.;
+        /// The collapse moves v1 onto a different point, so containment is asked. edge_length > 0
+        /// says so, except at width zero: two exact positions an ulp apart can share a double,
+        /// and width zero sees the move (collapse_edge_before()).
+        bool moves = false;
         std::vector<std::pair<FaceAttributes, std::array<size_t, 3>>> changed_faces;
         /// The tracked faces (v1,x,y) the collapse moves, as (v2,x,y), each with the attributes
         /// it will carry -- its own, or the merged ones of changed_faces where it becomes one

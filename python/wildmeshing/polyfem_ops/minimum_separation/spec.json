@@ -10,13 +10,7 @@
         "optional": [
             "output",
             "scale",
-            "use_fitting",
-            "use_laplacian",
-            "use_graph_laplacian",
-            "normalize_penalties",
-            "weight_fitting",
-            "weight_laplacian",
-            "amips_weights",
+            "materials",
             "init_dhat",
             "max_iterations",
             "rtol",
@@ -29,12 +23,9 @@
             "strategy",
             "dhat_growth",
             "max_stiffness_multiplier",
-            "frozen_regions",
-            "use_nh_body",
-            "nh_youngs",
-            "nh_poisson"
+            "frozen_regions"
         ],
-        "doc": "Push collision bodies apart to a target separation with polyfem (AMIPS + fitting + Laplacian + GCP contact); outer loop per `strategy`."
+        "doc": "Push collision bodies apart to a target separation with polyfem (NeoHookean + GCP contact); outer loop per `strategy`."
     },
     {
         "pointer": "/input",
@@ -78,63 +69,36 @@
         "doc": "Mesh-to-solver unit scale."
     },
     {
-        "pointer": "/use_fitting",
-        "type": "bool",
-        "default": true,
-        "doc": "Add the fitting penalty anchoring interface nodes near rest pose."
-    },
-    {
-        "pointer": "/use_laplacian",
-        "type": "bool",
-        "default": true,
-        "doc": "Add the Laplacian smoothness penalty."
-    },
-    {
-        "pointer": "/use_graph_laplacian",
-        "type": "bool",
-        "default": false,
-        "doc": "Combinatorial instead of geometric Laplacian."
-    },
-    {
-        "pointer": "/normalize_penalties",
-        "type": "bool",
-        "default": true,
-        "doc": "Normalize the penalty matrices."
-    },
-    {
-        "pointer": "/weight_fitting",
-        "type": "float",
-        "default": 1.0,
-        "doc": "Soft-constraint weight on fitting."
-    },
-    {
-        "pointer": "/weight_laplacian",
-        "type": "float",
-        "default": 1.0,
-        "doc": "Soft-constraint weight on the Laplacian."
-    },
-    {
-        "pointer": "/amips_weights",
+        "pointer": "/materials",
         "type": "list",
         "default": [],
-        "doc": "AMIPS weights for the cells a selection holds on, over the defaults: 1 on a body's cells, 1e-6 on the background's (a cell carrying ambient, under overlays or not). A cell several entries hold on takes the highest of their weights, with a warning when they differ. Each weight, a default's too, is divided by the rest volume (solver units) of all the cells of its kind, body or background, so within a kind a cell at weight 100 counts 100 times one at weight 1. With use_nh_body an entry may hold on background cells only: the bodies are NeoHookean, not AMIPS."
+        "doc": "NeoHookean materials for the cells a selection holds on, over the defaults: E 5.6, nu 0.4 on a body's cells; E 4e-6, nu 0 on the background's (a cell carrying ambient, under overlays or not), soft so that it absorbs the motion. A cell several entries hold on takes the entry with the highest E, its nu with it (at equal E, the higher nu), with a warning when they differ. Each E, a default's too, is divided by the rest volume (solver units) of all the cells of its kind, body or background. The defaults give a small change of shape the cost the old AMIPS weights did (E = 4 w (1 + nu))."
     },
     {
-        "pointer": "/amips_weights/*",
+        "pointer": "/materials/*",
         "type": "object",
-        "required": ["selection", "weight"],
-        "doc": "One entry: the cells `selection` holds on take `weight`."
+        "required": [
+            "selection",
+            "E",
+            "nu"
+        ],
+        "doc": "One entry: the cells `selection` holds on take Young's modulus `E` and Poisson ratio `nu`."
     },
     {
-        "pointer": "/amips_weights/*/selection",
+        "pointer": "/materials/*/selection",
         "type": "string",
         "labels": "expression",
         "doc": "A tag expression, tested on each cell's tags (its body tag or ambient, and its overlays), e.g. \"floor\" or \"dragon & box_1\". It must hold on at least one cell."
     },
     {
-        "pointer": "/amips_weights/*/weight",
+        "pointer": "/materials/*/E",
         "type": "float",
-        "doc": "The AMIPS weight of those cells, above 0."
+        "doc": "Young's modulus of those cells, above 0."
+    },
+    {
+        "pointer": "/materials/*/nu",
+        "type": "float",
+        "doc": "Poisson ratio of those cells: in (-1, 0.5) in 3D; in (-1, 1) in 2D, where PolyFEM converts E and nu with plane-stress formulas."
     },
     {
         "pointer": "/init_dhat",
@@ -170,7 +134,7 @@
         "pointer": "/barrier_stiffness",
         "type": "float",
         "default": -1.0,
-        "doc": "Contact barrier stiffness; <= 0 (default) = auto per strategy. dhat ramp: 1e6 (fixed for the whole ramp \u2014 too soft stalls below the target, over-stiff only makes the gap hug dhat; transfers across resolutions with normalize_penalties). stiffness strategy: 1 (soft start does the bulk displacement cheaply; the loop raises kappa itself)."
+        "doc": "Contact barrier stiffness; <= 0 (default) = auto per strategy. dhat ramp: 1e6 (fixed for the whole ramp \u2014 too soft stalls below the target, over-stiff only makes the gap hug dhat). stiffness strategy: 1 (soft start does the bulk displacement cheaply; the loop raises kappa itself)."
     },
     {
         "pointer": "/alpha_n",
@@ -193,12 +157,12 @@
     {
         "pointer": "/strategy",
         "type": "string",
-        "default": "dhat",
+        "default": "stiffness",
         "options": [
             "dhat",
             "stiffness"
         ],
-        "doc": "Outer loop: \"dhat\" ramps dhat multiplicatively from the measured geometric gap (next dhat = dhat_growth * active) at fixed barrier stiffness, binary-searching on overshoot; \"stiffness\" (experimental) pins dhat at sep*(1+rtol) and raises the barrier stiffness until the separation clears sep (overshoot bounded by rtol by construction)."
+        "doc": "Outer loop: \"stiffness\" (the default) pins dhat at sep*(1+rtol) and raises the barrier stiffness until the separation clears sep (overshoot bounded by rtol by construction); \"dhat\" ramps dhat multiplicatively from the measured geometric gap (next dhat = dhat_growth * active) at fixed barrier stiffness, binary-searching on overshoot."
     },
     {
         "pointer": "/dhat_growth",
@@ -211,24 +175,6 @@
         "type": "float",
         "default": 100.0,
         "doc": "strategy=stiffness: cap on the per-iteration barrier-stiffness growth factor (protects Newton conditioning)."
-    },
-    {
-        "pointer": "/use_nh_body",
-        "type": "bool",
-        "default": false,
-        "doc": "Model the bodies with NeoHookean instead of AMIPS (default off). AMIPS scores element SHAPE only and is invariant under uniform scaling, so a body pushed on all sides can inflate or shrink for free; NeoHookean's volumetric term makes that cost energy. Measured on the two-box fixture: AMIPS lets a body reach 0.83x its volume while separating, NeoHookean holds 0.95-0.98x. Ambient stays AMIPS either way."
-    },
-    {
-        "pointer": "/nh_youngs",
-        "type": "float",
-        "default": 0.0001,
-        "doc": "Young's modulus of the bodies when use_nh_body is on, in the same normalized currency as the AMIPS weights (divided by the material's rest volume in solver units). Measured on the two-box fixture (start gap 1.0, target 1.5): AMIPS lets a body shrink to 0.83 of its volume; NH at 1e-3..1e-6 holds it at 0.95-0.98. Above ~1e-2 the bodies become too stiff for the barrier to move and the separation falls short, so 1e-4 keeps a decade of margin."
-    },
-    {
-        "pointer": "/nh_poisson",
-        "type": "float",
-        "default": 0.4,
-        "doc": "Poisson ratio of the bodies when use_nh_body is on. Higher (towards 0.5) penalizes volume change harder; above ~0.48 conditioning suffers."
     },
     {
         "pointer": "/frozen_regions",

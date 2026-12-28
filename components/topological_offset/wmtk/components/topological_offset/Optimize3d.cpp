@@ -1612,22 +1612,78 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     if (!TetOptimizerMesh::collapse_edge_before(t)) {
         return false;
     }
-    const size_t v1_id = collapse_cache.local().v1_id, v2_id = collapse_cache.local().v2_id;
-    // the region sides' excess at the two ends before (collapse_edge_after())
-    {
-        const auto& cc = collapse_cache.local();
-        m_collapse_region_pre.local() = std::max(
-            region_excess(cc.v1_id, m_vertex_attribute[cc.v1_id].m_posf),
-            region_excess(cc.v2_id, m_vertex_attribute[cc.v2_id].m_posf));
-    }
     // Applied unconditionally, where the base asks only when both endpoints already sit on a
     // tracked simplex: the offset region is a thin shell, so a collapse with one endpoint in the
     // interior can still pinch its two sides together while every tracked surface survives.
     if (!substructure_link_condition(t)) {
         return collapse_reject(CollapseReject::app_substructure_link);
     }
-    // What the after-hooks read, for the tries that every rule let pass: most fail one.
-    //
+    // The class rules and the state the after-hooks read, after the engine's cheap tests (the
+    // length limit, no tet inverted, the quality gate, the envelopes): the engine asks
+    // collapse_before_vertex() before those, and this state (the energy rule's before-half, the
+    // swept faces, the edge labels) was taken there for every try. Each rule only reads the mesh
+    // and no rule reads the state, so the order changes no answer, only which guard counts a
+    // refusal. As ff2304c8cb on the grow branch (12-17, r10_prism: the hook 83% of the collapse
+    // pass, the cheap tests then refusing 10.1M of about 24M tries).
+    const auto& cc = collapse_cache.local();
+    if (!collapse_rules_and_state(cc.v1_id, cc.v2_id, cc.edge_length)) {
+        return false;
+    }
+    // the region sides' excess at the two ends before (collapse_edge_after())
+    m_collapse_region_pre.local() = std::max(
+        region_excess(cc.v1_id, m_vertex_attribute[cc.v1_id].m_posf),
+        region_excess(cc.v2_id, m_vertex_attribute[cc.v2_id].m_posf));
+    return true;
+}
+
+bool TopoOffsetTetMesh::collapse_rules_and_state(
+    const size_t v1_id,
+    const size_t v2_id,
+    const double edge_length)
+{
+    const auto& VE = m_vertex_extra;
+
+    // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
+    // vertex on any tracked boundary may be removed provided it merges onto a vertex of the same
+    // class, the result stays inside its tags' envelopes, and the substructure link condition
+    // survives. That is TetWild's rule for its input surface, applied uniformly.
+
+    // Never both surfaces on one vertex: such a vertex sits at distance 0 from the input complex
+    // and is asked to sit at target_distance from it at once. Refused here, and asserted
+    // independently by check_no_vertex_on_both_surfaces().
+    {
+        const bool input = VE[v1_id].m_is_on_input || VE[v2_id].m_is_on_input;
+        const bool offset = VE[v1_id].m_is_on_offset || VE[v2_id].m_is_on_offset;
+        if (input && offset) {
+            return collapse_reject(CollapseReject::app_both_surfaces);
+        }
+    }
+
+    // The front is always length-limited, whatever the pass says: it deliberately has no
+    // envelope while it moves, so its sizing field is the only thing bounding its resolution.
+    // The coarsening sweeps (no length gate) never remove a front vertex.
+    if (!m_collapse_limit_length && VE[v1_id].m_is_on_offset) {
+        return collapse_reject(CollapseReject::app_front_unlimited);
+    }
+
+    // The base only knows that both endpoints are on SOME tracked surface. A vertex may not leave
+    // the particular surface it belongs to, and each class is checked separately.
+    if (VE[v1_id].m_is_on_input && !VE[v2_id].m_is_on_input) {
+        return collapse_reject(CollapseReject::app_leaves_input);
+    }
+    if (VE[v1_id].m_is_on_offset && !VE[v2_id].m_is_on_offset) {
+        return collapse_reject(CollapseReject::app_leaves_offset);
+    }
+    if (VE[v1_id].m_is_on_region && !VE[v2_id].m_is_on_region) {
+        return collapse_reject(CollapseReject::app_leaves_region);
+    }
+
+    // open boundary: an order-2 vertex may not merge into a lower-order one.
+    if (edge_length > 0 && m_vertex_attribute[v1_id].m_order == 2 &&
+        m_vertex_attribute[v2_id].m_order < 2) {
+        return collapse_reject(CollapseReject::app_order2);
+    }
+
     // m_face_extra, as the base's collapse_edge_before() caches m_face_attribute: around the edge
     // each cell (v1, v2, l1, l2) has faces (v1, l1, l2) and (v2, l1, l2), which become the one
     // face (v2, l1, l2), merged; collapse_after_vertex() writes it.
@@ -1710,57 +1766,6 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     return true;
 }
 
-bool TopoOffsetTetMesh::collapse_before_vertex(
-    const size_t v1_id,
-    const size_t v2_id,
-    const double edge_length)
-{
-    const auto& VE = m_vertex_extra;
-
-    // v1 is the vertex the collapse removes; it merges into v2, which keeps its position. A
-    // vertex on any tracked boundary may be removed provided it merges onto a vertex of the same
-    // class, the result stays inside its tags' envelopes, and the substructure link condition
-    // survives. That is TetWild's rule for its input surface, applied uniformly.
-
-    // Never both surfaces on one vertex: such a vertex sits at distance 0 from the input complex
-    // and is asked to sit at target_distance from it at once. Refused here, and asserted
-    // independently by check_no_vertex_on_both_surfaces().
-    {
-        const bool input = VE[v1_id].m_is_on_input || VE[v2_id].m_is_on_input;
-        const bool offset = VE[v1_id].m_is_on_offset || VE[v2_id].m_is_on_offset;
-        if (input && offset) {
-            return collapse_reject(CollapseReject::app_both_surfaces);
-        }
-    }
-
-    // The front is always length-limited, whatever the pass says: it deliberately has no
-    // envelope while it moves, so its sizing field is the only thing bounding its resolution.
-    // The coarsening sweeps (no length gate) never remove a front vertex.
-    if (!m_collapse_limit_length && VE[v1_id].m_is_on_offset) {
-        return collapse_reject(CollapseReject::app_front_unlimited);
-    }
-
-    // The base only knows that both endpoints are on SOME tracked surface. A vertex may not leave
-    // the particular surface it belongs to, and each class is checked separately.
-    if (VE[v1_id].m_is_on_input && !VE[v2_id].m_is_on_input) {
-        return collapse_reject(CollapseReject::app_leaves_input);
-    }
-    if (VE[v1_id].m_is_on_offset && !VE[v2_id].m_is_on_offset) {
-        return collapse_reject(CollapseReject::app_leaves_offset);
-    }
-    if (VE[v1_id].m_is_on_region && !VE[v2_id].m_is_on_region) {
-        return collapse_reject(CollapseReject::app_leaves_region);
-    }
-
-    // open boundary: an order-2 vertex may not merge into a lower-order one.
-    if (edge_length > 0 && m_vertex_attribute[v1_id].m_order == 2 &&
-        m_vertex_attribute[v2_id].m_order < 2) {
-        return collapse_reject(CollapseReject::app_order2);
-    }
-
-    return true;
-}
-
 bool TopoOffsetTetMesh::collapse_after_connectivity(
     const size_t,
     const size_t v2_id,
@@ -1769,7 +1774,7 @@ bool TopoOffsetTetMesh::collapse_after_connectivity(
     // THE ENERGY RULE for a collapse (see tet_energy()): the sum of tet_energy() over the cells
     // the collapse changed -- the survivor's ring less v2's old cells outside v1's ring, which
     // keep their slots, corners and labels -- may not exceed the sum over v1's old ring
-    // (collapse_edge_before()). A tie passes, as in TetWild's collapse rule, which
+    // (collapse_rules_and_state()). A tie passes, as in TetWild's collapse rule, which
     // collapse_quality_allowed() switches off; a NaN refuses.
     //
     // HERE: the connectivity is final, the cells the collapse keeps keep their slots and labels,
@@ -1810,8 +1815,8 @@ void TopoOffsetTetMesh::collapse_after_vertex(const size_t v1_id, const size_t v
 
     if (m_vertex_extra.at(v1_id).m_is_on_offset) ++iter_cnt_collapse_offset_removed;
 
-    // m_face_extra: the merged faces around the edge (collapse_edge_before()), as the base writes
-    // m_face_attribute just after this returns. A face it cannot find makes the base refuse.
+    // m_face_extra: the merged faces around the edge (collapse_rules_and_state()), as the base
+    // writes m_face_attribute just after this returns. A face it cannot find makes the base refuse.
     for (const auto& [fe, l] : m_face_extra_collapse.local()) {
         if (const auto found = try_tuple_from_face({{v2_id, l[0], l[1]}}); found.has_value()) {
             m_face_extra[std::get<1>(found.value())] = fe;
@@ -1847,7 +1852,7 @@ void TopoOffsetTetMesh::collapse_after_vertex(const size_t v1_id, const size_t v
         m_vertex_extra[w].m_is_on_region = vertex_has_region_face(w);
     }
 
-    // The edge label (collapse_edge_before()), then the closure over v2's ring -- which is
+    // The edge label (collapse_rules_and_state()), then the closure over v2's ring -- which is
     // where v2 gets v1's label when v1 carried more.
     const std::vector<size_t> ring2 = get_one_ring_tids_for_vertex(v2_id);
     edge_label_assign(ring2, m_edge_label_collapse.local());
@@ -1947,8 +1952,9 @@ bool TopoOffsetTetMesh::smooth_before(const Tuple& t)
     // smoothed inside it: with the wall frozen and its edges unsplittable, a tet resting on the box
     // had bisected onto the plane, max AMIPS 6.9e21 against 364 held so (2026-08). Wall edges
     // split now (the base's split_edge_after() keeps the new vertex on the walls both ends share).
+    // A vertex kept exact on the input (zero_width_envelope) is smoothed exact, as the base's.
     const bool rounded_now = round(t);
-    if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now) {
+    if (!m_vertex_attribute[vid].m_is_rounded && !rounded_now && !vertex_kept_exact(vid)) {
         ++m_smooth_trace.before_unrounded;
         return false;
     }
@@ -3728,6 +3734,41 @@ int TopoOffsetTetMesh::place_piece(const size_t* vids, const size_t n, const Cel
     if (m_offset_params.offsets.size() <= 1 || m_region_potentials.empty()) return -1;
     if (m_region_potentials.size() == 1) return 0;
     if (n == 4) return cell_piece(vids, tag);
+    if (m_open_touch) {
+        // Entries that touch off the complex: where the place's vertices are of several pieces
+        // (a front face across the crease where two bands meet), the piece whose level set holds
+        // the place's centroid most deeply, (d - target) / target least, as cell_piece() reads a
+        // cell; not the smaller target, which would read a shell's front face at a rod's radius.
+        std::set<int> pieces;
+        for (size_t i = 0; i < n; ++i)
+            if (const int r = vertex_region(vids[i]); r >= 0) pieces.insert(r);
+        if (pieces.empty()) {
+            for (size_t i = 0; i < n; ++i) {
+                if (vertex_region(vids[i]) != -2) continue;
+                for (const size_t t : get_one_ring_tids_for_vertex(vids[i]))
+                    if (t < m_cell_region.size() && m_cell_region[t] >= 0)
+                        pieces.insert(m_cell_region[t]);
+            }
+        }
+        if (pieces.size() == 1) return *pieces.begin();
+        if (pieces.empty()) return nearest_piece(m_vertex_attribute[vids[0]].m_posf);
+        Vector3d c = Vector3d::Zero();
+        for (size_t i = 0; i < n; ++i) c += m_vertex_attribute[vids[i]].m_posf;
+        c /= double(n);
+        int best = -1;
+        double best_s = std::numeric_limits<double>::infinity();
+        for (const int r : pieces) {
+            if (size_t(r) >= m_region_envelopes.size()) continue;
+            const double delta = region_delta(r);
+            const double s =
+                (std::sqrt(m_region_envelopes[size_t(r)]->squared_distance(c)) - delta) / delta;
+            if (s < best_s) {
+                best_s = s;
+                best = r;
+            }
+        }
+        return best >= 0 ? best : *pieces.begin();
+    }
     int best = -1;
     double best_delta = std::numeric_limits<double>::infinity();
     const auto consider = [&](const int r) {
@@ -3778,12 +3819,29 @@ void TopoOffsetTetMesh::assign_band_regions(const bool log)
         }
         return best >= 0 ? best : nearest_piece(p);
     };
+    // Entries that touch off the complex (m_open_touch): their bands meet in open space, with no
+    // face of the complex between them, so each band cell's entry is read by itself, as
+    // cell_piece() reads it (its output tags, else the level set holding its centroid most
+    // deeply), and a fill does not enter another entry's cells -- it would mark them as reached
+    // from two regions, and every cell along the seam would fall back to the union field.
+    std::vector<int> cell_entry;
+    if (m_open_touch && m_region_offset.size() == m_region_envelopes.size()) {
+        cell_entry.assign(tet_capacity(), -1);
+        for (const Tuple& t : get_tets()) {
+            const size_t tid = t.tid(*this);
+            if (!cell_is_offset_band(tid)) continue;
+            const auto vs = oriented_tet_vids(tid);
+            const int r = cell_piece(vs.data(), &m_tet_attribute[tid].tag);
+            if (r >= 0) cell_entry[tid] = m_region_offset[size_t(r)];
+        }
+    }
     std::vector<size_t> queue;
     std::map<std::pair<size_t, size_t>, int> piece_of_vertex; // (vertex, entry) -> piece
     for (const Tuple& t : get_tets()) {
         const size_t tid = t.tid(*this);
         if (!cell_is_offset_band(tid)) continue;
-        const size_t k = band_cell_entry(tid);
+        const size_t k = !cell_entry.empty() && cell_entry[tid] >= 0 ? size_t(cell_entry[tid])
+                                                                     : band_cell_entry(tid);
         for (const size_t v : oriented_tet_vids(tid)) {
             if (m_vertex_extra[v].label != 1) continue;
             const auto [it, added] = piece_of_vertex.try_emplace({v, k}, -1);
@@ -3812,6 +3870,9 @@ void TopoOffsetTetMesh::assign_band_regions(const bool log)
             bool on_complex = true;
             for (const size_t v : get_face_vids(f)) on_complex &= m_vertex_extra[v].label == 1;
             if (on_complex) continue;
+            if (!cell_entry.empty() && cell_entry[g] >= 0 &&
+                cell_entry[g] != m_region_offset[size_t(r)])
+                continue;
             if (m_cell_region[g] == -1) {
                 m_cell_region[g] = r;
                 queue.push_back(g);

@@ -238,17 +238,43 @@ public:
         return true;
     }
     /// The entry of the edge from a complex vertex v_in (label != 0) to v_out (label 0): v_in's,
-    /// or, where v_in is on the boundaries of several In entries that touch
-    /// (m_shared_vertex_entries), the one whose selection v_out is in (the first if none is). As
-    /// in 3D.
+    /// or, where v_in is on the boundaries of several entries that touch
+    /// (m_shared_vertex_entries), the one whose selection's faces hold v_out; v_out in none of
+    /// them, the Out or Both entry with d_k(v_out) / target_k least. The first if none. As in 3D.
     size_t edge_entry(const size_t v_in, const size_t v_out) const
     {
         const auto it = m_shared_vertex_entries.find(v_in);
         if (it == m_shared_vertex_entries.end()) return offset_of(v_in);
         for (const size_t k : it->second) {
-            if (vertex_in_selection(k, v_out)) return k;
+            if (k < m_offset_has_faces.size() && m_offset_has_faces[k] &&
+                vertex_in_selection(k, v_out))
+                return k;
         }
-        return it->second.front();
+        size_t best = it->second.front();
+        double best_s = std::numeric_limits<double>::infinity();
+        for (const size_t k : it->second) {
+            if (m_offset_params.direction(k) == Parameters::Offset::Direction::In) continue;
+            const double s =
+                offset_distance(k, m_vertex_attribute[v_out].m_posf) / offset_target(k);
+            if (s < best_s) {
+                best_s = s;
+                best = k;
+            }
+        }
+        return best;
+    }
+    /// The entry of an edge (u, v) of the complex: an end's that is on one entry only; where both
+    /// ends are shared, the first entry both are on. As in 3D.
+    size_t complex_edge_entry(const size_t u, const size_t v) const
+    {
+        const auto iu = m_shared_vertex_entries.find(u);
+        if (iu == m_shared_vertex_entries.end()) return offset_of(u);
+        const auto iv = m_shared_vertex_entries.find(v);
+        if (iv == m_shared_vertex_entries.end()) return offset_of(v);
+        for (const size_t k : iu->second) {
+            if (std::find(iv->second.begin(), iv->second.end(), k) != iv->second.end()) return k;
+        }
+        return offset_of(u);
     }
     /// Whether the edge from a complex vertex v_in (label != 0) to v_out (label 0) leads to the
     /// side of its entry's direction (edge_entry()): always but for In, where v_out must be inside
@@ -259,14 +285,16 @@ public:
         if (m_offset_params.direction(k) != Parameters::Offset::Direction::In) return true;
         return vertex_in_selection(k, v_out);
     }
-    /// Per complex vertex on the boundaries of several entries (In entries that touch: their
+    /// Per complex vertex on the boundaries of several entries (entries that touch: their
     /// selections share it), those entries, ascending; VertexExtra2d::offset holds the first.
     /// label_input_complex(). As in 3D.
     std::map<size_t, std::vector<size_t>> m_shared_vertex_entries;
-    /// Per In entry, its complex (the selection's boundary) by vertex ids, as
-    /// label_input_complex() labels it: what init_input_complex_bvh() extracts for that entry
-    /// alone when entries touch, an edge they share once for each. Empty for other entries. 3D's
-    /// EntryComplex, one dimension down: the boundary of a 2D selection has no face.
+    /// Two entries touch and not both are In. As in 3D.
+    bool m_open_touch = false;
+    /// Per entry, its complex by vertex ids, as label_input_complex() labels it, but for the
+    /// closure of its own faces: what init_input_complex_bvh() extracts for that entry alone where
+    /// entries touch, an edge two entries share once for each. 3D's EntryComplex, one dimension
+    /// down.
     struct EntryComplex
     {
         std::set<std::array<size_t, 2>> edges;
@@ -617,7 +645,7 @@ public:
      *
      * Loop (the default; the loop and the repulsion passes): this component's energy E (see
      * tri_energy(), WHERE IT IS COMPARED). Every rule compares the SUM of tri_energy() over the
-     * faces an operation changes, before against after: collapses (collapse_edge_before() /
+     * faces an operation changes, before against after: collapses (collapse_rules_and_state() /
      * collapse_edge_after()), swaps (swap_edge_before() / swap_edge_after()), the smoothing veto
      * and the projected step (smoothing_ring_energy()). The engine's AMIPS rules admit everything
      * (collapse_quality_allowed(), swap_quality_allowed()), and the smoother minimises the
@@ -1137,7 +1165,7 @@ public:
      *
      * WHERE IT IS COMPARED: always as the SUM of tri_energy() over the faces an operation changes,
      * before against after, the faces summed in the same order each time:
-     *   - Collapse: before = the sum over v1's ring (collapse_edge_before()); after = the sum
+     *   - Collapse: before = the sum over v1's ring (collapse_rules_and_state()); after = the sum
      *     over the survivor's ring less v2's old faces outside v1's ring, which keep their corners
      *     and labels (collapse_edge_after()). Refused unless after <= before (a tie passes, a NaN
      *     refuses).
@@ -1800,8 +1828,8 @@ public:
      * surface or the bbox, which is the right rule for tetwild and simwild but not here: the
      * offset region is a thin band, and a collapse with only one endpoint on the boundary can
      * still pinch its two sides together and make the region non-manifold. The offset asks
-     * unconditionally. The energy rule's before-half is taken in collapse_edge_before(). As in
-     * 3D.
+     * unconditionally. Then the class rules and the energy rule's before-half
+     * (collapse_rules_and_state()), after the engine's cheap tests. As in 3D.
      */
     bool collapse_edge_before(const Tuple& t) override;
     /**
@@ -1816,7 +1844,7 @@ public:
      * now is.
      */
     bool collapse_edge_after(const Tuple& t) override;
-    /// The collapse energy rule's before-half, per thread (collapse_edge_before()): the sum of
+    /// The collapse energy rule's before-half, per thread (collapse_rules_and_state()): the sum of
     /// tri_energy() over v1's ring, the faces the collapse reshapes or removes, and the faces of
     /// v2's ring outside it, sorted, which keep their slots, corners and labels and so their
     /// energy. The 3D twin is CollapseVolume.
@@ -1851,7 +1879,9 @@ public:
     /// the flip made must be STRICTLY below the sum over the two it replaced
     /// (m_swap_energy_before). The 3D twin is swap_after_cells().
     bool swap_edge_after(const Tuple& t) override;
-    bool collapse_before_vertex(size_t v1, size_t v2) override;
+    /// The class rules, then the state the after-hooks read; collapse_edge_before() calls it
+    /// after the engine's cheap tests (see there).
+    bool collapse_rules_and_state(size_t v1, size_t v2);
     void collapse_after_vertex(size_t v1, size_t v2) override;
     void split_after_vertex(size_t v_new) override;
 
@@ -2171,7 +2201,7 @@ public:
     /// The flattest face in the collapse's ring before it ran, for record_flatness().
     mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_parent_flatness;
     /**
-     * @brief The link of the collapsed edge, captured in collapse_edge_before(): the only
+     * @brief The link of the collapsed edge, captured in collapse_rules_and_state(): the only
      * vertices besides v2 whose offset membership a collapse can change.
      *
      * The chords that DIE are the ones carrying both endpoints -- in 2D only the edge itself, and
@@ -3102,7 +3132,7 @@ public:
      * @brief In the loop (m_op_rules Loop) admits every collapse: switches off the engine's own
      * AMIPS collapse rule (`q` the AMIPS of a reshaped face, `ring_max` that of v1's ring), so the
      * energy decides in its place -- the sum of tri_energy() over the faces the collapse changes,
-     * before (collapse_edge_before()) against after (collapse_edge_after()). The AMIPS bound
+     * before (collapse_rules_and_state()) against after (collapse_edge_after()). The AMIPS bound
      * cannot refuse early: the energy is a sum, and a face's AMIPS term can rise while the sum
      * falls. Under TriWild's rules (a remesh pass), the base's. As 3D's.
      */
@@ -3170,7 +3200,7 @@ public:
     /// TriWild's bare coarsening passes (collapse + swap with no length gate, before the first
     /// iteration of mesh_improvement() and after the last): on under TriWild's rules
     /// (m_op_rules), so in every remesh pass, where the front is held in its tube; a front vertex
-    /// is still not removed by a pass with no length gate (collapse_before_vertex()). Off
+    /// is still not removed by a pass with no length gate (collapse_rules_and_state()). Off
     /// otherwise: in the loop, with no length gate, the quality test alone demolishes the band,
     /// and the sizing field cannot refuse a collapse. As 3D's.
     bool optimization_bare_coarsen_passes() const override { return triwild_rules(); }

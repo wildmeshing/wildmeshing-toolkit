@@ -384,7 +384,92 @@ public:
 
     void init_from_file(std::string input_dir);
 
+    /**
+     * @name Freezing (tetwild's freeze_tracked_faces and freeze_boundary)
+     *
+     * A frozen vertex stays exactly where it is and no collapse removes it; no edge between two
+     * frozen vertices is split or swapped, and no face of three is swapped. Among the frozen
+     * vertices the operations also make no edge, face or tet that the mesh did not have when
+     * freeze() ran (invariants()), so the tets touch the frozen faces only through the vertices,
+     * edges and faces they touched them through: the frozen faces, their edges and vertices stay
+     * exactly as they are, and so does their neighbourhood's combinatorics; and no operation
+     * makes what no later one could undo. m_freeze_id, registered with the vertex attributes by
+     * freeze() and carried through consolidation as they are: a stable id, v + 1 for a frozen
+     * vertex v of the tracked faces, -(v + 1) for one frozen otherwise (the boundary), and 0 for
+     * a free vertex, as every vertex a split adds.
+     * @{
+     */
+    /// Freeze the vertices of the tracked faces and, with `boundary`, those of the boundary
+    /// faces. After the initialization, before the optimization. `input_rows[v]` names vertex v
+    /// in the input, as the output's vertex field `input_vertex` gives it back (-1 for a vertex a
+    /// split added); empty, v itself. Returns the number of frozen vertices.
+    size_t freeze(bool tracked_faces, bool boundary, const std::vector<int64_t>& input_rows = {});
+    bool is_frozen(const size_t vid) const { return m_freezing && m_freeze_id.at(vid) != 0; }
 
+    /**
+     * Carry tet fields through the operations and out, in their type and with their labels, as
+     * cell fields of the same names (save_paraview()): row t of each is tet slot t as the mesh
+     * was initialized. A tet an operation makes takes the values of the tets it replaces, which
+     * agree: a face between two tets whose values differ must have three frozen vertices, which
+     * no operation removes or crosses (throws otherwise). After freeze(), before the
+     * optimization. The values go through doubles: integers beyond 2^53 lose their low bits.
+     */
+    void carry_tet_fields(const MeshAttributes& fields);
+    /** @} */
+
+    bool smooth_before(const Tuple& t) override;
+    bool collapse_edge_before(const Tuple& t) override;
+    bool split_edge_before(const Tuple& t) override;
+    /// Not an edge between two frozen vertices, which split_edge_before() refuses, nor, until the
+    /// next pass, one between a frozen vertex and a vertex this pass made: the longest edge of
+    /// the tets around a frozen edge may be the frozen edge, and bisecting the others alone
+    /// converges on points of it a third and two thirds along, whose edges to its far end stay
+    /// due for any frozen edge over twice the split length. The pass would then split without
+    /// end, the tets ever flatter; this way the other passes improve them before the next split.
+    bool split_edge_is_due(const Tuple& e) const override;
+    /// Frozen, the frozen vertices keep their sizing, in stuck-element refinement and extrusion
+    /// recovery alike: lowered, it would only split the edges from them, each split leaving a tet
+    /// on a frozen edge or face flatter, with nothing a later pass can do about the frozen side.
+    std::pair<size_t, size_t> refine_sizing_near_vertices(
+        const std::vector<size_t>& seeds,
+        int n_rings) override;
+    bool swap_edge_before(const Tuple& t) override;
+    bool swap_edge_44_before(const Tuple& t) override;
+    bool swap_edge_56_before(const Tuple& t) override;
+    bool swap_face_before(const Tuple& t) override;
+    bool invariants(const std::vector<Tuple>& tets) override;
+
+protected:
+    bool split_before_cells(const Tuple& loc, const std::vector<Tuple>& parents) override;
+    bool split_after_cells(size_t v1, size_t v2, size_t v, const std::vector<Tuple>& children)
+        override;
+    bool swap_before_interior(const std::vector<size_t>& tids) override;
+    bool swap_before_surface(const std::vector<size_t>& tids, size_t, size_t, size_t, size_t)
+        override;
+    bool swap_after_cells(const std::vector<size_t>& tids, bool surface_flip) override;
+
+private:
+    /// Both ends of the edge frozen.
+    bool frozen_edge(const Tuple& t) const;
+    /// The carried values of `tids`, which must agree, cached for the cells the operation makes.
+    bool cache_carried(const std::vector<size_t>& tids);
+    void assign_carried(const std::vector<size_t>& tids);
+
+    bool m_freezing = false;
+    wmtk::AttributeCollection<int64_t> m_freeze_id;
+    wmtk::AttributeCollection<int64_t> m_input_vertex;
+    /// The edges, faces and tets among the frozen vertices when freeze() ran, by sorted
+    /// m_freeze_id: the only ones invariants() lets a tet have.
+    std::set<std::array<int64_t, 2>> m_frozen_edges;
+    std::set<std::array<int64_t, 3>> m_frozen_faces;
+    std::set<std::array<int64_t, 4>> m_frozen_tets;
+    /// The carried fields, each with its values dropped (their type and labels), in m_carried's
+    /// order: a tet's values are those of every field, row-major, one after the other.
+    std::vector<std::pair<std::string, MeshAttribute>> m_carried_fields;
+    wmtk::AttributeCollection<std::vector<double>> m_carried;
+    wmtk::threading::enumerable_thread_specific<std::vector<double>> m_carried_cache;
+
+public:
     /**
      * @brief Escape a stuck max energy by refining the sizing field around the
      * worst elements.

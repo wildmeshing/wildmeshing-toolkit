@@ -298,16 +298,45 @@ public:
         return true;
     }
     /// The entry of the edge from a complex vertex v_in (label != 0) to v_out (label 0): v_in's,
-    /// or, where v_in is on the boundaries of several In entries that touch
-    /// (m_shared_vertex_entries), the one whose selection v_out is in (the first if none is).
+    /// or, where v_in is on the boundaries of several entries that touch
+    /// (m_shared_vertex_entries), the one whose selection's cells hold v_out (an In entry, or a
+    /// Both entry's inward side: no band enters another entry's cells); v_out in none of them,
+    /// in open space, the Out or Both entry whose level set reaches furthest along the edge --
+    /// d_k(v_out) / target_k least, the rule band cells take (cell_piece()). The first if none.
     size_t edge_entry(const size_t v_in, const size_t v_out) const
     {
         const auto it = m_shared_vertex_entries.find(v_in);
         if (it == m_shared_vertex_entries.end()) return offset_of(v_in);
         for (const size_t k : it->second) {
-            if (vertex_in_selection(k, v_out)) return k;
+            if (k < m_offset_has_cells.size() && m_offset_has_cells[k] &&
+                vertex_in_selection(k, v_out))
+                return k;
         }
-        return it->second.front();
+        size_t best = it->second.front();
+        double best_s = std::numeric_limits<double>::infinity();
+        for (const size_t k : it->second) {
+            if (m_offset_params.direction(k) == Parameters::Offset::Direction::In) continue;
+            const double s =
+                offset_distance(k, m_vertex_attribute[v_out].m_posf) / offset_target(k);
+            if (s < best_s) {
+                best_s = s;
+                best = k;
+            }
+        }
+        return best;
+    }
+    /// The entry of an edge (u, v) of the complex: an end's that is on one entry only; where both
+    /// ends are shared (m_shared_vertex_entries), the first entry both are on.
+    size_t complex_edge_entry(const size_t u, const size_t v) const
+    {
+        const auto iu = m_shared_vertex_entries.find(u);
+        if (iu == m_shared_vertex_entries.end()) return offset_of(u);
+        const auto iv = m_shared_vertex_entries.find(v);
+        if (iv == m_shared_vertex_entries.end()) return offset_of(v);
+        for (const size_t k : iu->second) {
+            if (std::find(iv->second.begin(), iv->second.end(), k) != iv->second.end()) return k;
+        }
+        return offset_of(u);
     }
     /// Whether the edge from a complex vertex v_in (label != 0) to v_out (label 0) leads to the side
     /// of its entry's direction (edge_entry()): always but for In, where v_out must be inside the
@@ -318,13 +347,17 @@ public:
         if (m_offset_params.direction(k) != Parameters::Offset::Direction::In) return true;
         return vertex_in_selection(k, v_out);
     }
-    /// Per complex vertex on the boundaries of several entries (In entries that touch: their
+    /// Per complex vertex on the boundaries of several entries (entries that touch: their
     /// selections share it), those entries, ascending; VertexExtra::offset holds the first.
     /// label_input_complex().
     std::map<size_t, std::vector<size_t>> m_shared_vertex_entries;
-    /// Per In entry, its complex (the selection's boundary) by vertex ids, as label_input_complex()
-    /// labels it: what init_input_complex_bvh() extracts for that entry alone when entries touch,
-    /// a face they share once for each. Empty for other entries.
+    /// Two entries touch and not both are In: their bands can meet off the complex, and
+    /// assign_band_regions() and place_piece() read each place's entry by the level sets.
+    bool m_open_touch = false;
+    /// Per entry, its complex by vertex ids, as label_input_complex() labels it, but for the
+    /// closure of its own cells: what init_input_complex_bvh() extracts for that entry alone where
+    /// entries touch (an In entry's boundary, a sheet, a curve, points), a face two entries share
+    /// once for each.
     struct EntryComplex
     {
         std::set<std::array<size_t, 3>> faces;
@@ -333,10 +366,11 @@ public:
     };
     std::vector<EntryComplex> m_entry_complex;
     /// The entry of a band cell (label 2): its complex vertex's (VertexExtra::offset), or, at a
-    /// vertex several In entries share, the one whose selection holds the cell -- by its tags
+    /// vertex several entries share, the In one whose selection holds the cell -- by its tags
     /// before set_offset_tet_tags() overwrites them; after it, by the output tags it wrote
     /// (m_band_tags_entry), else by the winding number of the selection as captured
-    /// (m_offset_queries). 0 with one entry.
+    /// (m_offset_queries) -- and else the Out or Both one whose level set holds its centroid most
+    /// deeply, (d - target) / target least. 0 with one entry.
     size_t band_cell_entry(size_t tid) const;
     /// After set_offset_tet_tags(): each band cell's tag set as it wrote it (its entry's output
     /// tags), to that entry, for the tag sets exactly one entry writes. The operations carry the
@@ -805,7 +839,7 @@ public:
      *
      * Loop (the default; the loop and the repulsion passes): this component's energy E. Every rule
      * compares the SUM of tet_energy() over the cells an operation changes, before against after:
-     * collapses (collapse_edge_before() / collapse_after_connectivity()), swaps
+     * collapses (collapse_rules_and_state() / collapse_after_connectivity()), swaps
      * (swap_after_cells(); the 4-4 / 5-6 case search, swap_edge_44_energy(), and the face swap's
      * gate, swap_face_before(), on candidate_energy()), the smoothing veto and the projected step
      * (smoothing_ring_energy()). The engine's
@@ -1224,7 +1258,7 @@ public:
      *     parent face containing the edge take that face's, and the new faces between a link
      *     edge and the midpoint are reset (split_after_cells()).
      *   - collapse: (v1,l1,l2) and (v2,l1,l2) around the edge are merged (FaceExtra::merge())
-     *     onto (v2,l1,l2) (collapse_edge_before() / collapse_after_vertex()); the other faces
+     *     onto (v2,l1,l2) (collapse_rules_and_state() / collapse_after_vertex()); the other faces
      *     are renamed in place and keep their slots.
      *   - swap: the old cells' faces are captured (swap_before_interior() /
      *     swap_before_surface()); a new cell's face that was one of them keeps its value, every
@@ -1335,7 +1369,7 @@ public:
      * WHERE IT IS COMPARED: always as the SUM of tet_energy() over the cells an operation changes,
      * before against after, the cells summed in the same order each time -- in the loop. In a
      * TetWild pass none of the rules below reads it: TetWild's own decide (m_op_rules).
-     *   - Collapse: before = the sum over v1's ring (collapse_edge_before()); after = the sum
+     *   - Collapse: before = the sum over v1's ring (collapse_rules_and_state()); after = the sum
      *     over the survivor's ring less v2's old cells outside v1's ring, which keep their corners
      *     and labels (collapse_after_connectivity()). Refused unless after <= before (a tie passes,
      *     a NaN refuses).
@@ -2378,7 +2412,9 @@ public:
     /// After the base accepted: the repulsion rounds' embedding check (repulsion_embedding_kept())
     /// and the region sides' excess (region_excess()).
     bool collapse_edge_after(const Tuple& t) override;
-    bool collapse_before_vertex(size_t v1, size_t v2, double edge_length) override;
+    /// The class rules, then the state the after-hooks read; collapse_edge_before() calls it
+    /// after the engine's cheap tests (see there).
+    bool collapse_rules_and_state(size_t v1, size_t v2, double edge_length);
     /// The collapse's energy rule (see tet_energy() and the definition).
     bool collapse_after_connectivity(
         size_t v1,
@@ -2748,7 +2784,7 @@ public:
     static constexpr double kFlatThreshold = 1e-3;
     /// The flattest tet in the collapse's ring before it ran, for record_flatness().
     mutable wmtk::threading::enumerable_thread_specific<double> m_collapse_parent_flatness;
-    /// The collapse energy rule's before half (collapse_edge_before()), compared by
+    /// The collapse energy rule's before half (collapse_rules_and_state()), compared by
     /// collapse_after_connectivity(). The cells a collapse changes are v1's ring (removed, or
     /// given v2 in place of v1): `before` is tet_energy_sum() over it. v2's other cells keep their
     /// slots, corners and labels and so their energy, and are left out of both sums (`v2_only`,
@@ -2772,7 +2808,7 @@ public:
     };
     mutable wmtk::threading::enumerable_thread_specific<CollapseVolume> m_collapse_volume;
     /**
-     * @brief The link of the collapsed edge, captured in collapse_edge_before().
+     * @brief The link of the collapsed edge, captured in collapse_rules_and_state().
      *
      * Which vertices a collapse can move off the offset surface, exactly: the faces that DIE are
      * the ones carrying both endpoints, (v1, v2, w) for w in the link, so only v2 and those w can
@@ -3351,7 +3387,7 @@ public:
      * base's. The loop's case: switches off the engine's own AMIPS^3 collapse rule (`q` the
      * AMIPS^3 of a reshaped cell, `ring_max` that of v1's ring), so the energy decides in its
      * place -- the sum of tet_energy() over the cells the collapse changes, before
-     * (collapse_edge_before()) against after (collapse_after_connectivity()). The AMIPS^3 bound
+     * (collapse_rules_and_state()) against after (collapse_after_connectivity()). The AMIPS^3 bound
      * cannot refuse early: the energy is a sum, and a cell's AMIPS term can rise while the sum
      * falls.
      */
@@ -3469,7 +3505,8 @@ public:
     /// vertices carrying its index (VertexExtra::offset). An entry's complex is its selection S
     /// (label_offset()) for Out, and S's boundary (boundary_of_labels()) for In and Both. Drops an
     /// In entry whose S has no cells, with a warning; then refuses two selections that share a
-    /// cell, or share a vertex unless both are In (m_shared_vertex_entries, m_entry_complex).
+    /// cell, or a vertex inside an In or Both selection; entries that share a vertex touch
+    /// (m_shared_vertex_entries, m_entry_complex, m_open_touch).
     void label_input_complex();
     /// Label entry k's selection alone (label 1) on cleared labels: the closure of the simplices
     /// its expression holds for, each simplex read with its own tags and those of the simplices

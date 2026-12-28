@@ -11,6 +11,7 @@ set(TEST_SOURCES
     test_delaunay.cpp
     test_embed_triangles.cpp
     test_envelope.cpp
+    test_extrusion_direction.cpp
     test_geom.cpp
     test_io.cpp
     test_mesh_data.cpp
@@ -143,6 +144,12 @@ if(TARGET wildmeshing AND Python_EXECUTABLE)
             COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
                     "${Python_EXECUTABLE}" -m unittest discover
                     -s "${PROJECT_SOURCE_DIR}/tests/python" -p "test_tracking.py")
+        # TetWild's check_extrusion_directions on the memory route: small inputs, built in the test.
+        add_test(
+            NAME python_extrusion_directions
+            COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
+                    "${Python_EXECUTABLE}" -m unittest discover
+                    -s "${PROJECT_SOURCE_DIR}/tests/python" -p "test_extrusion_directions.py")
         # The tracking tutorial's pipeline on the dense bunny, a whole remeshing and tetwild run:
         # Release builds only, as the slow cases of the component tests.
         if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
@@ -177,10 +184,16 @@ if(TARGET wildmeshing AND Python_EXECUTABLE)
                 COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
                         "${Python_EXECUTABLE}" -m pytest -q -p no:cacheprovider
                         "${PROJECT_SOURCE_DIR}/tests/python/test_v_rational.py")
+            # tetwild's freeze_tracked_faces, freeze_boundary and carry_tet_fields.
+            add_test(
+                NAME python_tetwild_freeze
+                COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
+                        "${Python_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+                        "${PROJECT_SOURCE_DIR}/tests/python/test_tetwild_freeze.py")
         else()
-            message(STATUS "pytest not found for ${Python_EXECUTABLE}: python_pipeline and python_v_rational are not registered")
+            message(STATUS "pytest not found for ${Python_EXECUTABLE}: python_pipeline, python_v_rational and python_tetwild_freeze are not registered")
         endif()
     else()
-        message(STATUS "NumPy not found for ${Python_EXECUTABLE}: python_memory_io and python_tracking are not registered")
+        message(STATUS "NumPy not found for ${Python_EXECUTABLE}: python_memory_io, python_tracking and python_extrusion_directions are not registered")
     endif()
 endif()

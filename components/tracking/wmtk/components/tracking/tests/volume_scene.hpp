@@ -726,6 +726,80 @@ Checked check_map(
 
 namespace {
 
+/// The histories of one smoothing on a mesh of three tets with a slanted outer face, all its
+/// outer faces tracked:
+///   Stationary Tet A1 (not in T2): (v0, v1, v5, v3) -> outer face (v1, v5, v3) on x+y+z=1
+///   Stationary Tet A2 (not in T2): (v0, v5, v2, v3) -> outer face (v5, v2, v3) on x+y+z=1
+///   Moving     Tet B  (in T2):     (v0, v5, v1, v4) -> face (v0, v5, v4) lies on x = y,
+///                                  which cuts the slanted outer face outside Tet B (z > 0).
+/// With `low`, v2 is at (0, 1 + low, 0), `low` its low part, and (v5, v2, v3) goes with it.
+/// `more`: triangles tracked besides, apart from the mesh.
+[[maybe_unused]] std::pair<history::SurfaceHistory, history::VolumeHistory> slanted_histories(
+    const double low = 0,
+    const std::vector<std::array<Eigen::Vector3d, 3>>& more = {})
+{
+    using namespace wmtk::history;
+    const std::vector<Eigen::Vector3d> vol_pos = {
+        {0.0, 0.0, 0.0},
+        {1.0, 0.0, 0.0},
+        {0.0, 1.0, 0.0},
+        {0.0, 0.0, 1.0},
+        {0.3, 0.1, -1.0},
+        {0.5, 0.5, 0.0},
+    };
+    const Eigen::Vector3d moved_v4(0.32, 0.12, -0.96);
+
+    SurfaceHistory sh;
+    sh.vertices = vol_pos;
+    sh.faces = {
+        {1, 5, 3},
+        {5, 2, 3},
+        {0, 3, 2},
+        {0, 1, 3},
+        {0, 2, 5},
+        {0, 5, 4},
+        {5, 1, 4},
+        {1, 0, 4},
+    };
+    for (const auto& t : more) {
+        const uint64_t v = sh.vertices.size();
+        sh.vertices.insert(sh.vertices.end(), t.begin(), t.end());
+        sh.faces.push_back({v, v + 1, v + 2});
+    }
+    if (low != 0) {
+        sh.vertices_lo.assign(sh.vertices.size(), Eigen::Vector3d::Zero());
+        sh.vertices_lo[2] = Eigen::Vector3d(0, low, 0);
+    }
+    sh.vertex_alive.assign(sh.vertices.size(), 1);
+    sh.face_alive.assign(sh.faces.size(), 1);
+    Edit se;
+    se.kind = EditKind::move_vertices;
+    se.moves.push_back(VertexMove{4, moved_v4, Eigen::Vector3d::Zero()});
+    sh.edits.push_back(se);
+
+    VolumeHistory vh;
+    vh.regions = {{0}};
+    vh.surface = surface_key(sh);
+    VolumeEdit ve;
+    ve.op = VolumeOp::smooth;
+    ve.first_edit = 0;
+    ve.n_edits = 1;
+    ve.vertices = {0, 5, 1, 4};
+    ve.positions = {vol_pos[0], vol_pos[5], vol_pos[1], vol_pos[4]};
+    ve.surface_before = {0, 5, 1, 4};
+    ve.surface_after = {0, 5, 1, 4};
+    ve.moved = {{3, moved_v4}};
+    ve.tets = {{{0, 1, 2, 3}}};
+    ve.regions = {0};
+    ve.op_vertices = {3};
+    vh.edits.push_back(ve);
+    return {sh, vh};
+}
+
+} // namespace
+
+namespace {
+
 /// Random operations on the scene, as an application would try them: collapses of an edge of a
 /// random tet (moving the sheet's boundary too, if `sheet_boundary`), moves of a vertex by up to
 /// 1/8, 4-4 swaps of an edge of a tracked face. What the scene refuses is skipped. Returns how

@@ -1,254 +1,348 @@
 """laplacian_smoothing -- smooth a selection's surfaces (3D; curves in 2D) or, with
-smooth_dimension codimension_2, its curves in 3D, with a single polyfem solve: AMIPS on every
-cell, a Laplacian penalty on the free vertices of what is smoothed and a fitting penalty (on by
-default). Every other region boundary and tracked simplex, the boundary of what is smoothed and
-its non-manifold vertices are held where they are by hard constraints (surface_selection: which
-vertices); the mesh boundary by a Dirichlet condition, as before.
+smooth_dimension codimension_2, its curves in 3D, with one PolyFEM solve on the mesh of AMIPS and
+a low-pass filter of the surface S's positions x (mesh units), smoothing_mode saying which:
+
+  bilaplacian_c1 (the default)
+    E(x) = sum_T w_T AMIPS_T(x)
+           + 1 / (|S| t) [ 1/2 sum_{i in F} m_i |x_i - X_i|^2 + t^2 / 2 sum_{i in R} |(C x)_i|^2 / m_i ]
+  laplacian_c0
+    E(x) = sum_T w_T AMIPS_T(x)
+           + 1 / (|S| t) [ 1/2 sum_{i in F} m_i |x_i - X_i|^2 + t / 2 x^T (-C) x ].
+
+A fitting term holds the surface to its rest positions X; the bilaplacian (the second sum
+approximates the integral of |Laplacian x|^2 over S) or the Laplacian (the Dirichlet energy, the
+integral of |grad x|^2) smooths it. t (a length squared) sets the cutoff, near sqrt(t): without
+AMIPS, on a closed surface, a mode of -C phi = lambda M phi is scaled by 1 / (1 + t^2 lambda^2),
+or by 1 / (1 + t lambda) -- the same cutoff, a softer roll-off, and large features shrink more. C
+is S's cotangent Laplacian (1/length weights on a curve), M its lumped mass (barycentric areas;
+half the incident edges' lengths on a curve), both from the rest surface as it is (no
+retriangulation); |S| is M's trace.
+
+What is pinned (hard constraints): what surface_selection holds -- every other region boundary and
+tracked simplex, the boundary of what is smoothed and its non-manifold vertices -- and, in
+bilaplacian_c1, the one-ring of those on the surface: the two outermost layers fix the position
+and the tangent at the boundary (C1), which the fourth-order bilaplacian needs. In laplacian_c0
+those vertices alone (C0, the position), all the second-order Laplacian needs. The mesh boundary is
+fixed (Dirichlet). F, the fitted vertices: the free ones but the pinned one-ring; R, the
+bilaplacian's rows: every free vertex, the one-ring's included. A vertex free_selection frees is
+not pinned and has no fitting term (nor a bilaplacian row of its own); in bilaplacian_c1 its
+one-ring is pinned as the held vertices' is.
+
+The Laplacian term is (1/2) ||G x||^2 / |S| with G the per-element gradients (gradient_operator):
+G^T G = -C exactly, an obtuse triangle's negative cotangent weights included, so it is a PolyFEM
+soft constraint without clamping a weight or retriangulating.
+
+AMIPS is a barrier at det J_T = 0 that keeps every cell valid: with use_rest_pose false (the
+default) J_T is measured against the regular cell, which PolyFEM's AMIPS counts once per cell, so
+each cell's weight is w_T = w_A V_T / V (one material per distinct weight, each cell's body id its
+weight's material); with use_rest_pose true J_T is the deformation gradient from the rest cell,
+which PolyFEM integrates over the rest volume, one material of weight w_A / (V scale^d). PolyFEM's
+backtracking line search keeps every det J_T > 0.
 
 Options: spec.json here. smooth(options, meshes) runs on a mesh dictionary in this process (a
-wildmeshing built with WMTK_WITH_POLYFEM), as a component's memory interface;
-laplacian_smoothing(options) on a .msh through PolyFEM_bin. Both hand polyfem what problem()
-builds. Their report holds why polyfem stopped (stop_reason, from its log) and after how many
-iterations.
+wildmeshing built with WMTK_WITH_POLYFEM), as a component's memory interface. The report holds why
+the solve stopped (from its log) and after how many Newton iterations.
 """
 
-import os
-from pathlib import Path
-
 import numpy as np
+import scipy.sparse as sp
 
 from .. import spec as _spec
-from ..constraints import fitting_constraint, laplacian_constraint, pin_constraint, write_hdf5
+from ..constraints import get_mass_matrix, get_stiffness_matrix, pin_constraint
 from ..mesh_core import TaggedMesh
-from ..polyfem_utils import (OPT_DEFAULTS, PARAVIEW_DEFAULTS, build_polyfem_json, deep_merge,
-                             mesh_group_resources, polyfem_bin, polyfem_stop, reduced_mesh,
-                             step_run_polyfem_single)
+from ..polyfem_utils import geometry_block, mesh_group_resources, polyfem_stop
 from ..surface_selection import select_surface
 
 
-# The AMIPS weights of a body's cells and of the background's, but where amips_weights sets one:
-# low, so that the fairing wins (the weights share the Laplacian's currency, reduced_mesh).
-AMIPS_DEFAULTS = {"body": 1e-4, "ambient": 1e-6}
-# The names the smoothing JSON gives the mesh and the constraints (build_polyfem_json's soft
-# constraints, the hard pin of the fixed vertices).
+# The names the smoothing JSON gives the mesh and the constraints (the fitting soft constraint,
+# the smoothing mode's soft constraint, the hard pin of the held vertices and, in bilaplacian_c1,
+# their one-ring).
 _MESH = "smoothing_mesh"
-_FITTING, _LAPLACIAN = "interface_constraint.hdf5", "interface_constraint_laplacian.hdf5"
+_FITTING = "fitting.hdf5"
+_SMOOTHING = {"bilaplacian_c1": "bilaplacian.hdf5", "laplacian_c0": "laplacian.hdf5"}
 _PIN = "fixed_vertices.hdf5"
 
 
-def _engine_cfg(p: dict) -> dict:
-    """The engine keys build_polyfem_json reads, from validated options (spec.json)."""
-    return {
-        "scale": p["scale"],
-        "useFitting": p["use_fitting"],
-        "useLaplacian": p["use_laplacian"],
-        "useGraphLaplacian": p["use_graph_laplacian"],
-        "normalizePenalties": p["normalize_penalties"],
-        "weight_fitting": p["weight_fitting"],
-        "weight_laplacian": p["weight_laplacian"],
-        "nl_max_iterations": p["max_nl_iterations"],
-        "smoothDisplacementsOrPositions": 1 if p["smooth_positions"] else 0,
-        "save_vtu": p["save_vtu"],
-    }
-
-
 def _validated(options: dict) -> dict:
-    """The options validated against spec.json, and against each other: a weight above 0 with
-    use_fitting."""
+    """The options validated against spec.json, and t and amips_weight above 0."""
     p = _spec.validate(_spec.load_spec("laplacian_smoothing"), options)
     p["selection"] = p["selection"].strip()
-    if p["use_fitting"] and not p["weight_fitting"] > 0:
-        raise ValueError("laplacian_smoothing: use_fitting needs a weight_fitting above 0 "
-                         f"(got {p['weight_fitting']}); use_fitting false drops fitting")
+    if not p["t"] > 0:
+        raise ValueError(f"laplacian_smoothing: t must be above 0 (a length squared), got {p['t']}")
+    if not p["amips_weight"] > 0:
+        raise ValueError(f"laplacian_smoothing: amips_weight must be above 0, got "
+                         f"{p['amips_weight']}")
     return p
 
 
-def _prepare(cfg: dict) -> dict:
-    """The smoothing's settings on engine keys: no contact."""
-    cfg = dict(cfg)
-    cfg["contact_enabled"] = False
-    return cfg
+def _edges(simplices: np.ndarray) -> np.ndarray:
+    """The distinct edges of faces (rows of 3) or the edges themselves (rows of 2), sorted rows."""
+    if simplices.shape[1] == 3:
+        e = np.concatenate([simplices[:, [0, 1]], simplices[:, [1, 2]], simplices[:, [0, 2]]])
+    else:
+        e = simplices
+    return np.unique(np.sort(e, axis=1), axis=0)
 
 
-def problem(p: dict, mesh: dict) -> tuple:
-    """What polyfem is handed for the validated options `p` on the mesh dictionary `mesh`:
-    (sim_json, resources, attributes, scale, info, surface), the mesh and the constraints under
-    the names sim_json gives them, info the sizes of what is smoothed ("selected": its simplices,
-    faces or edges; "free": its free vertices; "frozen": the vertices held off the mesh boundary;
-    "freed": the held vertices free_selection lets move, "ignored_edges", "ignored_vertices"),
-    surface select_surface()'s result: the Laplacian's rows are its free vertices, in that order;
-    a freed vertex gets no row, keeps its fitting term if it lies on what is smoothed, and else
-    moves under AMIPS alone. Curves (codimension 2, or a 2D mesh's facets) get the
-    1D Laplacian: 1/length weights, half the incident edges' lengths as mass."""
-    cfg = _prepare(_engine_cfg(p))
-    scale = cfg.get("scale", OPT_DEFAULTS["scale"])
+def one_ring(simplices: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """The vertices that share an edge of `simplices` with a vertex of `mask` (a boolean array
+    over the vertices), those of `mask` excepted."""
+    E = _edges(simplices)
+    ring = np.zeros(len(mask), dtype=bool)
+    ring[E[mask[E[:, 0]], 1]] = True
+    ring[E[mask[E[:, 1]], 0]] = True
+    return ring & ~mask
+
+
+def _surface_lists(simplices: np.ndarray) -> tuple:
+    """(edges, faces or None) of a surface (rows of 3) or a curve (rows of 2), as
+    get_stiffness_matrix and get_mass_matrix take them."""
+    edges = [tuple(int(v) for v in e) for e in _edges(simplices)]
+    faces = [tuple(int(v) for v in f) for f in simplices] if simplices.shape[1] == 3 else None
+    return edges, faces
+
+
+def gradient_operator(X: np.ndarray, simplices: np.ndarray) -> sp.csr_matrix:
+    """G with ||G f||^2 = f^T (-C) f for every function f on the vertices of a surface or curve
+    (C its cotangent Laplacian, 1/length weights on a curve): on each face (rows of 3, X with 3
+    columns) the three components of f's gradient times the square root of the face's area, on
+    each edge (rows of 2) f's difference along it over the square root of its length. Exact, an
+    obtuse triangle's negative cotangent weights included. ValueError for a face with no area or
+    an edge with no length."""
+    n, k = len(X), len(simplices)
+    if simplices.shape[1] == 3:
+        P = X[simplices]
+        normal = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+        twice_area = np.linalg.norm(normal, axis=1)
+        if not np.all(twice_area > 0):
+            raise ValueError(f"laplacian_smoothing: {int((twice_area <= 0).sum())} faces of the "
+                             "surface have no area; the Laplacian needs every one")
+        unit = normal / twice_area[:, None]
+        root_area = np.sqrt(twice_area / 2)
+        rows, cols, values = [], [], []
+        for a in range(3):
+            # the gradient of vertex a's hat function: the opposite edge turned in the face
+            grad = np.cross(unit, P[:, (a + 2) % 3] - P[:, (a + 1) % 3]) / twice_area[:, None]
+            for c in range(3):
+                rows.append(3 * np.arange(k) + c)
+                cols.append(simplices[:, a])
+                values.append(root_area * grad[:, c])
+        shape = (3 * k, n)
+    else:
+        length = np.linalg.norm(X[simplices[:, 1]] - X[simplices[:, 0]], axis=1)
+        if not np.all(length > 0):
+            raise ValueError(f"laplacian_smoothing: {int((length <= 0).sum())} edges of the "
+                             "curve have no length; the Laplacian needs every one")
+        weight = 1.0 / np.sqrt(length)
+        rows = [np.arange(k), np.arange(k)]
+        cols = [simplices[:, 0], simplices[:, 1]]
+        values = [-weight, weight]
+        shape = (k, n)
+    return sp.coo_matrix((np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))),
+                         shape=shape).tocsr()
+
+
+def _positions_constraint(A_mesh: sp.spmatrix, X: np.ndarray, scale: float,
+                          ids: np.ndarray) -> dict:
+    """(1/2) ||A_mesh x||^2 on the positions x = X + u / scale as PolyFEM's soft constraint
+    (1/2) ||A u - b||^2 on the displacements u (solver units): A = A_mesh / scale,
+    b = -A_mesh X; as {dataset path: array}, local2global `ids`."""
+    A = (sp.csr_matrix(A_mesh) / scale).tocoo()
+    return {"local2global": ids,
+            "A_triplets/rows": A.row.astype(np.int32),
+            "A_triplets/cols": A.col.astype(np.int32),
+            "A_triplets/values": A.data.astype(np.float64),
+            "A_triplets/shape": np.array([A_mesh.shape[0], len(X)], dtype=np.int64),
+            "b": np.asarray(-(A_mesh @ X), dtype=np.float64)}
+
+
+def surface_terms(X: np.ndarray, simplices: np.ndarray, fitted: np.ndarray, rows: np.ndarray,
+                  t: float, scale: float, node_ids=None, mode: str = "bilaplacian_c1") -> tuple:
+    """The surface terms of the energy, 1 / (|S| t) [ 1/2 sum_{i in fitted} m_i |x_i - X_i|^2 +
+    the smoothing term ], the smoothing term t^2 / 2 sum_{i in rows} |(C x)_i|^2 / m_i
+    (bilaplacian_c1) or t / 2 x^T (-C) x (laplacian_c0, over every element; `rows` unused), as two
+    PolyFEM soft constraints (1/2) ||A u - b||^2 on the displacements u (solver units,
+    x = X + u / scale). Fitting: A = diag(sqrt(m_i / (|S| t))) / scale on the fitted vertices,
+    b = 0. Bilaplacian: A = sqrt(t / |S|) M_rows^-1/2 S_rows / scale, S = -C. Laplacian:
+    A = G / (sqrt|S| scale), G the gradient_operator. Both smoothing terms on the positions:
+    b = -A X scale. X (n x dim) is the surface's rest positions (mesh units), simplices its faces
+    (rows of 3: cotangent weights, barycentric areas) or edges (rows of 2: 1/length weights, half
+    the incident edges' lengths), fitted and rows local vertex indices, |S| the trace of M (every
+    vertex's mass), node_ids the vertices' mesh ids (local2global; default 0..n-1). Returns
+    (fitting, smoothing, |S|), each term as {dataset path: array}. ValueError for a vertex with no
+    mass, for an unknown mode, and from gradient_operator."""
+    n = len(X)
+    local = np.arange(n)
+    edges, faces = _surface_lists(simplices)
+    _, _, m = get_mass_matrix(X, edges, local, False, interface_faces=faces)
+    m = np.asarray(m, dtype=np.float64)
+    if not np.all(m > 0):
+        raise ValueError(f"laplacian_smoothing: {int((m <= 0).sum())} vertices of the surface have "
+                         "no area (degenerate faces); the mass matrix needs every one")
+    area = float(m.sum())
+    ids = (np.arange(n) if node_ids is None else np.asarray(node_ids)).astype(np.int32)
+    fitted = np.asarray(fitted, dtype=np.int64)
+
+    k = len(fitted)
+    diagonal = np.arange(k, dtype=np.int32)
+    fitting = {"local2global": ids[fitted],
+               "A_triplets/rows": diagonal,
+               "A_triplets/cols": diagonal,
+               "A_triplets/values": np.sqrt(m[fitted] / (area * t)) / scale,
+               "A_triplets/shape": np.array([k, k], dtype=np.int64),
+               "b": np.zeros((k, X.shape[1]), dtype=np.float64)}
+
+    if mode == "bilaplacian_c1":
+        r, c, v = get_stiffness_matrix(X, edges, local, False, interface_faces=faces)
+        S = sp.coo_matrix((v, (r, c)), shape=(n, n)).tocsr()      # -C
+        rows = np.asarray(rows, dtype=np.int64)
+        A_mesh = sp.diags(np.sqrt(t / area) / np.sqrt(m[rows])) @ S[rows]
+    elif mode == "laplacian_c0":
+        A_mesh = gradient_operator(X, simplices) / np.sqrt(area)
+    else:
+        raise ValueError(f"laplacian_smoothing: smoothing_mode {mode!r}: bilaplacian_c1 or "
+                         "laplacian_c0")
+    return fitting, _positions_constraint(A_mesh, X, scale, ids), area
+
+
+def _sim_json(scale: float, dim: int, max_nl_iterations: int, materials: list, smoothing: str,
+              hard: bool) -> dict:
+    """The smoothing's PolyFEM JSON: the mesh (scaled to solver units), the AMIPS materials, the
+    fitting and the smoothing mode's soft constraints (weight 1), the pins (hard), the mesh
+    boundary fixed, one quasistatic step, no contact, no output files."""
+    constraints = {"soft": [{"data": _FITTING, "weight": 1.0},
+                            {"data": smoothing, "weight": 1.0}]}
+    if hard:
+        constraints["hard"] = [_PIN]
+    return {
+        "geometry": [geometry_block(_MESH, scale)],
+        "materials": materials,
+        "space": {"advanced": {"bc_method": "sample"}},
+        "solver": {
+            "max_threads": 0,
+            "linear": {"solver": ["Eigen::PardisoLDLT", "Eigen::CholmodDecomposition",
+                                  "Eigen::AccelerateLDLT"]},
+            "nonlinear": {"grad_norm_tol": 1e-10, "rel_grad_norm_tol": 1e-8,
+                          "max_iterations": max_nl_iterations, "allow_out_of_iterations": True,
+                          "Newton": {"residual_tolerance": 1e-3}},
+            "advanced": {"lump_mass_matrix": True},
+        },
+        "time": {"quasistatic": True, "dt": 1, "time_steps": 1},
+        "boundary_conditions": {"rhs": [0.0] * 3, "dirichlet_boundary": [
+            {"id": "all", "value": [0.0] * dim, "dimension": [True] * dim}]},
+        "output": {"advanced": {"save_time_sequence": False}},
+        "constraints": constraints,
+    }
+
+
+def problem(p: dict, mesh: dict) -> dict:
+    """What PolyFEM is handed for the validated options `p` on the mesh dictionary `mesh`:
+    {"sim_json", "resources", "attributes" (the mesh and the constraints under the names sim_json
+    gives them), "scale", "fitted" (the fitted vertices F, mesh ids), "rows" (the bilaplacian's
+    rows R, mesh ids; None in laplacian_c0, whose rows are the elements), "surface"
+    (select_surface()'s result), "info" (sizes: "selected", "free", "frozen", "freed",
+    "ignored_edges", "ignored_vertices" as select_surface counts them; "ring" = the free vertices
+    the held ones' one-ring pins (0 in laplacian_c0), "fitted" = |F|, "pinned" = all the pins;
+    "surface_measure" = |S|, mesh units; "smoothing_mode")}. ValueError when nothing is left to
+    move."""
+    scale = p["scale"]
+    mode = p["smoothing_mode"]
     codimension = 2 if p["smooth_dimension"] == "codimension_2" else 1
     surface = select_surface(mesh, p["selection"], codimension, p["free_selection"])
     tagged = TaggedMesh.from_mesh(mesh)
     dim = tagged.mesh_dim
-    simplices = surface["simplices"]
-    nodes = surface["vertices"].astype(np.int32)  # polyfem reads local2global as int32
-    if simplices.shape[1] == 3:  # faces, in 3D
-        triangles = [tuple(int(v) for v in f) for f in simplices]
-        edges = sorted({tuple(sorted(e))
-                        for a, b, c in triangles for e in ((a, b), (b, c), (a, c))})
-    else:  # edges: a 2D mesh's facets, or the curves of codimension 2
-        triangles = None
-        edges = [tuple(int(v) for v in e) for e in simplices]
-    graph = cfg["useGraphLaplacian"]
-    normalize = cfg["normalizePenalties"]
-    local = {int(v): i for i, v in enumerate(nodes)}
-    rows = [local[int(v)] for v in surface["free"]]
+    nodes = surface["vertices"]
+    local = np.full(len(tagged.coords), -1, dtype=np.int64)
+    local[nodes] = np.arange(len(nodes))
+    simplices = local[surface["simplices"]]
+    free = np.isin(nodes, surface["free"])
+    # bilaplacian_c1: the held (or freed) vertices' one-ring is pinned too (C1)
+    ring = (one_ring(simplices, ~free) if mode == "bilaplacian_c1"
+            else np.zeros(len(nodes), dtype=bool))
+    fitted = free & ~ring
+    if not fitted.any():
+        raise ValueError(
+            f"laplacian_smoothing: nothing to smooth: the {int(free.sum())} free vertices of the "
+            "surface all lie within one ring of a held vertex (bilaplacian_c1 pins that ring; "
+            "smoothing_mode laplacian_c0 pins the held vertices only)")
+    fitting, smoothing, area = surface_terms(
+        tagged.coords[nodes], simplices, np.flatnonzero(fitted), np.flatnonzero(free), p["t"],
+        scale, node_ids=nodes, mode=mode)
 
-    constraints = {}
-    if cfg["useFitting"]:
-        constraints[_FITTING] = fitting_constraint(
-            nodes, dim=dim, coords=tagged.coords, interface_edges=edges, graph=graph,
-            normalize=normalize, interface_faces=triangles)
-    if cfg["useLaplacian"] or graph:
-        constraints[_LAPLACIAN] = laplacian_constraint(
-            nodes, tagged.coords, edges, graph=graph, scale=scale, normalize=normalize,
-            interface_faces=triangles,
-            smooth_positions=cfg["smoothDisplacementsOrPositions"] == 1, rows=rows)
-    else:  # the Laplacian is off
-        cfg["useLaplacian"] = cfg["useGraphLaplacian"] = False
+    # Every tagged cell; AMIPS against the regular cell counts each cell once (PolyFEM normalizes
+    # its quadrature weights per cell), so the volume weighting V_T / V goes into the cell's
+    # material: one AMIPS material per distinct weight, each cell's body id its weight's material.
+    # (Not one per-element resource: PolyFEM initializes the material once per element and would
+    # copy such a resource whole into every element.) Against the rest cell PolyFEM integrates over
+    # the rest volume (solver units) itself: one material.
+    keys = [k for k, tags in tagged.prim_tags.items() if tags]
+    cells = np.array([tagged.prim_nodes[k] for k in keys], dtype=np.int64).reshape(-1, dim + 1)
+    P = tagged.coords[cells]
+    cell_volume = np.abs(np.linalg.det(P[:, 1:] - P[:, :1])) / (6.0 if dim == 3 else 2.0)
+    volume = float(cell_volume.sum())
+    if p["use_rest_pose"]:
+        weights = np.array([p["amips_weight"] / (volume * scale ** dim)])
+        body = np.zeros(len(cells), dtype=np.int64)
+    else:
+        weights, body = np.unique(p["amips_weight"] * cell_volume / volume, return_inverse=True)
+    materials = [{"id": i + 1, "type": "AMIPS", "use_rest_pose": bool(p["use_rest_pose"]),
+                  "weight": float(w)} for i, w in enumerate(weights)]
+    group = {"vertices": tagged.coords, "cells": cells,
+             "body_ids": np.asarray(body).reshape(-1).astype(np.int64) + 1}
 
-    group, materials, _ = reduced_mesh(tagged, AMIPS_DEFAULTS, p["amips_weights"])
-    # out_dir "": the constraints' names are the files' names, here resources.
-    sim_json = build_polyfem_json(cfg, Path(_MESH), Path(""), materials, dim, Path(""))
-    sim_json["geometry"][0]["mesh"] = _MESH
-    sim_json["output"] = {"advanced": {"save_time_sequence": False}}
-    frozen = surface["frozen"]
-    if len(frozen):  # as minimum_separation's frozen_regions: a hard constraint
-        constraints[_PIN], _ = pin_constraint(frozen, dim)
-        sim_json.setdefault("constraints", {})["hard"] = [_PIN]
-
+    constraints = {_FITTING: fitting, _SMOOTHING[mode]: smoothing}
+    pins = np.union1d(surface["frozen"], nodes[ring])
+    if len(pins):
+        constraints[_PIN], _ = pin_constraint(pins, dim)
+    sim_json = _sim_json(scale, dim, p["max_nl_iterations"], materials, _SMOOTHING[mode],
+                         bool(len(pins)))
     resources, attributes = mesh_group_resources(_MESH, group)
     resources.update({f"{name}/{field}": values
                       for name, data in constraints.items() for field, values in data.items()})
-    info = {"selected": int(len(simplices)), "free": len(rows), "frozen": int(len(frozen)),
-            "freed": int(len(surface["freed"])),
+    info = {"selected": int(len(surface["simplices"])), "free": int(free.sum()),
+            "frozen": int(len(surface["frozen"])), "freed": int(len(surface["freed"])),
             "ignored_edges": surface["ignored_edges"],
-            "ignored_vertices": surface["ignored_vertices"]}
-    return sim_json, resources, attributes, scale, info, surface
-
-
-def _check(p: dict, reason: str, iterations: int) -> None:
-    """With throw_on_nonconvergence, refuse a solve stopped at max_nl_iterations."""
-    if p["throw_on_nonconvergence"] and "Iteration limit" in reason:
-        raise RuntimeError(
-            f"laplacian_smoothing: polyfem stopped at max_nl_iterations ({iterations}) without "
-            f"converging ({reason}); raise max_nl_iterations, or unset throw_on_nonconvergence")
+            "ignored_vertices": surface["ignored_vertices"],
+            "ring": int(ring.sum()), "fitted": int(fitted.sum()), "pinned": int(len(pins)),
+            "surface_measure": area, "smoothing_mode": mode}
+    return {"sim_json": sim_json, "resources": resources, "attributes": attributes,
+            "scale": scale, "fitted": nodes[fitted],
+            "rows": nodes[free] if mode == "bilaplacian_c1" else None, "surface": surface,
+            "info": info}
 
 
 def smooth(options: dict, meshes: dict) -> tuple:
     """Smooth the tagged mesh dictionary meshes[options["input"]] in this process (a
-    wildmeshing built with WMTK_WITH_POLYFEM). Options: spec.json; "output" is unused. Returns
-    ({"mesh": the input mesh, its vertices moved}, report: "max_displacement" in mesh units,
-    "stop_reason" and "iterations" of polyfem's nonlinear solve, and problem()'s sizes), as a
-    component's memory interface; writes no files."""
+    wildmeshing built with WMTK_WITH_POLYFEM). Options: spec.json. Returns ({"mesh": the input
+    mesh, its vertices moved}, report: "max_displacement" (mesh units), "stop_reason" and
+    "iterations" of PolyFEM's solve (from its log), "t", and problem()'s info), as a component's
+    memory interface; writes no files."""
     from ... import _core
     if not hasattr(_core, "polyfem_simulate"):
         raise RuntimeError("laplacian_smoothing.smooth: this wildmeshing is built without "
-                           "PolyFEM (WMTK_WITH_POLYFEM); use laplacian_smoothing()")
+                           "PolyFEM (WMTK_WITH_POLYFEM)")
     p = _validated(options)
-    if p["save_vtu"]:
-        raise ValueError("laplacian_smoothing.smooth: save_vtu writes files; smooth writes none")
     if p["input"] not in meshes:
         raise KeyError(f"laplacian_smoothing.smooth: no mesh '{p['input']}' in meshes")
     mesh = meshes[p["input"]]
-    sim_json, resources, attributes, scale, info, _ = problem(p, mesh)
+    pr = problem(p, mesh)
+    info = pr["info"]
     # The setting a reader of the log needs (the window's progress, gui._polyfem).
     print(f"[laplacian_smoothing] max_nl_iterations {p['max_nl_iterations']}")
-    result = _core.polyfem_simulate(sim_json, resources, attributes)
+    print(f"  {info['smoothing_mode']}, t {p['t']:g}, surface measure "
+          f"{info['surface_measure']:.6g} (mesh units), {info['fitted']} fitted vertices, "
+          f"{info['ring']} more pinned as one-ring, {info['pinned']} pinned in all; AMIPS against "
+          f"the {'rest' if p['use_rest_pose'] else 'regular'} cell, amips_weight "
+          f"{p['amips_weight']:g}")
+    result = _core.polyfem_simulate(pr["sim_json"], pr["resources"], pr["attributes"])
     reason, iterations = polyfem_stop(result.get("log", []))
-    _check(p, reason, iterations)
-    u = np.asarray(result["displacement"])
+    if p["throw_on_nonconvergence"] and "Iteration limit" in reason:
+        raise RuntimeError(
+            f"laplacian_smoothing: polyfem stopped at max_nl_iterations ({iterations}) without "
+            f"converging ({reason}); raise max_nl_iterations, or unset throw_on_nonconvergence")
+    u = np.asarray(result["displacement"]) / pr["scale"]          # solver units -> mesh units
     V = np.array(mesh["V"], dtype=np.float64)
-    V[:, :u.shape[1]] += u / scale          # solver units -> mesh units
-    return {"mesh": dict(mesh, V=V)}, {"max_displacement": float(np.abs(u).max() / scale),
-                                       "stop_reason": reason, "iterations": iterations, **info}
-
-
-def _write_reduced_msh(group: dict, path: Path, dim: int) -> None:
-    """problem()'s reduced mesh as the .msh PolyFEM_bin reads: every vertex, node tag = its
-    index + 1; the cells of each material (body id: reduced_mesh's, 1 and 2 always) as the
-    physical group of that number, in material order, named "ambient" (1), "body" (2) or
-    "material_<id>"."""
-    import gmsh
-    V = np.asarray(group["vertices"], dtype=np.float64)
-    cells = np.asarray(group["cells"], dtype=np.int64)
-    body = np.asarray(group["body_ids"])
-    coords = np.zeros((len(V), 3))
-    coords[:, :dim] = V[:, :dim]
-    ids = sorted({1, 2} | {int(b) for b in body})
-    gmsh.initialize()
-    try:
-        gmsh.model.add("polyfem_reduced_input")
-        entities = [gmsh.model.addDiscreteEntity(dim) for _ in ids]
-        gmsh.model.mesh.addNodes(dim, entities[0], list(range(1, len(V) + 1)),
-                                 coords.ravel().tolist())
-        next_id = 1
-        for entity, b in zip(entities, ids):
-            rows = cells[body == b]
-            if len(rows):
-                gmsh.model.mesh.addElementsByType(entity, 4 if dim == 3 else 2,
-                                                  list(range(next_id, next_id + len(rows))),
-                                                  (rows + 1).ravel().tolist())
-                next_id += len(rows)
-        for entity, b in zip(entities, ids):
-            name = {1: "ambient", 2: "body"}.get(b, f"material_{b}")
-            gmsh.model.setPhysicalName(dim, gmsh.model.addPhysicalGroup(dim, [entity], b), name)
-        gmsh.option.setNumber("Mesh.MshFileVersion", 4.1)
-        gmsh.write(str(path))
-    finally:
-        gmsh.finalize()
-
-
-def laplacian_smoothing(options: dict) -> dict:
-    """Smooth the .msh options["input"] through PolyFEM_bin ($POLYFEM_BIN): what smooth() does,
-    the problem written to files -- the constraints (.hdf5), the reduced mesh and smoothing.json
-    in <output dir>/smooth_input, polyfem's output and log in <output dir>/smooth_output -- and
-    the smoothed mesh to <options["output"]>.msh. Returns the validated options, the report as
-    smooth() gives it under "report"."""
-    import wildmeshing as wm
-    p = _validated(options)
-    out_dir = Path(os.path.dirname(p["output"]) or ".").resolve()
-    sim_in, sim_out = out_dir / "smooth_input", out_dir / "smooth_output"
-    sim_in.mkdir(parents=True, exist_ok=True)
-    sim_out.mkdir(parents=True, exist_ok=True)
-    mesh = wm.read_mesh(str(Path(p["input"]).resolve()))
-    sim_json, resources, attributes, scale, info, _ = problem(p, mesh)
-
-    for name in (_FITTING, _LAPLACIAN, _PIN):
-        fields = {k[len(name) + 1:]: v for k, v in resources.items() if k.startswith(name + "/")}
-        if fields:
-            write_hdf5(str(sim_in / name), fields)
-    constraints = sim_json.get("constraints", {})
-    for soft in constraints.get("soft", []):
-        soft["data"] = str(sim_in / soft["data"])
-    if "hard" in constraints:
-        constraints["hard"] = [str(sim_in / h) for h in constraints["hard"]]
-    reduced = sim_in / f"{Path(p['input']).stem}_polyfem.msh"
-    group = {k[len(_MESH) + 1:]: v for k, v in resources.items() if k.startswith(_MESH + "/")}
-    _write_reduced_msh(group, reduced, np.asarray(group["vertices"]).shape[1])
-    sim_json["geometry"][0]["mesh"] = str(reduced)
-    solution = sim_out / "solution.txt"
-    sim_json["output"] = {
-        **({"paraview": deep_merge(PARAVIEW_DEFAULTS, {})} if p["save_vtu"] else {}),
-        "data": {"solution": str(solution), "advanced": {"reorder_nodes": True}}}
-
-    step_run_polyfem_single(polyfem_bin(), sim_json, sim_in / "smoothing.json", sim_out)
-    with open(sim_out / "polyfem.log", encoding="utf-8", errors="replace") as f:
-        reason, iterations = polyfem_stop(f.read().splitlines())
-    _check(p, reason, iterations)
-    u = np.loadtxt(str(solution))
-    if u.ndim == 1:
-        u = u[:, None]
-    V = np.array(mesh["V"], dtype=np.float64)
-    V[:, :u.shape[1]] += u / scale
-    wm.write_mesh(f"{p['output']}.msh", dict(mesh, V=V))
-    report = {"max_displacement": float(np.abs(u).max() / scale), "stop_reason": reason,
-              "iterations": iterations, **info}
-    print(f"[laplacian_smoothing] {report}")
-    return dict(p, report=report)
+    V[:, :u.shape[1]] += u
+    return {"mesh": dict(mesh, V=V)}, {"max_displacement": float(np.abs(u).max()),
+                                       "stop_reason": reason, "iterations": iterations,
+                                       "t": p["t"], **info}

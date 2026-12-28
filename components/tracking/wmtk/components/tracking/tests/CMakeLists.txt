@@ -23,6 +23,7 @@ set(SRC_FILES
     test_volume_surfaces.cpp
     test_dd.cpp
     test_volume_dd.cpp
+    test_volume_fixed.cpp
 )
 
 target_sources(wmtk_test_${COMPONENT_NAME} PRIVATE ${SRC_FILES})

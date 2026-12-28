@@ -66,4 +66,5 @@ TEST_CASE("orient_by_majority_non_orientable", "[orient][utils]")
     const auto rep = orient_by_majority(5, links, {1, 1, 1, 1, 2});
     CHECK(rep.n_non_orientable == 1);
     CHECK(rep.turn == std::vector<bool>{false, false, false, true, false});
+    CHECK(rep.non_orientable == std::vector<bool>{true, true, true, false, false});
 }

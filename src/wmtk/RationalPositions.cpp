@@ -13,7 +13,7 @@ size_t RationalPositions::round_all_vertices()
         return 0;
     }
 
-    size_t reclaimed = 0, still_unrounded = 0;
+    size_t reclaimed = 0, still_unrounded = 0, kept_exact = 0;
     std::vector<size_t> rounded;
     for (const size_t vid : all_vertex_ids()) {
         if (vertex_is_rounded(vid)) {
@@ -22,6 +22,8 @@ size_t RationalPositions::round_all_vertices()
         if (round_vertex(vid)) {
             ++reclaimed;
             rounded.push_back(vid);
+        } else if (vertex_kept_exact(vid)) {
+            ++kept_exact;
         } else {
             ++still_unrounded;
         }
@@ -37,6 +39,7 @@ size_t RationalPositions::round_all_vertices()
             reclaimed,
             still_unrounded);
     }
+    if (kept_exact > 0) logger().info("rounding sweep: {} kept exact on the input", kept_exact);
     return reclaimed;
 }
 
@@ -44,6 +47,15 @@ bool RationalPositions::round_and_check_all_rounded()
 {
     round_all_vertices();
     return m_all_rounded.load(std::memory_order_relaxed);
+}
+
+size_t RationalPositions::count_kept_exact()
+{
+    size_t n = 0;
+    for (const size_t vid : all_vertex_ids()) {
+        if (!vertex_is_rounded(vid) && vertex_kept_exact(vid)) ++n;
+    }
+    return n;
 }
 
 size_t RationalPositions::count_unrounded() const
