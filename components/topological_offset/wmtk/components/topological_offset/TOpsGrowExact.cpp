@@ -1737,8 +1737,8 @@ std::optional<int> sure_sign_on(PolyI p, const Interval& l, const Interval& w)
 /// interval that sign_at() leaves it with, which the point of (b) in triangle_reaches() depends on.
 /// If one is not sure, nothing is returned and x is as before. Why: the exact test (gcds and
 /// Sturm chains of rational polynomials) took 0.5 to 0.7 ms a call and 61 to 85 % of the time of all
-/// exact tests of Growth, and more than 98 of 100 common points of two curves lie outside the part
-/// (v05_t100033_out, v05_input1_out, screw15_out). This takes 3 to 6 us and settles 97 to 99 of 100
+/// exact tests of Growth, and more than 98 of 100 common points of two curves lie outside the part.
+/// This takes 3 to 6 us and settles 97 to 99 of 100
 /// calls.
 std::optional<int> sure_sign_at(const PolyI& p, RealRoot& x)
 {
@@ -1993,10 +1993,8 @@ std::optional<Vector3r> triangle_reaches(
     const Rational zero(0), one(1);
     const Part T{{{{zero, zero}}, {{one, zero}}, {{zero, one}}}, {a, b, c}};
     // Where below_on_parts() settles T, f < bound on T, so (a) returns nothing, as each point it
-    // takes has f >= bound: (a) is not read. Why: 5 halvings settle 99.3 % of the calls
-    // (screw15_out, max_tol 5 tau, rounds 1 to 5: all but 4535 of 627709), but the others, only 42
-    // of them cuts, took 55.1 of the 59.0 s of all calls. This settles the other 4493 in 0.4 s;
-    // with 12 halvings in place of 16, 70 of them stay and take 2.4 s.
+    // takes has f >= bound: (a) is not read. Why: 5 halvings settle 99 % of the calls,
+    // but the others take 9/10 of the time of all calls; 16 halvings settle nearly all of them.
     // ONE BEHAVIOUR DIFFERS from reading (a) at once: where (a) would throw, this may return
     // nothing, the right answer, first.
     //  - "sign at a real root not decided" (sign_at(), after 4000 halvings): there is no proof

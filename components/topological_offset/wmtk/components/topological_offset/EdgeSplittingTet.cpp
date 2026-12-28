@@ -203,8 +203,7 @@ bool TopoOffsetTetMesh::marching_split_edge_before(const Tuple& t)
             ++m_marching_midpoint_splits;
         }
     } else if (m_edge_split_mode == EdgeSplitMode::TSplit) {
-        // t_split (the grow loop's split_mid()): at the fraction m_t_split holds, from the end it
-        // names. As 2D's.
+        // Growth's split: at the fraction m_t_split holds, from the end it names. As 2D's.
         const TSplitPlacement& placement = m_t_split.local();
         const size_t from = placement.from;
         if (from != cache.v1_id && from != cache.v2_id) {
@@ -230,14 +229,6 @@ bool TopoOffsetTetMesh::marching_split_edge_before(const Tuple& t)
         const bool in2 = m_vertex_extra[cache.v2_id].label != 0;
         cache.new_v_extra.m_corr_input_vid =
             (in1 != in2) ? int64_t(in1 ? cache.v1_id : cache.v2_id) : int64_t(-1);
-    }
-    // EXPERIMENTAL_t_ops_sigma_layer: f at the new vertex's point of the edge (f is linear on it).
-    // As in 2D, which says what measured it.
-    {
-        const size_t to = cache.split_from == cache.v1_id ? cache.v2_id : cache.v1_id;
-        const double f0 = m_vertex_extra[cache.split_from].m_sigma_f;
-        cache.new_v_extra.m_sigma_f =
-            f0 + cache.split_fraction.to_double() * (m_vertex_extra[to].m_sigma_f - f0);
     }
 
     // split edge
@@ -517,29 +508,8 @@ bool TopoOffsetTetMesh::marching_split_edge_after(const Tuple& t)
         }
     }
 
-    // EXPERIMENTAL_t_ops_loop splits through here (its repair, length splits and t_splits) after
-    // the engine's state is built, which the march, running before, does not set: the rest of the
-    // engine's per-vertex state by its split's rule (TetOptimizerMesh::split_edge_after()), the
-    // split edge's tracking (on a tracked face iff the edge was; set above only on a region
-    // boundary, and a reused slot keeps its old flag), v1's partition, no feature point. As 2D's,
-    // which measured it: the engine's collapse holds a vertex's tracked faces to their envelopes
-    // only when the flag is set. Under the loop alone: main's path keeps its own.
-    if (m_t_ops) {
-        m_vertex_attribute[v_id].m_is_on_surface = vertex_has_tracked_face(v_id);
-        m_vertex_attribute[v_id].partition_id = m_vertex_attribute[v1_id].partition_id;
-        if (m_track_feature_points) {
-            m_feature_point_attribute[v_id].m_feature_point_id = NO_FEATURE_POINT;
-        }
-    }
-    // The grow loop (EXPERIMENTAL_t_ops_grow) keeps the state the engine's rules read, as the
-    // engine's split writes it: the new vertex on the input complex iff its label is 1
-    // (mark_input_complex_vertices(), close_labels()), and each new tet's stored quality
-    // (TetOptimizerMesh::split_edge_after()); the copies above carry the parent's. MEASURED (s46,
-    // without it, the grow loop's collapses under the engine's rules): the engine's collapse
-    // refused 32 tries for app_leaves_input onto a vertex of I with the flag unset, and 2 for its
-    // AMIPS rule on a stale stored quality; with it (u4) none, and the output is that of the same
-    // rules ahead of the engine's call (u3). With those rules ahead of the call the outputs do not
-    // change (u3 identical to s43).
+    // Growth: the state the engine's rules read, as the engine's split writes it: the new vertex on
+    // the input complex iff its label is 1, and each new tet's stored quality.
     if (m_offset_params.t_ops_grow) {
         m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
         for (const Tuple& l : locs) set_cell_quality(l.tid(*this), get_quality(l));
@@ -758,18 +728,7 @@ bool TopoOffsetTetMesh::split_face_after(const Tuple& t)
         }
     }
 
-
-    // EXPERIMENTAL_t_ops_loop's repair splits faces after the engine's state is built: the rest of
-    // it, as marching_split_edge_after() sets it (the split face's tracking, v1's partition, no
-    // feature point). Under the loop alone.
-    if (m_t_ops) {
-        m_vertex_attribute[v_id].m_is_on_surface = vertex_has_tracked_face(v_id);
-        m_vertex_attribute[v_id].partition_id = m_vertex_attribute[v1_id].partition_id;
-        if (m_track_feature_points) {
-            m_feature_point_attribute[v_id].m_feature_point_id = NO_FEATURE_POINT;
-        }
-    }
-    // The grow loop: as marching_split_edge_after().
+    // Growth: as marching_split_edge_after().
     if (m_offset_params.t_ops_grow) {
         m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
         for (const Tuple& l : get_one_ring_tets_for_vertex(t.switch_vertex(*this))) {
@@ -890,21 +849,7 @@ bool TopoOffsetTetMesh::split_tet_after(const Tuple& t)
         }
     }
 
-
-    // EXPERIMENTAL_t_ops_loop's repair splits cells after the engine's state is built: the rest of
-    // it, as marching_split_edge_after() sets it. A cell's interior is on no wall, no region
-    // boundary and no tracked face (a reused slot keeps its old values); v_ids[0]'s partition, no
-    // feature point. Under the loop alone.
-    if (m_t_ops) {
-        m_vertex_attribute[v_id].on_bbox_faces.clear();
-        m_vertex_extra[v_id].m_is_on_region = false;
-        m_vertex_attribute[v_id].m_is_on_surface = false;
-        m_vertex_attribute[v_id].partition_id = m_vertex_attribute[cache.v_ids[0]].partition_id;
-        if (m_track_feature_points) {
-            m_feature_point_attribute[v_id].m_feature_point_id = NO_FEATURE_POINT;
-        }
-    }
-    // The grow loop: as marching_split_edge_after().
+    // Growth: as marching_split_edge_after().
     if (m_offset_params.t_ops_grow) {
         m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
         for (const Tuple& l : get_one_ring_tets_for_vertex(t.switch_vertex(*this))) {
@@ -1119,7 +1064,7 @@ bool TopoOffsetTetMesh::split_after_cells(
     // EDGE's membership. split_before_cells() measured that live, before the split. (It used to
     // be the AND of the endpoints' flags, which over-approximates: two surface vertices joined by
     // an edge through the band interior are not a surface edge.)
-    // The grow loop (EXPERIMENTAL_t_ops_grow): never, as refresh_offset_membership() says.
+    // Growth: never, see refresh_offset_membership().
     ve.m_is_on_offset = !m_offset_params.t_ops_grow && m_opt_split_cache.local().is_edge_on_offset;
     // The other tag regions, from the edge (split_adjust_position() wrote the same before).
     ve.m_is_on_region = m_opt_split_cache.local().is_edge_on_region;

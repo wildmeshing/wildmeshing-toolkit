@@ -94,14 +94,6 @@ public:
     /// Placed by a label growth split (growth_splits()): at the level set to the last double, so
     /// never split again. Read by growth only. As 3D.
     bool m_growth_split_point = false;
-
-    /// EXPERIMENTAL_t_ops_sigma_layer (12-10): f, linear on each edge, 1 on Σ (the no-contact
-    /// sets), the layer f = 1/2. The repair sets 1 on Σ's vertices and 0 on the vertices its
-    /// embedding of Σ makes, and splits every edge with f > 1/2 at one end and f < 1/2 at the
-    /// other where f = 1/2. An edge split's new vertex has f at its point of the edge
-    /// (marching_split_edge_before()); a collapse's survivor keeps its own. The take adds no
-    /// point with f > 1/2 to S (s off Σ), so O stays in f <= 1/2.
-    double m_sigma_f = 0.;
 };
 
 
@@ -153,7 +145,7 @@ public: // mode for splitting in marching tets
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
         Optimization = 2, // the optimization phase; the shared engine places the vertex
-        TSplit = 3 // EXPERIMENTAL_t_ops_loop's t_split: at m_t_split's fraction from its end
+        TSplit = 3 // Growth's split: at m_t_split's fraction from its end
     };
 
 public:
@@ -1024,14 +1016,11 @@ public:
     /// The tags edge `e` carries itself: the curve group (on_curve) and its edge tags
     /// (edge_has_tag()), as edge_bounds_regions() reads them.
     CellTag edge_own_tags_held(const Tuple& e) const;
-    /// The tracked features (EXPERIMENTAL_t_ops_grow, 12-13; Growth2d): the ones simwild
-    /// tracks. A region = the faces of one tag set; an edge is tracked if it carries an edge tag or
-    /// its two sides differ (faces of unlike tag sets, or a face and the outside of the mesh), and
-    /// a curve = the tracked edges with the same sides and edge tags; a point = a vertex with a
-    /// point tag, with 1 or 3+ tracked edges, or with two tracked edges of different curves. Each
-    /// simplex lies in exactly one feature. Read from the tags with `skip` (the bands' output
-    /// tags) left out; numbered in the order met, named as the grow log prints them
-    /// (TrackedFeatures.hpp, shared with 3D).
+    /// The tracked feature of a simplex, for Growth, read from the tags with the output tags left
+    /// out. Each simplex lies in exactly one. A region: the triangles of one tag set. An edge is
+    /// tracked if it has an edge tag or its two sides differ; a curve: the tracked edges with the same
+    /// sides and edge tags. A point has a point tag, one, three or more, or two different tracked
+    /// edges at it. 3D's (TopoOffsetTetMesh), one dimension down.
     using TrackedFeatures = topological_offset::TrackedFeatures;
     int tracked_feature_f(TrackedFeatures& tf, size_t fid);
     int tracked_feature_e(TrackedFeatures& tf, size_t a, size_t b);
@@ -1737,9 +1726,8 @@ public:
         bool on_in_complex = false;
         /// The split edge's construction label, for its two halves (split_adjust_position()).
         int split_edge_label = 0;
-        /// The grow loop (EXPERIMENTAL_t_ops_grow) only: the EdgeExtra2d
-        /// of the split edge and of the parents' other edges, as the marching split snapshots
-        /// them (split_eattr, existing_eattr), for split_adjust_position() to restore.
+        /// Growth only: the EdgeExtra2d of the split edge and of the parents' other edges, for
+        /// split_adjust_position() to restore.
         std::map<simplex::Edge, EdgeExtra2d> edge_extra;
     };
     wmtk::threading::enumerable_thread_specific<OptSplitCache2d> m_opt_split_cache;
@@ -2227,13 +2215,6 @@ public:
      * union over every tracked surface). As in 3D.
      */
     void refresh_offset_membership(size_t vid);
-    /// After a face's label changed, main's rule for its edges and their ends (label_cleanup(), and
-    /// EXPERIMENTAL_t_ops_loop after each of its label changes): the edge's label; a region edge
-    /// keeps its class (held), an edge on the live front takes the offset class, an offset edge no
-    /// longer on it is released; the vertex's label, front membership (refresh_offset_membership())
-    /// and surface flag (vertex_has_tracked_edge()).
-    void refresh_edge_after_relabel(const Tuple& e);
-    void refresh_vertex_after_relabel(size_t v);
     /// perform_sanity_checks: how many vertices carry m_is_on_offset without a live offset edge,
     /// and how many are the other way round. Whole-mesh; zero is the invariant.
     std::pair<size_t, size_t> offset_membership_mismatches() const;
@@ -2281,7 +2262,7 @@ public:
     /// folds, and the ridge vertices with the largest field angle among their edges.
     /// `fold_vertices`, when given, receives every fold's vertex. 3D's count_folds(), whose
     /// folds are edges with two offset faces; as there, an offset edge on the domain boundary is
-    /// read only with `domain_boundary` (the growth loop, whose front goes on along it).
+    /// read only with `domain_boundary` (Growth, whose front goes on along it).
     struct FoldCount
     {
         size_t folds = 0, ridge_vertices = 0;
@@ -2632,9 +2613,6 @@ public:
     /// (band_amips_weight(), area_amips3()), in the smoother's form (CubedAMIPSEnergy2D). As in
     /// 3D.
     std::shared_ptr<polysolve::nonlinear::Problem> amips3_energy(size_t vid) const;
-    /// vid's ring as the shared smoother assembles it (smooth_vertex_2d()): per face 6 doubles,
-    /// vid first, the winding kept. Read by amips3_energy().
-    std::vector<std::array<double, 6>> ring_cells(size_t vid) const;
     /// ||grad F|| at front vertex vid along its move direction, F the objective
     /// smooth_vertex_under_energy() minimises at a front vertex. +inf if unmeasurable.
     double front_vertex_normal_gradient(size_t vid) const;
@@ -3356,62 +3334,36 @@ public:
     bool invariants(const std::vector<Tuple>& tris) override;
     //// overriden splits/invariants
 
-    /**
-     * EXPERIMENTAL_t_ops_grow (12-11, Growth2d): the growth loop of
-     * offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md (the current design; precondition
-     * (C), PRECONDITION_C.md). Each simplex is allowed or forbidden, by permission per tracked
-     * feature; the band O grows from the input complex I by takes at its front vertices, each
-     * reading the vertex's closed star. When the exit check fails (12-13), a remesh of the
-     * whole mesh runs between rounds (R3, in t_ops_grow()).
-     * Membership in O is per simplex: the vertex, edge and face labels (1 on I, 2 on the rest
-     * of O, 0 off O), which every split carries to the pieces of the simplex it splits. 2D,
-     * one Out entry, after construct_offset() without the march.
-     */
+    /// Growth: O, the claimed region, grows from the input to the level set and the mesh is remeshed
+    /// around it, in place of the march, label growth and the optimization (Growth2d.hpp). The labels
+    /// say what is in O: 1 on the input, 2 on the rest of O, 0 off O.
     void t_ops_grow();
     friend class Growth2d;
-    /// Set by the grow loop around its smoothing pass (R3d, Growth2d), false elsewhere. The
-    /// collapse hooks then keep the bookkeeping alone, and swap_edge_before() refuses a swap
-    /// between faces of different labels or tags (Optimize2d.cpp).
-    bool m_t_ops = false;
-    /// EXPERIMENTAL_t_ops_grow (Growth2d): set around its remeshing
-    /// operations, null elsewhere. invariants() asks it last, with the triangles the operation
-    /// made, on the mesh as the operation left it; false refuses the operation, which the engine
-    /// rolls back (connectivity and the attribute groups, labels included).
+    /// Growth's own rules on the engine's operations, set by Growth2d while it remeshes and null
+    /// otherwise. Each returns false to refuse; the engine then puts the mesh back.
+    /// Asked last by invariants(), with the triangles the operation made.
     std::function<bool(const std::vector<Tuple>&)> m_t_ops_grow_check;
-    /// EXPERIMENTAL_t_ops_grow (Growth2d): the grow loop's
-    /// own collapse rules on the engine's collapse (v1 removed onto v2), null elsewhere.
-    /// collapse_edge_before() asks the first (O's boundary and one-dimensional part at v1, the
-    /// level set) after the base's rules, and the second (O's link condition) last, after the
-    /// link condition with the curves. False
-    /// refuses; the loop counts its own refusals. As 3D's.
+    /// Asked by collapse_edge_before() for the collapse of v1 onto v2: the first after the base's
+    /// rules, the second (the link condition on O) last.
     std::function<bool(size_t, size_t)> m_t_ops_grow_collapse_vertex, m_t_ops_grow_collapse_last;
-    /// EXPERIMENTAL_t_ops_grow (Growth2d): the grow loop's own swap
-    /// rules on the engine's swap of t's edge, null elsewhere: asked first in swap_edge_before().
-    /// False refuses; the loop counts its own refusals. As 3D's (there with the ring's tets).
+    /// Asked first by swap_edge_before(), with the edge.
     std::function<bool(const Tuple&)> m_t_ops_grow_swap_hook;
-    /// EXPERIMENTAL_t_ops_grow, its smoothing pass (R3d, Growth2d):
-    /// set around the pass, null elsewhere. In place of the loop's face-label sides (t_ops_side()),
-    /// which do not see O's one- and zero-dimensional parts: how vertex vid moves (0 frozen,
-    /// 1 the engine's move), read by smooth_before() and smooth_after(); and whether position p keeps vid on its side of the
-    /// level set, read by smoothing_position_is_allowed().
+    /// Set while Growth smooths: whether vertex vid may move (0 no, 1 as the engine moves it).
     std::function<int(size_t)> m_t_ops_grow_smooth_role;
-    /// The grow loop's R3d: a role-1 move off the tracked curves whose full step the grow
-    /// check refuses tries x0 + 2^-k (y - x0), k < project_line_search_steps, each under the
-    /// engine's tests and the grow check (Optimize2d.cpp smooth_after()). The flag
-    /// m_t_ops_grow_checked says the check already passed on the mesh as it stands. As 3D's.
+    /// m_t_ops_grow_check has already accepted the mesh as it stands (smooth_after()).
     bool m_t_ops_grow_checked = false;
+    /// Whether vertex vid may move to position p (smoothing_position_is_allowed()).
     std::function<bool(size_t, const Vector2d&)> m_t_ops_grow_side_ok;
-    /// As 3D's.
+    /// Turns g, the direction toward the input at x, toward the forbidden set where that is nearer.
     std::function<void(const Vector2d&, Vector2d&)> m_t_ops_grow_toward_forbidden;
-    /// t_split's placement (EdgeSplitMode::TSplit): the new vertex at `from` + fraction (other end
-    /// - `from`), exactly; the split writes the new vertex's id to new_vertex.
+    /// The place of a split made by Growth (EdgeSplitMode::TSplit): at `fraction` of the edge from
+    /// its end `from`, exactly. new_vertex is the vertex the split made.
     struct TSplitPlacement
     {
         size_t from = 0;
         Rational fraction = Rational(0.5);
         size_t new_vertex = size_t(-1);
     };
-    /// Per thread.
     wmtk::threading::enumerable_thread_specific<TSplitPlacement> m_t_split;
 
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
@@ -3503,10 +3455,6 @@ public:
      * the given offset tag values in m_offset_params.offset_tag_value
      */
     void set_offset_tri_tags();
-    /// A band face's tags, from the face's own (`own`) and its entry's output tags (`output`):
-    /// the protected ones of `own` (Parameters::protected_kept()), `output`, `own`'s overlays, and
-    /// ambient iff no body tag. set_offset_tri_tags()'s rule.
-    CellTag band_face_tags(const CellTag& own, const CellTag& output) const;
     /// The edges the band covers (band triangles on both sides), not of the input complex: their
     /// edge tags and the curve group give way unless protected_tags keeps them. Run after
     /// set_offset_tri_tags() and by label growth after each flip pass. 3D's
@@ -3518,8 +3466,8 @@ public:
     void untrack_covered_boundaries();
     /// Whether held edge `e` still bounds two regions; 3D's face_bounds_regions(), one dimension
     /// down: on the curve group or with an edge tag, or its two triangles' regions differ -- a
-    /// triangle's regions its tags, a band triangle's its protected tags alone (in the loop,
-    /// m_t_ops, its tags as stored: the loop concatenates). The wall bounds none.
+    /// triangle's regions its tags, a band triangle's its protected tags alone. The wall bounds
+    /// none.
     bool edge_bounds_regions(const Tuple& e) const;
     /// Untracks the region edges among `edges` that no longer bound two regions
     /// (edge_bounds_regions()), the input complex's excepted, and refreshes their corners' flags;

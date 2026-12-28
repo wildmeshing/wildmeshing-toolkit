@@ -220,7 +220,7 @@ bool TopoOffsetTetMesh::is_edge_on_offset(const Tuple& loc)
 
 bool TopoOffsetTetMesh::vertex_is_on_surface(const size_t vid) const
 {
-    // The grow loop's length collapses: on a face of its substructure (m_t_ops_grow_sub_on).
+    // Growth's length collapses: on a face of its substructure.
     if (m_t_ops_grow_sub_on) return m_t_ops_grow_sub_on(vid);
     // On a tracked face: a region boundary or the offset surface. Not the domain wall, which is
     // no tracked face (the box rule holds it): the substructure queries walk the tracked faces
@@ -233,8 +233,7 @@ bool TopoOffsetTetMesh::vertex_is_on_surface(const size_t vid) const
 bool TopoOffsetTetMesh::face_is_on_surface(const size_t fid) const
 {
     // A face's id is its lowest cell's id times 4 plus its local index there
-    // (TetMesh::Tuple::fid()). The grow loop's length collapses (m_t_ops_grow_sub): its
-    // substructure. Else the stored flag.
+    // (TetMesh::Tuple::fid()). Growth's length collapses: its substructure. Else the stored flag.
     if (m_t_ops_grow_sub) {
         std::array<size_t, 3> f = get_face_vids(tuple_from_face(fid / 4, int(fid % 4)));
         std::sort(f.begin(), f.end());
@@ -871,7 +870,7 @@ bool TopoOffsetTetMesh::swap_capture_tag(const std::vector<size_t>& tids)
 
 bool TopoOffsetTetMesh::swap_before_interior(const std::vector<size_t>& tids)
 {
-    // The grow loop's own rules first (m_t_ops_grow_swap_hook); they count their refusals.
+    // Growth's own rules first.
     if (m_t_ops_grow_swap_hook && !m_t_ops_grow_swap_hook(tids, false)) return false;
     // m_face_extra and the edge label, as the base's face_attribute_tracker(); swap_after_cells()
     // assigns them.
@@ -921,10 +920,8 @@ bool TopoOffsetTetMesh::swap_before_surface(
     const size_t c,
     const size_t d)
 {
-    // The grow loop's own rules first (m_t_ops_grow_swap_hook); they count their refusals.
+    // Growth's own rules first.
     if (m_t_ops_grow_swap_hook && !m_t_ops_grow_swap_hook(tids, true)) return false;
-    // Under m_t_ops (the grow loop's smoothing pass) no flip of a tracked surface.
-    if (m_t_ops) return false;
     // m_face_extra and the edge label, as the base's face_attribute_tracker(); swap_after_cells()
     // assigns them.
     face_extra_capture(tids, m_face_extra_swap.local());
@@ -960,12 +957,11 @@ bool TopoOffsetTetMesh::swap_before_surface(
     if (m_face_attribute[fid_abc].m_surface_class != m_face_attribute[fid_abd].m_surface_class) {
         return swap_reject(SwapReject::app_class_mismatch);
     }
-    // "The other two triangles on their four vertices, which are in I exactly when the replaced
-    // ones are", and so for every tracked complex (main.tex, Implementation). In a 3-2 the two,
-    // (a,c,d) and (b,c,d), are faces of the cell (a,b,c,d) it removes. One on the domain wall has
-    // no cell beyond it, so it would leave the region of the removed cell, which the replaced
-    // triangles are in, and the engine would write the surface's marks over the wall's
-    // (m_is_bbox_fs), which is no tracked face. Refused.
+    // The other two triangles on the four vertices must be in a tracked complex exactly when the
+    // replaced ones are. In a 3-2 the two, (a,c,d) and (b,c,d), are faces of the cell (a,b,c,d) it
+    // removes. One on the domain wall has no cell beyond it, so it would leave the region of the
+    // removed cell, which the replaced triangles are in, and the engine would write the surface's
+    // marks over the wall's (m_is_bbox_fs), which is no tracked face. Refused.
     if (tids.size() == 3) {
         for (const size_t x : {a, b}) {
             const size_t fid = std::get<1>(tuple_from_face(std::array<size_t, 3>{{x, c, d}}));
@@ -1035,18 +1031,6 @@ bool TopoOffsetTetMesh::swap_before_surface(
     // band cells has only band sides, and every new cell takes one or the flip is refused.
     // TetWild's rules (m_op_rules): no sum rule, so no before-half and no record.
     if (tetwild_rules()) return true;
-    swap_energy_before_surface(tids);
-
-    // Non-offset surface flips are not refused categorically: the shared swap checks both new
-    // triangles with surface_triangle_is_outside(), which holds a held face to m_envelope, and
-    // that envelope is the geometric constraint. The class-match and same-boundary refusals above
-    // are the topology half. Placement accuracy is the
-    // smoothing passes' job and the energy rule's.
-    return true;
-}
-
-void TopoOffsetTetMesh::swap_energy_before_surface(const std::vector<size_t>& tids)
-{
     const bool band_cancels = band_term_cancels(tids);
     m_swap_energy_before.local() = tet_energy_sum(tids, !band_cancels);
     // What the 4-4 / 5-6 case search reads candidate cells' labels from; see SwapRecord. After
@@ -1063,6 +1047,13 @@ void TopoOffsetTetMesh::swap_energy_before_surface(const std::vector<size_t>& ti
             rec.old_piece.push_back(place_piece(rec.old_band.back().data(), 4));
         }
     }
+
+    // Non-offset surface flips are not refused categorically: the shared swap checks both new
+    // triangles with surface_triangle_is_outside(), which holds a held face to m_envelope, and
+    // that envelope is the geometric constraint. The class-match and same-boundary refusals above
+    // are the topology half. Placement accuracy is the
+    // smoothing passes' job and the energy rule's.
+    return true;
 }
 
 void TopoOffsetTetMesh::warn_if_offset_reaches_domain_boundary() const
@@ -1615,11 +1606,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
 
 bool TopoOffsetTetMesh::collapse_edge_after(const Tuple& t)
 {
-    // Under m_t_ops the stored state is kept as the engine keeps it: the bookkeeping alone, none
-    // of the rules here or the engine's; the engine's invariants() still refuses an inverted cell.
-    // The engine's split reads that state: it holds a tracked face's halves to the face's
-    // envelope, and the face's labels say which. As 2D's, which measured it.
-    if (m_t_ops) return TetOptimizerMesh::collapse_edge_bookkeeping_after(t);
     if (!TetOptimizerMesh::collapse_edge_after(t)) {
         return false;
     }
@@ -1642,7 +1628,6 @@ bool TopoOffsetTetMesh::collapse_edge_after(const Tuple& t)
 
 bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
 {
-    if (m_t_ops) return TetOptimizerMesh::collapse_edge_bookkeeping_before(t); // see ..._after()
     // The collapse length gate lives in the shared pass, which filters the candidate list against
     // collapsing_l2 scaled by the endpoints' sizing scalars.
     if (!TetOptimizerMesh::collapse_edge_before(t)) {
@@ -1650,15 +1635,10 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     }
     const auto& cc = collapse_cache.local();
     const size_t v1_id = cc.v1_id, v2_id = cc.v2_id;
-    // The component's rules, then the state its after-hooks read, here after every rule of the
-    // base and not in collapse_before_vertex(), which the base asks before its cheap rules (the
-    // length limit, no tet inverted, the quality gate): each rule only reads the mesh, and no
-    // rule reads the state, so the order changes no answer, only which guard counts a refusal.
-    // MEASURED (r10_prism, macOS sample, checkpoint 4 binary): asked first, the rules and state
-    // took 83% of R3b, and the base's cheap rules then refused 10.1M of about 24M tries. After
-    // the move (the 9 cases of SUBSET9, side by side, num_threads 0): out.msh identical, R3b
-    // summed 95.9 -> 32.4 s, wall summed 201 -> 140 s.
-    // The grow loop's own rules first (m_t_ops_grow_collapse_vertex); they count their refusals.
+    // The component's rules, then the state its after-hooks read. Here and not in
+    // collapse_before_vertex(), which the base asks before its cheap rules (the length limit, no
+    // tet inverted, the quality gate): each rule only reads the mesh, so the order changes no
+    // answer, and the cheap rules refuse most tries. Growth's own rules first.
     if (m_t_ops_grow_collapse_vertex && !m_t_ops_grow_collapse_vertex(v1_id, v2_id)) return false;
     const auto& VE = m_vertex_extra;
 
@@ -1709,7 +1689,7 @@ bool TopoOffsetTetMesh::collapse_edge_before(const Tuple& t)
     if (!substructure_link_condition(t)) {
         return collapse_reject(CollapseReject::app_substructure_link);
     }
-    // The grow loop's O link condition (m_t_ops_grow_collapse_last), last: the expensive check.
+    // Growth's link condition on O, last: the expensive check.
     if (m_t_ops_grow_collapse_last && !m_t_ops_grow_collapse_last(v1_id, v2_id)) return false;
     // The state, for the tries every rule passed: the region sides' excess at the two ends
     // (collapse_edge_after()), what collapse_after_vertex() reads (the merged faces, the edge
@@ -1924,10 +1904,8 @@ void TopoOffsetTetMesh::split_after_vertex(const size_t v_id, const bool is_edge
 
 bool TopoOffsetTetMesh::split_adjust_position(const size_t v_id, const std::vector<Tuple>& children)
 {
-    // The grow loop's remeshing (m_t_ops_grow_check is set around it alone): "A vertex that a
-    // split makes, in a gap cut, a cut or the remeshing, takes an index larger than that of every
-    // other vertex of the mesh" (main.tex, Implementation). Growth's own splits throw on the same
-    // test (split_mid(), split_cells()).
+    // Growth's remeshing (m_t_ops_grow_check is set around it alone): a new vertex takes the
+    // largest index of the mesh, as in Growth's own splits.
     if (m_t_ops_grow_check && v_id + 1 != vert_capacity())
         log_and_throw_error(
             "EXPERIMENTAL_t_ops_grow: a split of the remeshing gave its vertex the index {}, not "
@@ -2008,7 +1986,7 @@ bool TopoOffsetTetMesh::smooth_before(const Tuple& t)
         return false;
     }
 
-    // The grow loop's smoothing pass (m_t_ops_grow_smooth_role): its own roles. As 2D's.
+    // Growth's smoothing. As 2D's.
     m_t_ops_grow_checked = false; // smooth_after()'s flag
     if (m_t_ops_grow_smooth_role) return m_t_ops_grow_smooth_role(vid) != 0;
 
@@ -2087,14 +2065,11 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
     // held vertex's projected step on the max (smoothing_ring_energy()); the front held in its
     // envelope by smoothing_energy_envelope() like any held vertex.
     if (tetwild_rules()) {
-        // The grow loop's smoothing pass. As 2D's.
+        // Growth's smoothing. As 2D's.
         if (m_t_ops_grow_smooth_role) {
-            // 2D's tries (12-16 night). A vertex on a tracked surface or curve keeps the engine's
-            // single step (its tries would leave the input between the start and the projected
-            // point). MEASURED (n48, r2_sphere_convex_c and _d_in, every round from 4 on): each
-            // vertex of the tets above stop_energy that may move had its move accepted by the
-            // engine and refused by (C); offline, moving one of them to its ring's best place takes
-            // the worst tet from 251.7 to 49.8 (122.7 to 34.5, 107 to 20.7).
+            // A move that Growth's check refuses is tried again at half the distance, then a
+            // quarter, and so on. A vertex on a tracked surface or curve keeps the engine's single
+            // move: these tries would leave the surface.
             const auto& VA = m_vertex_attribute;
             const bool held =
                 VA[vid].m_is_on_surface || (m_track_feature_edges && vertex_has_tagged_edge(vid));
@@ -4698,31 +4673,12 @@ std::vector<TopoOffsetTetMesh::Tuple> TopoOffsetTetMesh::offset_surface_faces_li
 template <typename F>
 bool TopoOffsetTetMesh::for_each_live_offset_face_at(const size_t vid, F&& fn) const
 {
-    // The faces through vid from vid's own tet list (for_each_face_pair_at()). The verdict per
-    // face is face_is_offset_surface_live()'s: live when exactly one side is band and the other
-    // is not the input complex, or when a band tet's face is on the domain boundary.
-    return for_each_face_pair_at(
-        vid,
-        [&](const std::array<size_t, 3>& face, const size_t ta, const size_t tb) {
-            if (tb == size_t(-1)) {
-                // a band face on the domain boundary
-                return cell_is_offset_band(ta) && !band_face_on_in_complex(ta, size_t(-1), face) &&
-                       fn(face, ta);
-            }
-            const bool a = cell_is_offset_band(ta), b = cell_is_offset_band(tb);
-            return a != b && !cell_is_input_complex(a ? tb : ta) &&
-                   !band_face_on_in_complex(a ? ta : tb, a ? tb : ta, face) &&
-                   fn(face, a ? ta : tb);
-        });
-}
-
-template <typename F>
-bool TopoOffsetTetMesh::for_each_face_pair_at(const size_t vid, F&& fn) const
-{
     // Reads vid's own tet list and the tets in it, nothing else. Every face through vid is shared
     // by at most two tets, and both contain vid, so both are in vid's list: pairing the faces
     // within the list finds the tet across each one without looking up any other vertex's list.
-    // A face with one tet in the list is on the domain boundary.
+    // A face with one tet in the list is on the domain boundary. The verdict per face is
+    // face_is_offset_surface_live()'s: live when exactly one side is band and the other is not
+    // the input complex, or when a band tet's face is on the domain boundary.
     //
     // Why not try_tuple_from_face(): it reads the tet lists of the face's other two corners,
     // which for a vertex of a collapsed edge's link lie two steps from the edge. The collapse
@@ -4753,8 +4709,21 @@ bool TopoOffsetTetMesh::for_each_face_pair_at(const size_t vid, F&& fn) const
     for (size_t i = 0; i < sides.size();) {
         size_t j = i + 1;
         while (j < sides.size() && sides[j].face == sides[i].face) ++j;
-        if (fn(sides[i].face, sides[i].tid, j - i == 1 ? size_t(-1) : sides[i + 1].tid))
-            return true;
+        const size_t ta = sides[i].tid;
+        if (j - i == 1) {
+            // a band face on the domain boundary
+            if (cell_is_offset_band(ta) &&
+                !band_face_on_in_complex(ta, size_t(-1), sides[i].face) && fn(sides[i].face, ta))
+                return true;
+        } else {
+            const size_t tb = sides[i + 1].tid;
+            const bool a = cell_is_offset_band(ta), b = cell_is_offset_band(tb);
+            if (a != b && !cell_is_input_complex(a ? tb : ta) &&
+                !band_face_on_in_complex(a ? ta : tb, a ? tb : ta, sides[i].face) &&
+                fn(sides[i].face, a ? ta : tb)) {
+                return true;
+            }
+        }
         i = j;
     }
     return false;
@@ -4770,81 +4739,11 @@ bool TopoOffsetTetMesh::vertex_has_live_offset_face(const size_t vid) const
 
 void TopoOffsetTetMesh::refresh_offset_membership(const size_t vid)
 {
-    // The grow loop (EXPERIMENTAL_t_ops_grow) tracks no face as the offset surface, so no vertex
-    // is on it. Why: MEASURED (12-16 night, every case from round 1's R3b),
-    // the collapses' bookkeeping flagged O's front vertices near them; vertex_is_on_surface() then
-    // admits a vertex with no tracked face, and compute_vertex_order() throws on it ("Vertex must
-    // have incindent surface faces").
+    // Growth tracks no face as the offset surface, so no vertex is on it. With the flag set,
+    // vertex_is_on_surface() would admit a vertex on no tracked face, and compute_vertex_order()
+    // throws on one.
     m_vertex_extra[vid].m_is_on_offset =
         !m_offset_params.t_ops_grow && vertex_has_live_offset_face(vid);
-}
-
-void TopoOffsetTetMesh::refresh_face_after_relabel(const Tuple& f)
-{
-    // See the declaration. label_cleanup()'s, factored out for EXPERIMENTAL_t_ops_loop, which
-    // holds a region face as label growth does (a region face the band touches across an allowed
-    // contact stays held).
-    const size_t fid = f.fid(*this);
-    const auto any_band = [this](const std::vector<size_t>& tids) {
-        return std::any_of(tids.begin(), tids.end(), [this](const size_t s) {
-            return cell_is_offset_band(s);
-        });
-    };
-    std::vector<size_t> sides{f.tid(*this)};
-    if (const std::optional<Tuple> o = f.switch_tetrahedron(*this)) {
-        sides.push_back(o->tid(*this));
-    }
-    int& lf = m_face_extra[fid].label;
-    if (lf != 1) lf = any_band(sides) ? 2 : 0;
-    if (face_is_region(fid)) {
-        // held: keeps its class whether or not it is front now, as 2D (from 2026-11-20 until
-        // main's 61be724bd2 under label_growth or the loop only)
-    } else if (face_is_offset_surface_live(f)) {
-        m_face_attribute[fid].m_is_surface_fs = true;
-        m_face_attribute[fid].m_surface_class = OFFSET_SURFACE_CLASS;
-    } else if (m_face_attribute[fid].m_surface_class == OFFSET_SURFACE_CLASS) {
-        m_face_attribute[fid].m_is_surface_fs = false;
-        m_face_attribute[fid].m_surface_class = 0; // left at 0 off the surface
-        // And no labels, as SurfaceTagAttributes::reset() leaves an untracked face. A front face
-        // carries some only after a merge with a region face. Kept, a collapse merging this face
-        // into a held one would add them to that face's (SurfaceTagAttributes::merge()), holding
-        // it to their envelopes too, unchecked: a collapse checks only the faces through the
-        // vertex it removes, and the held face does not move.
-        m_face_attribute[fid].labels_mut().clear();
-    }
-}
-
-void TopoOffsetTetMesh::refresh_edge_after_relabel(const Tuple& e)
-{
-    // See the declaration. label_cleanup()'s, factored out for EXPERIMENTAL_t_ops_loop.
-    int& le = m_edge_attribute[e.eid(*this)].label;
-    if (le != 1) {
-        const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
-        const auto tids = get_incident_tids_for_edge(a, b);
-        le = std::any_of(
-                 tids.begin(),
-                 tids.end(),
-                 [this](const size_t s) { return cell_is_offset_band(s); })
-                 ? 2
-                 : 0;
-    }
-}
-
-void TopoOffsetTetMesh::refresh_vertex_after_relabel(const size_t v)
-{
-    // See the declaration. label_cleanup()'s, factored out for EXPERIMENTAL_t_ops_loop.
-    int& lv = m_vertex_extra[v].label;
-    if (lv != 1) {
-        const auto& tids = get_one_ring_tids_for_vertex(v);
-        lv = std::any_of(
-                 tids.begin(),
-                 tids.end(),
-                 [this](const size_t s) { return cell_is_offset_band(s); })
-                 ? 2
-                 : 0;
-    }
-    refresh_offset_membership(v);
-    m_vertex_attribute[v].m_is_on_surface = vertex_has_tracked_face(v);
 }
 
 bool TopoOffsetTetMesh::vertex_has_region_face(const size_t vid) const
@@ -5272,9 +5171,7 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
                 const double amips3 = get_quality(tets[k]);
                 amips_k[k] = amips3 >= MAX_ENERGY ? MAX_ENERGY
                                                   : band_amips_weight() * vol_amips3(vids, amips3);
-                // The loop (m_t_ops) has no band term, its frames included, unless asked (Uday
-                // 12-09): its line's band column is NaN.
-                if (m_t_ops || !cell_is_offset_band(tid)) continue;
+                if (!cell_is_offset_band(tid)) continue;
                 vol_k[k] = band_cell_term(vids);
                 has_band[k] = 1;
             }
@@ -5285,7 +5182,6 @@ void TopoOffsetTetMesh::write_debug_frame(const std::string& label)
             if (has_band[k]) vol += vol_k[k];
         }
         std::ofstream f(m_offset_params.output_path + "_energy.txt", std::ios::app);
-        if (m_t_ops) vol = std::numeric_limits<double>::quiet_NaN();
         if (f) f << fmt::format("{:05d}\t{}\t{:.17g}\t{:.17g}\n", idx, label, vol, amips);
     }
     const std::string base = m_offset_params.output_path + fmt::format("_{:05d}", idx);
@@ -7196,8 +7092,12 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
     // collapse raise it, and cleared for one whose last tracked face the flip untracks. The
     // engine decides from the flag, so it must be exact: its collapse keeps a flagged vertex on
     // the surface. Until 2026-11-17 it was never cleared; 2D's twin measured what that left (see
-    // TopoOffsetTriMesh::label_cleanup()). See refresh_face_after_relabel(),
-    // refresh_edge_after_relabel() and refresh_vertex_after_relabel().
+    // TopoOffsetTriMesh::label_cleanup()).
+    const auto any_band = [this](const std::vector<size_t>& tids) {
+        return std::any_of(tids.begin(), tids.end(), [this](const size_t s) {
+            return cell_is_offset_band(s);
+        });
+    };
     // A group of cells (one cell, a slide's group or a retreating star, LabelChangeSlides.hpp,
     // LabelChangeBall.hpp) takes the other label together: all labels and tags are set first,
     // then the faces, edges and corners are re-derived, so a face between two cells of the group
@@ -7246,10 +7146,44 @@ size_t TopoOffsetTetMesh::label_cleanup(const std::string& where, const FlipSide
                     }
                     ++n_single_held;
                 }
-                refresh_face_after_relabel(f);
+                std::vector<size_t> sides{tid};
+                if (const std::optional<Tuple> o = f.switch_tetrahedron(*this)) {
+                    sides.push_back(o->tid(*this));
+                }
+                int& lf = m_face_extra[fid].label;
+                if (lf != 1) lf = any_band(sides) ? 2 : 0;
+                if (face_is_region(fid)) {
+                    // held: keeps its class whether or not it is front now, as 2D (from
+                    // 2026-11-20 until this change under label_growth only)
+                } else if (face_is_offset_surface_live(f)) {
+                    m_face_attribute[fid].m_is_surface_fs = true;
+                    m_face_attribute[fid].m_surface_class = OFFSET_SURFACE_CLASS;
+                } else if (m_face_attribute[fid].m_surface_class == OFFSET_SURFACE_CLASS) {
+                    m_face_attribute[fid].m_is_surface_fs = false;
+                    m_face_attribute[fid].m_surface_class = 0; // left at 0 off the surface
+                    // And no labels, as SurfaceTagAttributes::reset() leaves an untracked face.
+                    // A front face carries some only after a merge with a region face. Kept, a
+                    // collapse merging this face into a held one would add them to that face's
+                    // (SurfaceTagAttributes::merge()), holding it to their envelopes too,
+                    // unchecked: a collapse checks only the faces through the vertex it removes,
+                    // and the held face does not move.
+                    m_face_attribute[fid].labels_mut().clear();
+                }
             }
-            for (int j = 0; j < 6; ++j) refresh_edge_after_relabel(tuple_from_edge(tid, j));
-            for (const size_t v : oriented_tet_vids(tid)) refresh_vertex_after_relabel(v);
+            for (int j = 0; j < 6; ++j) {
+                const Tuple e = tuple_from_edge(tid, j);
+                int& le = m_edge_attribute[e.eid(*this)].label;
+                if (le != 1) {
+                    const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+                    le = any_band(get_incident_tids_for_edge(a, b)) ? 2 : 0;
+                }
+            }
+            for (const size_t v : oriented_tet_vids(tid)) {
+                int& lv = m_vertex_extra[v].label;
+                if (lv != 1) lv = any_band(get_one_ring_tids_for_vertex(v)) ? 2 : 0;
+                refresh_offset_membership(v);
+                m_vertex_attribute[v].m_is_on_surface = vertex_has_tracked_face(v);
+            }
         }
     };
 

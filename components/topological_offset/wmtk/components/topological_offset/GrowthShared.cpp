@@ -1,5 +1,6 @@
 #include "GrowthShared.hpp"
 
+#include <wmtk/utils/VectorUtils.h>
 #include <paraviewo/VTUWriter.hpp>
 #include <wmtk/utils/Logger.hpp>
 
@@ -14,9 +15,8 @@ std::set<int64_t> read_output_tags(
     std::set<int64_t> out_ids;
     for (const std::string& name : p.offsets[0].output_tags) {
         const auto it = tag_name_to_id.find(name);
-        if (it == tag_name_to_id.end()) {
+        if (it == tag_name_to_id.end())
             log_and_throw_error("EXPERIMENTAL_t_ops_grow: output tag {} is not a tag", name);
-        }
         out_ids.insert(it->second);
     }
     return out_ids;
@@ -31,43 +31,51 @@ void read_allow_contact(
 {
     std::string unread;
     for (const auto& [n1, n2, type] : p.t_ops_allow_contact) {
-        const auto i1 = tag_name_to_id.find(n1);
-        if (i1 == tag_name_to_id.end()) {
+        const auto i1 = tag_name_to_id.find(n1), i2 = tag_name_to_id.find(n2);
+        if (i1 == tag_name_to_id.end())
             log_and_throw_error("EXPERIMENTAL_t_ops_allow_contact: unknown tag {}", n1);
-        }
+        const bool output = out_ids.count(i1->second) > 0;
         if (type == "forbid") {
-            if (out_ids.count(i1->second)) forbid_names.insert(n2);
+            if (output) forbid_names.insert(n2);
             continue;
         }
-        // O may touch itself iff an entry pairs its output tags (a pair (x, x): x's boundary may
-        // touch itself): two parts of O merge.
-        const auto i2 = tag_name_to_id.find(n2);
-        bool read = false;
-        if (i2 != tag_name_to_id.end()) {
-            // The pair (output tag, selection) that EXPERIMENTAL_t_ops_no_march adds says only that
-            // I is in O from the start, also when the output tag is the selection itself; it does
-            // not let O touch itself. Self-contact only when asked: a self pair written in the
-            // config ("through" unless typed) still counts.
-            if (type == "weld" && out_ids.count(i1->second) && n2 == p.offsets[0].selection) {
-                read = true;
-            } else {
-                if (out_ids.count(i1->second) && out_ids.count(i2->second)) {
-                    self_touch = true;
-                    read = true;
-                }
-                // The pair (output tag, selection) that EXPERIMENTAL_t_ops_no_march adds itself
-                // (Parameters.h): I is in O from the start, nothing to read.
-                read = read || (out_ids.count(i1->second) && n2 == p.offsets[0].selection);
-            }
-        }
-        if (!read) unread += fmt::format(" [{}, {}, {}]", n1, n2, type);
+        const bool both = output && i2 != tag_name_to_id.end() && out_ids.count(i2->second) > 0;
+        // The pair (output tag, input tag) that EXPERIMENTAL_t_ops_no_march adds, as "weld", says
+        // only that I is in O from the start, also if the output tag is the input's.
+        const bool input = output && i2 != tag_name_to_id.end() && n2 == p.offsets[0].selection;
+        if (both && !(input && type == "weld")) self_touch = true;
+        if (!both && !input) unread += fmt::format(" [{}, {}, {}]", n1, n2, type);
     }
-    if (!unread.empty()) {
+    if (!unread.empty())
         logger().warn(
-            "\t[grow] entries not read (everything is allowed unless an entry [band, feature, "
-            "\"forbid\"] forbids it; [band, band] lets the band touch itself):{}",
+            "\t[grow] entries not read (everything is allowed unless an entry [output tag, "
+            "feature, \"forbid\"] forbids it; [output tag, output tag] lets the offset touch "
+            "itself):{}",
             unread);
+}
+
+std::set<std::string> names_in_selection(const std::string& selection)
+{
+    std::set<std::string> names;
+    for (size_t i = 0, j; i <= selection.size(); i = j + 3) {
+        j = std::min(selection.find(" ; ", i), selection.size());
+        names.insert(selection.substr(i, j - i));
     }
+    return names;
+}
+
+void check_feature_names(
+    const std::string& key,
+    const TrackedFeatures& tf,
+    const std::set<std::string>& names)
+{
+    for (const std::string& name : names)
+        if (!vector_contains(tf.names, name))
+            log_and_throw_error(
+                "{}: no tracked feature is named '{}'; the features: {}",
+                key,
+                name,
+                fmt::join(tf.names, " ; "));
 }
 
 void write_growth_frame(

@@ -34,9 +34,8 @@ struct Parameters : public wmtk::OptimizerParameters
         /// the mesh's tags (topological_offset.cpp), which exist only once the mesh is read.
         std::string selection;
         ExpressionPtr expression;
-        /// EXPERIMENTAL_t_ops_grow, 2D (12-13): the selection names a tracked feature
-        /// ("region ...", "curve ...", "point ...", as the grow log names them), not a tag
-        /// expression; I is that feature and its faces (TopoOffsetTriMesh::label_input_complex()).
+        /// Under Growth: the selection names tracked features ("region ...", "surface ...", "curve
+        /// ...", "point ...", joined by " ; "), not a tag expression (label_input_complex()).
         bool feature_selection = false;
         /// The side of the selection's boundary the band grows on (the spec's `direction`): away
         /// from its cells, into them, or both.
@@ -125,41 +124,21 @@ struct Parameters : public wmtk::OptimizerParameters
     /// (TopoOffsetTriMesh / TopoOffsetTetMesh::label_growth()). With optimize_offset false the
     /// grown band is the result. On by default since 2026-11-25 (Uday).
     bool label_growth = true;
-    /// EXPERIMENTAL_t_ops_loop (see the spec, 2026-12-06): with t_ops_grow, the growth loop
-    /// (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_grow()) in place of the march, label growth
-    /// and the optimization. One Out entry.
-    bool t_ops_loop = false;
-    /// EXPERIMENTAL_t_ops_allow_contact (see the spec, v0.2): tag-name pairs whose boundaries may
-    /// touch under t_ops_loop, each with its
-    /// contact type (12-10), "through" or "weld", which the vertex take
-    /// (EXPERIMENTAL_t_ops_vertex_take) and the 2D growth loop (EXPERIMENTAL_t_ops_grow) read;
-    /// "through" where the entry names none.
-    std::vector<std::array<std::string, 3>> t_ops_allow_contact;
-    /// EXPERIMENTAL_t_ops_vertex_take (see the spec, 12-10): the growth step's takes are made
-    /// per front vertex, each taking all or part of its star off S in one decision
-    /// (offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md). Only the t_ops_no_march check
-    /// below reads it.
-    bool t_ops_vertex_take = false;
-    /// EXPERIMENTAL_t_ops_no_march (see the spec, 12-10): no march; O starts empty on the input's
-    /// boundary and the loop's takes grow it (construct_offset(); 3D not run yet, 12-10). It
-    /// adds a weld pair (output tag, selection) to t_ops_allow_contact for every entry.
-    bool t_ops_no_march = false;
-    /// EXPERIMENTAL_t_ops_grow (see the spec): the growth loop of vertex_take/DESIGN.md (D and D'
-    /// relative to the take at s, 12-12)
-    /// (TopoOffsetTriMesh::t_ops_grow(); needs t_ops_no_march; entries with the same output tags
-    /// are one band, other output tags not read yet). 3D (TopoOffsetTetMesh::t_ops_grow()) runs
-    /// the same loop one dimension up.
+    /// Growth (EXPERIMENTAL_t_ops_grow, see the spec) in place of the march, label growth and the
+    /// optimization. init() refuses a run that sets t_ops_grow, t_ops_loop or t_ops_no_march and
+    /// not the others.
     bool t_ops_grow = false;
-    /// EXPERIMENTAL_t_ops_growth_termination_len (with t_ops_grow; Uday 12-13: "separate the
-    /// termination l_k from that [the trace tolerance] ... keep explicit"): l_k, an absolute
-    /// length, the same for every band; a simplex breaking (C) with diameter below it is left.
-    /// Required (> 0) with t_ops_grow; before 12-13 l_k was sphere_trace_target_rel_tol x delta_k.
+    bool t_ops_loop = false;
+    /// Pairs of names, each with its type: what Growth may touch (EXPERIMENTAL_t_ops_allow_contact,
+    /// see the spec).
+    std::vector<std::array<std::string, 3>> t_ops_allow_contact;
+    bool t_ops_vertex_take = false;
+    bool t_ops_no_march = false;
+    /// The smallest target length of Growth, absolute, > 0: nothing below it is refined.
     double t_ops_growth_termination_len = 0;
-    /// EXPERIMENTAL_t_ops_grow_tau, _max_tol, _tau_prime (with t_ops_grow): tau, max_tol and tau'
-    /// of main.tex (sec:offset), absolute lengths fixed for the run, each the rational number its
-    /// double stores. "let delta, tau, max_tol, the envelope width env, the guard l and the
-    /// constant tau' of the cut rules be rational"; "max_tol > tau"; "0 < tau' < min(tau, max_tol
-    /// - tau)"; "0 <= env < delta - tau". init() refuses the run otherwise, deciding exactly.
+    /// The tolerances of Growth, absolute: tau at the front vertices, max_tol on the front between
+    /// them, tau_prime of the cuts. init() refuses the run unless max_tol > tau and 0 < tau_prime <
+    /// min(tau, max_tol - tau), decided exactly.
     double t_ops_grow_tau = 0;
     double t_ops_grow_max_tol = 0;
     double t_ops_grow_tau_prime = 0;
@@ -363,10 +342,7 @@ struct Parameters : public wmtk::OptimizerParameters
     /// front_conv^2 area(f) / (2 delta), i.e. the mean over f of (d - delta)^2 cos(theta) exceeds
     /// front_conv^2 (theta between the face's normal, out of the band, and grad d; signed), by the
     /// 3-edge-midpoint rule. See the spec doc.
-    /// The growth loop (t_ops_grow) reads "vertex", "edge" and "face" instead, the tested points of
-    /// its exit test: the front vertices, and optionally the midpoints of the front edges or the
-    /// centroids of the front faces (TopoOffsetTetMesh::t_ops_grow() and 2D's); "edge" and "face"
-    /// are its values only, and a growth config must set the key.
+    /// Growth wants "vertex", "edge" or "face" and does not read which.
     std::string settle_mark = "vertex_edge";
     /// What the exit test settle_mark applies holds within front_conv, for the log lines that name
     /// it. `element`: "face" (3D) or "chord" (2D). "vertex_edge"'s edge marks refine only.
@@ -466,8 +442,7 @@ struct Parameters : public wmtk::OptimizerParameters
                     "optionally, a contact type");
             }
             const std::string type = pair.size() == 3 ? pair[2].get<std::string>() : "through";
-            // "forbid" (12-13, EXPERIMENTAL_t_ops_grow): [output tag, tracked feature name,
-            // "forbid"]; Growth2d reads it.
+            // "forbid": [output tag, tracked feature name, "forbid"], read by Growth.
             if (type != "through" && type != "weld" && type != "forbid") {
                 log_and_throw_error(
                     "EXPERIMENTAL_t_ops_allow_contact: contact type '{}' is not 'through', "
@@ -482,11 +457,10 @@ struct Parameters : public wmtk::OptimizerParameters
         if (t_ops_no_march && !(t_ops_loop && t_ops_vertex_take)) {
             log_and_throw_error(
                 "EXPERIMENTAL_t_ops_no_march needs EXPERIMENTAL_t_ops_loop and "
-                "EXPERIMENTAL_t_ops_vertex_take: without the march only the takes grow O");
+                "EXPERIMENTAL_t_ops_vertex_take");
         }
-        // O and I (the selection, where O starts) are welded (Uday 12-10): every output tag of an
-        // entry gets a weld pair with its selection unless the config pairs them itself. Without
-        // it I's boundary is a no-contact set and no take can start (gap2d, 12-10: nothing grew).
+        // The offset starts on its selection, so every output tag may touch it: a "weld" pair for
+        // each that the config does not list itself.
         if (t_ops_no_march) {
             for (const Offset& entry : offsets) {
                 for (const std::string& tag : entry.output_tags) {
@@ -508,9 +482,7 @@ struct Parameters : public wmtk::OptimizerParameters
             log_and_throw_error("EXPERIMENTAL_t_ops_grow needs EXPERIMENTAL_t_ops_no_march");
         }
         if (t_ops_loop && !t_ops_grow) {
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_loop needs EXPERIMENTAL_t_ops_grow: the old offset loop "
-                "(t_ops_loop()) was removed");
+            log_and_throw_error("EXPERIMENTAL_t_ops_loop needs EXPERIMENTAL_t_ops_grow");
         }
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
@@ -557,11 +529,9 @@ struct Parameters : public wmtk::OptimizerParameters
                 "\"face\", not \"{}\"",
                 settle_mark);
         }
-        // The offset loop reads neither (its tests would take them for "max").
+        // The offset loop knows neither.
         if ((settle_mark == "edge" || settle_mark == "face") && !t_ops_grow) {
-            log_and_throw_error(
-                "settle_mark \"{}\" is a growth-loop value (EXPERIMENTAL_t_ops_grow)",
-                settle_mark);
+            log_and_throw_error("settle_mark \"{}\" needs EXPERIMENTAL_t_ops_grow", settle_mark);
         }
         output_path = json_params["output"];
         save_vtu = json_params["save_vtu"];
@@ -701,12 +671,9 @@ struct Parameters : public wmtk::OptimizerParameters
             envelope_size = envelope_size_rel * diag_l;
         }
 
-        // The parameters of the growth loop, rational (main.tex, sec:offset): every double is the
-        // rational number it stores, and the conditions are decided on those numbers exactly.
-        // "max_tol > tau", "0 < tau' < min(tau, max_tol - tau)", "0 <= env < delta - tau" (env:
-        // the largest half-width that holds a tracked complex, envelope_size, resolved above, or
-        // its multiple for the curves and points; delta: each entry's target_distance) and the
-        // guard l > 0.
+        // The parameters of Growth, decided exactly: every double is the rational number it stores.
+        // env, the largest distance a tracked surface, curve or point may move, must stay below
+        // target_distance - tau.
         if (t_ops_grow) {
             if (settle_mark != "vertex" && settle_mark != "edge" && settle_mark != "face")
                 log_and_throw_error(

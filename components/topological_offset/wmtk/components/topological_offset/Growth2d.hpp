@@ -1,15 +1,16 @@
+// The 3D twin is Growth3d.hpp, whose class comment describes the method.
 #pragma once
 
 #include "GrowthShared.hpp"
 #include "TOpsGrowExact.hpp"
 #include "TopoOffsetTriMesh.h"
-#include "TrackedFeatures.hpp"
 
 #include <array>
 #include <deque>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -18,40 +19,14 @@
 
 namespace wmtk::components::topological_offset {
 
-// The growth loop of the topological offset on a triangle mesh (EXPERIMENTAL_t_ops_grow): the
-// claimed region O grows from the input I to the level set f = delta of f, the exact distance to
-// I, and the mesh is remeshed around it. O is kept in the vertex, edge and face labels (1 on I, 2
-// on the rest of O, 0 off O); the split hooks carry labels and tags to the pieces.
-//
-// The method is Growth3d's one dimension down; its class comment gives each rule and why. Here
-// only edges are cut (the root, rise and dip rules), a fold is at a vertex, and the link of a
-// vertex is a circle.
-//
-// Terms, in both dimensions. St(s): the simplices that contain s; Cl St(s): those and their
-// faces; Cl St_O(s): the simplices of O that contain s, and their faces. Forbidden or allowed:
-// per simplex, by its tracked feature. D(s), D'(s): the largest subcomplexes of allowed and of
-// forbidden simplices in Cl St(s). A simplex breaks (C), the pre-condition, if it is an allowed
-// simplex of St(s) with a forbidden face; one smaller than l (its longest edge) need not satisfy
-// it. A front vertex: a vertex of O with a simplex off O in its star.
-//
-// run() sets up and then, per round:
-//  - grow(): the offset growth operations (take()) at front vertices, by two queues, Q1 (the
-//    operation where the pre-condition holds) and Q2 (a gap cut first). Until a pass from I is
-//    kept, a round starts from I: the start cut, then the pass, undone if it leaves a vertex of
-//    the mesh it started from off the level set, or a fold (at most 12 times). After that, each
-//    operation at a front vertex off the level set is a trial (trials()), then each max_tol cut
-//    left (max_tol_cuts()), kept or undone by Growth3d's rules.
-//  - exit_test(), on the state after growth: no gap cut is due at a front vertex off the level
-//    set, and no triangle's AMIPS is above stop_energy; refine_sizing() halves the sizing where
-//    the front is off, floored at l. The run stops only if every such place is at the floor and
-//    no pass from I was undone; then the remeshing is skipped and this state is the output.
-//  - remesh(): the engine's split, collapse, swap and smoothing passes, with the loop's rules on
-//    O, I, the level set, folds and the front envelope as hooks.
-//
-// The outside of the domain is forbidden: O may lie on dOmega (the edges in one triangle), not
-// cross it. A vertex or an edge of O on dOmega is on the front whatever its star, and the link of
-// a vertex of dOmega is closed to a circle by two edges outside; no other rule
-// reads the outside.
+/// The growth loop of the topological offset on a triangle mesh (EXPERIMENTAL_t_ops_grow): the
+/// claimed region O grows from the input I to the level set f = delta, f the exact distance to I, and
+/// the mesh is remeshed around it. The method and the terms are Growth3d's, one dimension down:
+/// - a cell is a triangle, and the front is made of edges; only edges are cut;
+/// - a fold is at a vertex of the front, between its two front edges;
+/// - the link of a vertex is a circle, so O's link there is an arc, the circle or empty; a set of
+///   simplices off O is a graph or a surface, and Euler's formula decides what takes homology in 3D;
+/// - points are lifted to the plane z = 0 where the exact tests read them.
 class Growth2d
 {
 public:
@@ -64,72 +39,61 @@ private:
     using OpRules = TopoOffsetTriMesh::OpRules;
     using FoldTest = TopoOffsetTriMesh::FoldTest;
     using VertexAttributes = TopoOffsetTriMesh::VertexAttributes;
-    using EdgeAttributes = TopoOffsetTriMesh::EdgeAttributes;
-    using FaceAttributes = TopoOffsetTriMesh::FaceAttributes;
 
-
-    // The mesh's edges, each by its sorted vertices.
+    /// An edge and a triangle by their sorted vertices.
     using E2 = std::array<size_t, 2>;
-    struct VtxF
+    using F3 = std::array<size_t, 3>;
+
+    /// What is kept of a vertex, read at the position p.
+    struct VertexF
     {
-        size_t id = 0; // 0: not read
+        size_t id = 0; // new for every vertex and position; 0: not read
         bool in_d = false; // the position is the doubles pd
         Vector2d pd;
-        Vector2r p;
-        Rational f2;
+        Vector3r p;
+        Rational f2; // f^2, exact
         grow_exact::Side side = grow_exact::Side::OnLevelSet;
         bool contact = false; // of I and on the forbidden set, where the tags allow it
     };
-    // The pre-condition. Purity: every simplex of O is a face of a triangle of O, so an operation
-    // claims triangles with their faces, and a give-up also removes what of label 2 no triangle of
-    // O then holds. The manifold rule: after the operation Lk_O(s) is one arc or the whole link.
+    /// Changed labels, over those of the mesh: O as an operation would leave it.
     struct LabelState
     {
-        std::set<size_t> f_off, f_on, v_off, v_on;
-        std::set<E2> e_off, e_on;
+        std::map<size_t, int> f;
+        std::map<E2, int> e;
+        std::map<size_t, int> v;
     };
-    // The cut rules, on edges: root (an inside and a beyond end: cut at a point with |f - delta| <=
-    // tau'), rise (no beyond end, a point with f >= delta + max_tol: cut there), dip (no inside
-    // end, a point with f <= delta - max_tol: cut there; rise wins over dip). Exact, closed tests
-    // (>=: else a fair order need not end), the point rational, then rounded (split_mid()).
-    // edge_rule(): the rule at edge e, 0 if none, and its cut, kept with the ends' ids.
-    struct EdgeRule
+    struct PreConditionResult
     {
-        int rule = 0;
-        grow_exact::Cut cut; // t from the edge's first end
-        bool contact = false; // the root cut of an edge from a contact, as 3D's
+        bool holds = false;
+        LabelState after;
     };
-    struct EdgeRuleMemo
+    /// The rise, dip and root cut of an edge from its first vertex, read when first asked, for the
+    /// ends' ids `at`.
+    using OptionalCut = std::optional<grow_exact::Cut>;
+    struct EdgeCuts
     {
         std::array<size_t, 2> at{};
-        EdgeRule t;
+        std::array<std::optional<OptionalCut>, 3> cut;
     };
-    // Whether a rule applies to an edge of triangle f, kept with its vertex ids (vf()). cut_star()
-    // lists only the edges of such triangles, so every pass lists the same edges.
-    struct CellCutMemo
+    /// Whether a rule applies to an edge of a triangle.
+    struct CellCut
     {
         std::array<size_t, 3> at{};
         bool cut = false;
     };
-    // The take at front vertex s, reading and changing only Cl St(s): TAKE_NO_SPLIT (from Q1):
-    // nothing if the pre-condition fails; TAKE_RESTORED (from Q2): the gap cut first, no operation
-    // if it still fails; TAKE_CHECK: nothing happens, whether it fails; TAKE_GAP: the gap cut
-    // alone, if one is due, whether it was made. claimed_vs is empty after an operation
-    // that changed no label.
-    enum TakeMode { TAKE_NO_SPLIT, TAKE_RESTORED, TAKE_CHECK, TAKE_GAP };
-    using FrontSeg = std::array<Vector2d, 2>;
-    // The front after the round's Growth, for the log: its vertices, those off the level set, and
-    // its edges past max_tol.
-    struct FrontCounts
+    /// The simplices of St(s) that fail the pre-condition, and the edges their gap cut splits at
+    /// the midpoint: (s, w) and `opposite`.
+    struct GapCut
     {
-        size_t vertices = 0, off = 0, past = 0;
+        size_t n = 0;
+        std::set<size_t> w;
+        std::set<E2> opposite;
     };
-    using Queue = std::set<Key, QueueOrder>;
-    // The mesh and O as they were before the cut on trial (trial_begin()).
-    struct TrialCopy
+    /// The mesh and O before the trial under way.
+    struct MeshCopy
     {
         std::vector<TriMesh::VertexConnectivity> v;
-        std::vector<TriMesh::TriangleConnectivity> t;
+        std::vector<TriMesh::TriangleConnectivity> f;
         std::decay_t<decltype(TopoOffsetTriMesh::m_vertex_attribute.m_attributes)> va;
         std::decay_t<decltype(TopoOffsetTriMesh::m_vertex_extra.m_attributes)> vx;
         std::decay_t<decltype(TopoOffsetTriMesh::m_edge_attribute.m_attributes)> ea;
@@ -137,285 +101,375 @@ private:
         std::decay_t<decltype(TopoOffsetTriMesh::m_face_attribute.m_attributes)> fa;
         std::decay_t<decltype(TopoOffsetTriMesh::m_face_extra.m_attributes)> fx;
     };
-    // The mesh's connectivity, private to TriMesh (GrowthTrial2d.cpp, by an explicit
-    // instantiation).
+    /// The trial under way.
+    struct Trial
+    {
+        bool on = false; // growth takes the trial's own vertices only
+        long vertex = -1; // the front vertex it is for, -1 for a max_tol cut
+        double vertex_off = 0; // |f - delta| there before
+        double past = 0; // how far past max_tol the edge cut was
+        bool takes_all = false; // it takes the other front vertices off the level set too
+        std::set<size_t> took; // the front vertices off the level set it took
+        std::set<size_t> zone; // the vertices of the triangles at what is cut
+        std::set<size_t> changed; // the vertices whose stars it may have changed
+        std::vector<size_t> left_off; // the vertices it leaves off the level set
+        size_t first_vertex = 0, first_cell = 0; // the ids from there on are its own
+    };
+    /// The front after the round's growth, for the log, and whether its sizing can still be refined.
+    struct FrontCounts
+    {
+        size_t vertices = 0, off = 0, past = 0;
+        bool refined = false;
+    };
+    using Queue = std::set<Key, QueueOrder>;
+
+    using FrontSeg = std::array<Vector2d, 2>;
+
+    // ---- Growth2d.cpp, the loop
+
+    /// Adds the level set of the forbidden set W, at distance l from it, to f. W: the forbidden
+    /// simplices of the allowed triangles, the only place where O can meet it.
+    void add_forbidden_level_set();
+    /// O = I: label 1 on every labelled simplex.
+    void label_input();
+    /// Gives the edges of I that no envelope of the engine keeps near I one more label, whose
+    /// envelope is around them.
+    void add_input_envelope();
+    /// Throws where the rules are not stated: a vertex of I_{<k} on the boundary of the domain.
+    void check_input();
+    /// Starts the sizing field at every vertex at the scalar with which its longest edge is just
+    /// not split, so the remeshing refines only where the front asks for it.
+    void init_sizing();
+    /// The round's growth.
+    void grow();
+    Key key(size_t v);
+    /// Keeps s and Lk(s) for after_operation().
+    void note_star(size_t s);
+    /// After an operation at s that changed the mesh or O (`relabelled`): queues the front vertices
+    /// of the stars around it.
+    void after_operation(size_t s, bool relabelled);
+    /// Whether growth takes the front vertex s: only if it is off the level set or a front simplex
+    /// at it is past max_tol, and only a vertex of the trial's while one is under way.
+    bool may_take(size_t s);
+    /// The operations at the vertices of queue 1; those that fail the pre-condition go to queue 2.
+    void drain_q1();
+    /// Both queues until they are empty: a vertex of queue 2, after its gap cut, only while queue 1
+    /// is empty, so a gap is cut only where no front vertex can claim.
+    void swp_passes();
+    /// The pass from I, undone if it leaves a vertex off the level set or a fold.
+    void first_pass();
+    /// The triangle that holds x, by its smallest barycentric coordinate, and x's coordinates there.
+    std::pair<F3, Vector3d> triangle_at(const Vector2d& x);
+
+    /// The mesh's connectivity, private to TriMesh.
     SlotPool<TriMesh::VertexConnectivity>& vertex_connectivity();
     SlotPool<TriMesh::TriangleConnectivity>& cell_connectivity();
-
-
-    // Growth2d.cpp
-    const Vector2d& P(const size_t v);
-    double dist(const size_t v);
-    grow_exact::InputComplex input_complex();
-    double dist_at(const Vector2d& x);
-    const VtxF& vf(const size_t v);
-    bool beyond(const size_t v);
-    size_t eid_of(const size_t a, const size_t b);
-    std::vector<E2> all_edges();
-    std::vector<size_t> all_fids();
-    bool fixed_input_vertex(const size_t v);
-    bool inO_v(const size_t v);
-    bool inO_e(const size_t a, const size_t b);
-    bool inO_f(const size_t fid);
-    bool on_front(const size_t v);
-    void grow();
-    Key key(const size_t v);
-    void note_pre(const size_t s);
-    void after_take(const size_t s);
-    bool may_take(const size_t s);
-    void drain();
-    void swp_passes();
-    void first_pass_from_input();
-
-    // GrowthCondition2d.cpp
-    std::vector<size_t> link(const size_t s);
-    bool allowed(const int feature);
-    bool allowed_face(const size_t fid);
-    bool allowed_edge(const size_t a, const size_t b);
-    bool allowed_vertex(const size_t v);
-    bool claimed_forbidden(const size_t fid);
-    bool low_e(const size_t a, const size_t b);
-    bool low_v(const size_t v);
-    bool ov_f(const LabelState& o, const size_t f);
-    bool ov_e(const LabelState& o, const size_t a, const size_t b);
-    bool ov_v(const LabelState& o, const size_t v);
-    bool links_ok(const LabelState& o, const size_t v);
-    bool meeting_set_ok(const std::vector<size_t>& T, const LabelState& S);
-    LabelState state_after(const size_t s, const std::vector<size_t>& T, const bool claim);
-    bool pre_condition(
-        const size_t s,
-        const std::vector<size_t>& T,
-        const bool claim,
-        const bool self,
-        LabelState& o);
-    void check_input();
-    bool large(const size_t fid);
-
-    // GrowthCuts2d.cpp
-    void split_mid(const size_t a, const size_t b, const Rational& from_a);
-    std::optional<grow_exact::Cut> root_cut_at_contact(const VtxF& a, const VtxF& b);
-    EdgeRule read_edge_rule(const VtxF& a, const VtxF& b);
-    const EdgeRule& edge_rule(const E2& e);
-    bool cut_at_cell(const size_t f);
-    std::pair<double, double> farthest_point(const E2& e);
-    void cut_edge(const E2& e, const Rational* t_at = nullptr);
-    bool cut_star(const size_t s);
-    void start_cut_beside_forbidden();
-    void cut_level_set_crossings();
-    void start_cut();
+    /// Copies a triangle or a vertex with its attributes to the kept mesh, or back.
+    void copy_cell(size_t f, bool back);
+    void copy_vertex(size_t v, bool back);
+    /// Keeps the whole mesh, its front vertices off the level set and its folds.
+    void copy_all();
+    /// Starts a trial at the triangles fs, `past` max_tol.
+    void trial_begin(const std::vector<size_t>& fs, double past);
+    /// Whether the trial is kept: it leaves no other vertex off the level set, one at a vertex
+    /// accepting some at least tau nearer; it takes that vertex to the level set; it makes no fold;
+    /// and it makes no front edge as far past max_tol as the one cut, or shorter than l.
+    bool trial_ok();
+    /// Whether e was a front edge before the trial.
+    bool was_on_front(const E2& e);
+    /// The triangles at the vertices vs, now and before the trial.
+    std::set<size_t> trial_triangles(const std::set<size_t>& vs);
+    /// Ends the trial: by trial_ok(), kept in any case, or undone in any case. Whether it is kept.
+    enum class TrialEnd { Test, Keep, Undo };
+    bool trial_end(TrialEnd how = TrialEnd::Test);
+    /// One try to grow at v, off the level set; `all`: the other such vertices may be taken too.
+    bool try_vertex(size_t v, bool all);
+    void trials();
+    /// Whether the cut or trial at the vertices x was undone, and no triangle around them has changed.
+    bool was_undone(const std::vector<size_t>& x);
+    std::vector<size_t> cells_around(const std::vector<size_t>& x);
+    /// How far past max_tol the farthest point of a front edge is, 0 if no rule cuts it. It orders the
+    /// cuts; whether a rule applies is decided exactly.
+    double past_on_edge(const E2& e);
+    /// Cuts edge e, past max_tol, as a trial.
+    bool max_tol_cut(const E2& e);
+    /// One pass over the front edges past max_tol, the farthest first; whether a cut was kept.
+    bool max_tol_sweep();
+    /// Sweeps while they lower the number of front edges past max_tol.
     void max_tol_cuts();
 
-    // GrowthOperation2d.cpp
-    bool positively_oriented();
-    bool take(const size_t s, const TakeMode mode, std::vector<size_t>& claimed_vs);
+    /// A triangle not in O with no beyond vertex.
+    bool open_cell(size_t f);
+    /// Whether triangle f, not in O, is forbidden or has a forbidden face.
+    bool forbidden_in_gap(size_t f);
+    /// The component of O at its vertex v, by one of its vertices.
+    size_t component(size_t v);
+    /// The open triangles joined to f0 through simplices not in O: 0 if O can claim them all without
+    /// a change of topology, 1 if not, 2 if one of them is forbidden_in_gap().
+    char gap_kind(size_t f0);
+    /// Whether the front vertex v cannot reach the level set: it is at a gap of kind 1 or 2, and no
+    /// edge there has a point beyond the level set.
+    bool unreachable(size_t v);
+    /// Whether no triangle is above stop_energy and no gap cut is due at a vertex off the level set.
+    bool exit_test();
+    /// Halves the sizing at the front edges past max_tol and the front vertices off the level
+    /// set, down to l, or, after a pass from I was undone, at the vertices it left.
+    FrontCounts refine_sizing();
+    /// Grades the sizing outward from the vertices `from`.
+    void grade_sizing(const std::set<size_t>& from);
 
-    // GrowthTrial2d.cpp
-    std::set<size_t> folds_among(const std::vector<size_t>& vs);
-    std::vector<size_t> cells_around(const std::vector<size_t>& x);
-    bool was_undone(const std::vector<size_t>& x);
-    bool off_level_set(const size_t v);
-    template <class To, class From>
-    void copy_entry(To& to, const From& from, const size_t i);
-    void copy_cell(const size_t f, const bool back);
-    void copy_vertex(const size_t v, const bool back);
-    void copy_all();
-    double past_on_edge(const E2& e);
-    std::set<size_t> folds_of(const std::vector<size_t>& vs);
+    /// Gives the triangles of O that are not in I the output tags.
+    void tag_output();
+    /// The debug frame: every simplex with its label, permission and feature.
+    void write_frame(const std::string& path);
+    /// Per tracked feature its numbers of vertices, edges and triangles.
+    std::vector<std::array<size_t, 4>> feature_counts();
+
+    // ---- GrowthScaffold2d.cpp, the framework
+
+    size_t eid_of(const E2& e);
+    F3 sorted_tri(size_t f);
+    static std::array<E2, 3> edges_of(const F3& f);
+    std::vector<size_t> fids_at(size_t v);
+    std::vector<size_t> fids_at(const E2& e);
+    std::vector<size_t> link(size_t v);
     std::vector<size_t> all_vids();
-    void read_folds();
-    void trial_begin(const std::vector<size_t>& fs, const double d);
-    bool trial_end(const bool gap = false, const bool undo = false);
-    void trials();
+    std::vector<E2> all_edges();
+    std::vector<size_t> all_fids();
+    bool is_live(size_t v);
 
-    // GrowthRemesh2d.cpp
-    double sizing(const size_t a, const size_t b);
-    bool in_c(const bool of_i, const int label);
-    bool sub_edge(const bool of_i, const size_t a, const size_t b);
+    int label_f(size_t f);
+    int label_e(const E2& e);
+    int label_v(size_t v);
+    int label_f(size_t f, const LabelState& s);
+    int label_e(const E2& e, const LabelState& s);
+    int label_v(size_t v, const LabelState& s);
+    void write_labels(const LabelState& s);
+    bool inO_f(size_t f);
+    bool inO_e(const E2& e);
+    bool inO_v(size_t v);
+    bool on_front(size_t v);
+    /// Whether e is an edge of exactly one triangle of O.
+    bool front_edge(const E2& e);
+    std::vector<E2> front_edges();
+    /// The front edges at the vertices vs, sorted.
+    std::vector<E2> front_edges_at(const std::vector<size_t>& vs);
+    /// The fold vertices among vs, read as TopoOffsetTriMesh::count_folds() reads the whole front.
+    std::set<size_t> folds_among(const std::vector<size_t>& vs);
+    /// The fold vertices among vs where the level set can be reached.
+    std::set<size_t> reachable_folds(const std::vector<size_t>& vs);
+
+    /// The permission of a simplex: that of its tracked feature.
+    bool allowed(int feature);
+    bool allowed_f(size_t f);
+    bool allowed_e(const E2& e);
+    bool allowed_v(size_t v);
+    bool has_forbidden_face(size_t f);
+    /// Whether triangle f is claimed (label 2) and has a forbidden face; the remeshing makes none.
+    bool claimed_forbidden(size_t f);
+
+    /// I_{<k}: whether the simplex is an edge of I in no triangle of I, or an end of one.
+    bool low_e(const E2& e);
+    bool low_v(size_t v);
+    /// The manifold rule at v: O's link there is an arc, a circle or empty; not asked in I_{<k}.
+    bool links_ok(size_t v, const LabelState& s);
+    /// Whether the faces of the triangles T that are in O in the state s form a contractible set.
+    bool meeting_set_ok(const std::vector<size_t>& T, const LabelState& s);
+    LabelState state_after_claim(const std::vector<size_t>& T);
+    LabelState state_after_give_up(const std::vector<size_t>& T);
+    /// Whether O may claim or give up the triangles T: O stays a manifold and, unless it may touch
+    /// itself, T meets the rest of O in a contractible set. With the state after it.
+    PreConditionResult pre_condition(const std::vector<size_t>& T, bool claim);
+
+    // ---- GrowthOperation2d.cpp, the cut rules and the offset growth operation
+
+    const Vector2d& P(size_t v);
+    /// f in doubles, for the log, the frames and the order of the cuts.
+    double dist(size_t v);
+    double dist_at(const Vector2d& x);
+    /// I at the start: the simplices of label 1 at their exact positions.
+    grow_exact::InputComplex input_complex();
+    const VertexF& vf(size_t v);
+    bool beyond(size_t v);
+    /// A vertex of I nearer than l to the forbidden set: beyond, but it stays, as O holds I.
+    bool fixed_input_vertex(size_t v);
+    /// A front vertex that is off the level set and not fixed.
+    bool off_level_set(size_t v);
+
+    /// Splits edge e at e[0] + t (e[1] - e[0]), rounded unless that inverts a triangle; the new
+    /// vertex.
+    size_t split_edge(const E2& e, const Rational& t);
+    const OptionalCut& rise_or_dip(const E2& e, bool rise);
+    /// The root cut of an edge from a contact to a beyond vertex.
+    const OptionalCut& root_cut_at_contact(const E2& e);
+    /// The rule that applies to edge e.
+    CutRule edge_rule(const E2& e);
+    bool cut_at_cell(size_t f);
+    /// The largest f - delta on edge e, up to tau / 10, and where.
+    std::pair<double, double> farthest_point(const E2& e);
+    size_t cut_edge(const E2& e);
+    /// Cuts the edges of the triangles at s by the root and rise rules, until none applies; whether
+    /// it cut any.
+    bool cut_star(size_t s);
+
+    /// The start cuts, before a pass from I: an edge with a point beyond the level set and no beyond
+    /// vertex is cut there, or claims go through between two sheets of the front;
+    void start_cut();
+    /// an edge with both ends beyond, one for the forbidden set, and a point inside is cut there, or
+    /// the front has no vertex to grow to;
+    void start_cut_beside_forbidden();
+    /// a triangle through which the level sets of I and of the forbidden set cross gets a vertex at
+    /// the crossing, as the front ends there.
+    void cut_level_set_crossings();
+
+    /// Whether the simplex is in O and s does not reach it, where O may not touch itself.
+    bool touched_v(size_t s, size_t v);
+    bool touched_e(size_t s, const E2& e);
+    /// Whether triangle f at s is allowed with all its faces.
+    bool claimable(size_t s, size_t f);
+    /// Whether the permission of a simplex with the vertices x counts: with a forbidden set, only
+    /// for one of an allowed triangle with no beyond vertex, as any other is never claimed.
+    template <size_t N>
+    bool counts(const std::array<size_t, N>& x);
+    /// Whether triangle f is at least l large, by the diameter of its inscribed circle, exactly.
+    bool large(size_t f);
+    /// The gap cut due at s: n = 0 if the pre-condition holds there.
+    GapCut gap_cut_due(size_t s);
+    /// Makes it; whether one was due.
+    bool gap_cut(size_t s);
+    /// The operation at s, where the pre-condition holds; whether it changed a label.
+    bool operate(size_t s);
+    /// Whether the triangles at the vertices made since the last check are positively oriented.
+    bool positively_oriented();
+
+    // ---- GrowthRemesh2d.cpp, what the engine's remeshing passes need of us
+
+    /// The substructure of O, or of I (of_i): its edges in at most one of its triangles.
+    bool in_c(bool of_i, int label);
+    bool sub_edge(bool of_i, size_t a, size_t b);
+    /// The engine's link condition on the substructure given by in_sub.
     template <class InSub>
-    bool sub_link_ok(const size_t u, const size_t v, const InSub& in_sub);
-    int merge_label(const int x, const int y);
+    bool sub_link_ok(size_t u, size_t v, const InSub& in_sub);
+    int merge_label(int x, int y);
     void set_remesh_hooks();
-    void memo_forget(const std::vector<std::array<size_t, 3>>& ts);
+    /// Drops the features kept of the faces of the triangles ts.
+    void memo_forget(const std::vector<F3>& ts);
     void remesh_begin();
     void remesh_end();
+    /// The stored AMIPS that the engine's passes read, from the mesh as it is.
     void refresh_quality();
     void split_long_edges();
-    bool front_edge(const size_t x, const size_t y);
-    bool rules_sub(const bool of_i, const size_t a, const size_t b);
-    bool rules_link(const bool of_i, const size_t a, const size_t b);
-    std::vector<FrontSeg> front_at(const size_t v, const Vector2d& p);
-    std::unique_ptr<Envelope> front_envelope(const std::vector<FrontSeg>& g, const double eps);
+    /// The rules for a collapse of a into b on O, and on I (of_i): on the vertex removed, and the
+    /// link condition.
+    bool rules_sub(bool of_i, size_t a, size_t b);
+    bool rules_link(bool of_i, size_t a, size_t b);
+    /// The front edges at v, with v at p.
+    std::vector<FrontSeg> front_at(size_t v, const Vector2d& p);
+    std::unique_ptr<Envelope> front_envelope(const std::vector<FrontSeg>& g, double eps);
     bool in_envelope(const Envelope* env, const std::vector<FrontSeg>& g);
+    /// Whether the front edges `made` lie within l of the front when the remeshing began and of those
+    /// at the vertex just before.
     bool front_within(const std::vector<FrontSeg>& made, const std::vector<FrontSeg>& before);
-    bool front_collapse_ok(const size_t a, const size_t b);
-    void collapse_fixup(const size_t a, const size_t b);
+    /// Whether the front vertex a may collapse into b: along a front edge, within the envelopes.
+    bool front_collapse_ok(size_t a, size_t b);
+    /// Sets m_label_fixup to the labels that a collapse of a into b leaves.
+    void collapse_fixup(size_t a, size_t b);
     void collapse_short_edges();
     void swap_edges();
     void smooth_vertices();
-    void init_sizing();
     void remesh();
 
-    // GrowthExit2d.cpp
-    bool open_cell(const size_t f);
-    unsigned long component(const size_t v0);
-    bool forbidden_in_gap(const size_t f);
-    char gap_kind(const size_t f0);
-    bool unreachable(const size_t v);
-    bool breaks_c(const size_t v);
-    void exit_test();
-    FrontCounts refine_sizing();
+    // ---- the mesh, a friend, and the constants
 
-    // GrowthOutput2d.cpp
-    void write_frame(const std::string& path);
-    std::vector<std::array<size_t, 4>> feature_counts();
-
-    // the mesh Growth works on, a friend
     TopoOffsetTriMesh& m_mesh;
-    // delta, the offset distance
-    const double m_delta;
-    // f: the exact distance to I
-    const std::shared_ptr<const ExactBandIntegral2D>& m_bx;
-    // tau, the vertex tolerance: beyond if f > delta + tau, on the level set if |f - delta| <= tau,
-    // inside if f < delta - tau. The set-up checked max_tol > tau and 0 < tau' < min(tau, max_tol -
-    // tau) exactly.
-    const double m_tol;
-    // I_0 with the forbidden set added
-    const grow_exact::InputComplex* m_f_w = nullptr;
-    // I_0, the input complex at the start
+    const double m_delta; // the offset distance
+    const double m_tau; // the tolerance on f at a vertex
+    const double m_l; // the smallest target length
+    const Rational m_l_exact;
+    const grow_exact::CutParams m_cp; // delta, tau, max_tol and tau', exact
+    const std::set<int64_t> m_out_ids; // the output tags
+
+    // ---- f
+
+    /// The exact distance to I, in doubles.
+    const std::shared_ptr<const ExactBandIntegral2D>& m_exact_distance;
+    /// I at the start, with the forbidden set's level set once that is added: f, exact.
     grow_exact::InputComplex m_I0;
-    // l, the target length: the guard of the pre-condition, the sizing floor, 4 eps
-    double m_l_term{};
-    // l, exact
-    Rational m_l_exact{};
-    // the stall refinement: the worst AMIPS of the last check, the rounds still to wait
-    double m_stall_worst = 0.;
-    int m_stall_cooldown = 0;
-    // the cut tests' constants, exact
-    grow_exact::CutParams m_cp{};
-    // vf()'s entries; a deque, so growing it keeps the references vf() gave
-    std::deque<VtxF> m_vf_memo{};
-    // the last id given to a vertex position
+    /// vf()'s; a deque, so that growing it keeps the references given.
+    std::deque<VertexF> m_vf_memo;
     size_t m_vf_ids = 0;
-    // the output tags of the offset, left out of the features
-    CellTag m_out_ids{};
-    // The permission: every simplex lies in exactly one tracked feature (a region, a curve or a
-    // point; tracked_feature_*), and its permission is that feature's, with no union: a tagged
-    // curve in a forbidden region stays allowed. Everything is allowed but the features named in an
-    // entry [t, name, "forbid"] of EXPERIMENTAL_t_ops_allow_contact. self_touch: O may touch
-    // itself.
-    bool m_self_touch = false;
-    // the forbidden features' names
-    std::set<std::string> m_forbid_names{};
-    // the features met so far, with the output tags left out
-    TrackedFeatures m_tfs{};
-    // per feature, whether it is forbidden
-    std::vector<char> m_forbidden{};
-    // the forbidden set W is not empty
-    bool m_has_w{};
-    // a trial is under way
-    bool m_trial_on = false;
-    // a pass from I is under way
-    bool m_from_input = false;
-    // A check failed and the run stops: every triangle positively oriented in its exact positions
-    // (zero is not positive), read at the vertices made since the last check (from oriented_from).
-    // A triangle inverted only in its rounded positions is no failure.
-    bool m_stopped = false;
-    size_t m_oriented_from = 0;
-    // the round, from 1
+
+    // ---- the permission
+
+    bool m_self_touch = false; // O may touch itself
+    std::set<std::string> m_forbid_names; // the forbidden features
+    TrackedFeatures m_tfs; // the features met so far
+    std::vector<char> m_forbidden; // per feature
+
+    // ---- the rounds
+
     int m_round = 0;
-    // the next round starts from I
-    bool m_redo_first = true;
-    // passes from I undone so far
-    size_t m_redo_n = 0;
-    // the vertices left off the level set by the pass just undone, and those of the triangles at
-    // its folds
-    std::vector<size_t> m_redo_vs{};
-    // the vertices whose stars the trial may have changed
-    std::set<size_t> m_trial_vertices{};
-    // the vertices of the triangles at what is cut
-    std::set<size_t> m_cut_zone{};
-    // the trial also takes the other front vertices off the level set
-    bool m_trial_takes_all = false;
-    // the front vertices the trial took
-    std::set<size_t> m_trial_took{};
-    // the vertex and triangle capacities when the trial began: the ids from there on are new
-    size_t m_trial_first_vertex = 0;
-    // edge_rule()'s answers, by sorted vertices
-    std::map<E2, EdgeRuleMemo> m_edge_rule_memo{};
-    // cut_at_cell()'s answers, by triangle
-    std::vector<CellCutMemo> m_cell_cut_memo{};
-    // The engine checks every remeshing operation after it (m_t_ops_grow_check, rolled back if
-    // refused): no d-simplex of O that is not in I is forbidden or has a forbidden face. The
-    // operation's label writes, run before that check.
+    /// A triangle is inverted in its exact positions: the run stops.
+    bool m_stopped = false;
+    size_t m_oriented_from = 0; // positively_oriented() reads the vertices from here on
+    double m_stall_worst = 0.; // the worst AMIPS of the exit test before
+    int m_stall_cooldown = 0; // the rounds the stall refinement still waits
+
+    // ---- the pass from I
+
+    bool m_redo_first = true; // the next round starts from I
+    size_t m_redo_n = 0; // the passes undone
+    /// Where the pass just undone failed: the vertices left, and those of the triangles at its folds.
+    std::vector<size_t> m_redo_vs;
+    bool m_from_input = false; // the pass is under way
+
+    // ---- the operations
+
+    Queue m_queue1; // the front vertices to take
+    Queue m_queue2; // those that failed the pre-condition
+    size_t m_q1_pops = 0; // taken from queue 1 in the round
+    std::vector<size_t> m_star; // note_star()'s s and Lk(s), and the vertex capacity then
+    size_t m_star_vcap = 0;
+    /// The cut rules' answers, by sorted vertices and by triangle, for the vertex ids kept with them.
+    std::unordered_map<E2, EdgeCuts, SimplexHash> m_edge_cut_memo;
+    std::vector<CellCut> m_cell_cut_memo;
+    /// farthest_point()'s and past_on_edge()'s answers of the round.
+    std::map<E2, std::pair<double, double>> m_farthest_memo;
+    std::map<E2, double> m_past_on_edge_memo;
+
+    // ---- the trials
+
+    Trial m_trial;
+    MeshCopy m_before; // the mesh and O before the trial
+    std::unordered_set<size_t> m_off_before; // the front vertices off the level set then
+    std::set<size_t> m_folds_before; // the fold vertices then
+    /// Per cut or trial undone, by its vertices: the triangles around them then.
+    std::map<std::vector<size_t>, std::vector<size_t>> m_undone_cuts;
+    std::unordered_map<size_t, char> m_gap_memo; // gap_kind(), until the mesh or O changes
+    std::unordered_map<size_t, size_t> m_component_memo; // component(), of the round
+
+    // ---- the remeshing
+
+    bool m_collapsing = false, m_swapping = false, m_smoothing = false; // the pass under way
+    /// The labels that the operation under way leaves and the engine's hooks do not carry; the check
+    /// after it writes them.
     std::function<void()> m_label_fixup;
-    // The feature memo's entries an operation makes untrue: those of the faces of the triangles it
-    // removes and makes. A collapse a -> b hands the check St(b); the vertex hook records St(a)
-    // (removed_cells) and its images without b (collapse_images, c_pending). A move changes
-    // positions only, which no feature reads (smoothing).
-    std::vector<std::array<size_t, 3>> m_removed_cells{};
-    std::vector<std::array<size_t, 3>> m_collapse_images{};
-    bool m_c_pending = false;
-    bool m_smoothing = false;
-    // per triangle of a gap, gap_kind(), and per vertex its component off O (component()); cleared
-    // when the mesh or O changes
-    std::unordered_map<size_t, char> m_gap_memo{};
-    std::unordered_map<size_t, size_t> m_component_memo{};
-    // The remeshing makes no fold: an operation after which the front has a fold at a vertex that
-    // had none is refused. The fold vertices now; a split makes none.
-    std::set<size_t> m_folds_now{};
-    // The rule on the front, in the remeshing alone: every front edge an operation makes or moves
-    // lies within eps of F (the front at the start) and of the front edges at the removed or moved
-    // vertex just before; a collapse removing a front vertex runs only along a front edge. Then a
-    // point farther than 2 eps from F keeps its side; eps = l / 4, so a simplex larger than l keeps
-    // its centre's side. The exact envelope admits segments within eps / sqrt(2), none past eps.
-    std::unique_ptr<Envelope> m_front_F{};
-    // The labels a collapse a -> b leaves, which the hooks do not carry: b's and the edges (b, y),
-    // merged; the vertices of Lk(a, b) keep theirs. Read before it, written by label_fixup.
-    std::map<size_t, EdgeExtra2d> m_fx_ex{};
-    std::vector<std::pair<size_t, int>> m_fx_opp{};
+    /// Of a collapse of a into b: b and its label, the edges (b, y) by y, and the vertices of
+    /// Lk(a, b), which keep theirs.
     size_t m_fx_b = 0;
     int m_fx_label_b = 0;
-    // the collapse pass, the swap pass is under way: its hook asks the loop's rules
-    bool m_collapsing = false;
-    bool m_swapping = false;
-    // The swap's label writes (the swap hook runs the loop's swap rules: no edge of O's boundary or
-    // one-dimensional part; both triangles of one tag set and one label; no new triangle flat): the
-    // four rim edges keep their records, the new edge cd takes the triangles' label.
-    std::vector<std::pair<E2, EdgeExtra2d>> m_fx_rim{};
-    EdgeExtra2d m_fx_made{};
+    std::map<size_t, EdgeExtra2d> m_fx_ex;
+    std::vector<std::pair<size_t, int>> m_fx_opp;
+    /// Of a swap: the four edges around it, which keep theirs, and the edge it makes, with its label.
+    std::vector<std::pair<E2, EdgeExtra2d>> m_fx_rim;
     E2 m_fx_cd{};
-    // empty after an operation that changed no label
-    std::vector<size_t> m_claimed_vs{};
-    // Q1 and Q2, by Key
-    Queue m_queue1;
-    Queue m_queue2;
-    // s and Lk(s) before the operation, and the vertex capacity then (after_take())
-    std::vector<size_t> m_pre_ring{};
-    size_t m_pre_vcap{};
-    // vertices taken from Q1 in the round; more than 100 x the vertex capacity throws
-    size_t m_q1_pops{};
-    // this round starts from I
-    bool m_first{};
-    // the mesh and O before the trial
-    TrialCopy m_trial_copy{};
-    // the front vertices off the level set before the trial
-    std::unordered_set<size_t> m_off_before{};
-    size_t m_trial_first_cell{};
-    // per edge whose cut was undone, by its vertices: the triangles around it then
-    std::map<std::vector<size_t>, std::vector<size_t>> m_undone_cuts{};
-    // past_on_edge(), per edge, for the sweep
-    std::map<E2, double> m_past_on_edge_memo{};
-    // where on the edge the rise's farthest point is, per edge
-    std::map<E2, double> m_rise_point{};
-    // how far past max_tol the edge cut was
-    double m_trial_distance{};
-    // the front vertex a trial is for, -1 for a max_tol cut, and |f - delta| there before it
-    long m_trial_vertex{};
-    double m_trial_vertex_off{};
-    // the fold vertices before the trial
-    std::set<size_t> m_folds_before{};
-    // the exit test passed: the run stops after this round
-    bool m_exit = false;
+    EdgeExtra2d m_fx_made;
+    /// The triangles a collapse removes and the images of those at a (m_c_pending: one is under
+    /// way).
+    std::vector<F3> m_removed_cells, m_collapse_images;
+    bool m_c_pending = false;
+    std::set<size_t> m_folds_now; // the fold vertices; the remeshing makes none
+    std::unique_ptr<Envelope> m_front_F; // around the front when the remeshing began
 };
 
 } // namespace wmtk::components::topological_offset

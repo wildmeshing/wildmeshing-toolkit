@@ -205,8 +205,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // the band grows through, and a tube built afterwards would pin the junction where a
         // region meets the offset. See TopoOffsetTriMesh::init_surfaces_and_boundaries().
 
-        // label input complex. EXPERIMENTAL_t_ops_grow (12-13, Uday agreed): a selection may name
-        // a tracked feature instead of a tag expression; label_input_complex() reads it.
+        // label input complex. Under Growth a selection may name tracked features instead of a tag
+        // expression; label_input_complex() reads them.
         for (Parameters::Offset& o : mesh.m_offset_params.offsets) {
             o.feature_selection =
                 mesh.m_offset_params.t_ops_grow &&
@@ -291,9 +291,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // execute offset
         igl::Timer timer;
         timer.start();
-        // EXPERIMENTAL_t_ops_loop (see the spec): the growth loop in place of label growth and the
-        // optimization (below).
-        const bool t_ops = mesh.m_offset_params.t_ops_loop;
+        // Growth (EXPERIMENTAL_t_ops_grow) in place of label growth and the optimization.
+        const bool t_ops = mesh.m_offset_params.t_ops_grow;
         mesh.construct_offset(output_filename);
 
         // checks, on the offset as constructed and, under label_growth, as grown
@@ -328,8 +327,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
-        // EXPERIMENTAL_t_ops_loop: the growth loop (EXPERIMENTAL_t_ops_grow, 12-11) grows the band.
-        // It reads d through the exact band integral, which init_offset_potential() builds.
+        // It reads the distance through what init_offset_potential() builds.
         if (t_ops) {
             mesh.init_offset_potential();
             mesh.t_ops_grow();
@@ -623,9 +621,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // execute offset
         igl::Timer timer;
         timer.start();
-        // EXPERIMENTAL_t_ops_loop (see the spec): the growth loop in place of label growth and the
-        // optimization (below). As in 2D.
-        const bool t_ops = mesh.m_offset_params.t_ops_loop;
+        // Growth (EXPERIMENTAL_t_ops_grow) in place of label growth and the optimization.
+        const bool t_ops = mesh.m_offset_params.t_ops_grow;
         mesh.construct_offset(output_filename);
 
         // checks, on the offset as constructed and, under label_growth, as grown. As in 2D.
@@ -660,9 +657,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
-        // EXPERIMENTAL_t_ops_loop: the growth loop (EXPERIMENTAL_t_ops_grow, 12-12) grows the band.
-        // It reads d through the exact band integral, which init_offset_potential() builds. As in
-        // 2D.
+        // It reads the distance through what init_offset_potential() builds. As in 2D.
         if (t_ops) {
             mesh.init_offset_potential();
             mesh.t_ops_grow();

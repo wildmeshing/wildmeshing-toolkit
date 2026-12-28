@@ -14,8 +14,8 @@
 #include <vector>
 
 /**
- * The exact arithmetic of the topological offset (Growth), d = 2 and d = 3, as main.tex states
- * it. Every function here is a pure function of rational inputs; nothing reads the mesh.
+ * The exact arithmetic of the topological offset (Growth), d = 2 and d = 3, as its manuscript
+ * states it. Every function here is a pure function of rational inputs; nothing reads the mesh.
  *
  * Implementation section: "The tests of the cut rules are decided exactly, with no tolerance. At a
  * vertex they compare f^2, a rational number, with the square of the rational bound when the
