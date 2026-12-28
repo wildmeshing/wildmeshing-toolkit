@@ -220,37 +220,8 @@ bool TopoOffsetTetMesh::is_edge_on_offset(const Tuple& loc)
 
 bool TopoOffsetTetMesh::vertex_is_on_surface(const size_t vid) const
 {
-    // EXPERIMENTAL_t_ops_loop: on a face tracked as face_is_on_surface() reads it, from the tags
-    // (face_tracked_live()). As 2D's, which reads its vertices so from the edges. The faces
-    // through vid and the cells on their two sides come from vid's own tet list alone
-    // (for_each_face_pair_at()), not from Tuple::fid() and switch_tetrahedron(), which read the
-    // lists of the face's other corners: the link condition asks this of the neighbours of its
-    // link's vertices (TetMesh::compute_vertex_order()), two steps from the edge, whose own
-    // neighbours lie one step further. MEASURED (12-08, cube at 8 threads, the length
-    // collapses): read through the corners, a link condition read a list another thread's
-    // collapse was rewriting, "One of the vertices has an empty tet vector", then SIGSEGV in
-    // Tuple::fid(). Main's for_each_live_offset_face_at() (2026-09-30) and the engine's
-    // TetOptimizerMesh::substructure_order_of_vertex() (2026-11-05) read from one list for the
-    // same reason. 2D's reads each edge through both its corners (Optimize2d.cpp): its link
-    // condition (TriMesh::substructure_link_condition()) asks no order of the link's vertices,
-    // so it reads one step from the edge.
     // The grow loop's length collapses: on a face of its substructure (m_t_ops_grow_sub_on).
     if (m_t_ops_grow_sub_on) return m_t_ops_grow_sub_on(vid);
-    // The grow loop reads the stored flags below (EXPERIMENTAL_t_ops_grow: its m_t_ops spans
-    // only its collapses and its smoothing); the live reads serve EXPERIMENTAL_t_ops_loop.
-    if (m_t_ops && !m_offset_params.t_ops_grow) {
-        return for_each_face_pair_at(
-            vid,
-            [&](const std::array<size_t, 3>& face, const size_t ta, const size_t tb) {
-                if (tb == size_t(-1)) return false; // the domain wall: not tracked
-                for (int j = 0; j < 4; ++j) {
-                    auto vs = get_face_vids(tuple_from_face(ta, j));
-                    std::sort(vs.begin(), vs.end());
-                    if (vs == face) return face_tracked_live(ta * 4 + size_t(j), ta, tb);
-                }
-                return false;
-            });
-    }
     // On a tracked face: a region boundary or the offset surface. Not the domain wall, which is
     // no tracked face (the box rule holds it): the substructure queries walk the tracked faces
     // this admits a vertex to (TetMesh::compute_vertex_order() throws for a vertex it admits that
@@ -261,24 +232,13 @@ bool TopoOffsetTetMesh::vertex_is_on_surface(const size_t vid) const
 
 bool TopoOffsetTetMesh::face_is_on_surface(const size_t fid) const
 {
-    // EXPERIMENTAL_t_ops_loop: tracked iff the two cells carry different tag sets, read from the
-    // cells as they are (t_ops_tags()), or the face carries a tag of its own, the sheet group or
-    // a face tag (face_own_tags_held()), which the loop never releases: it concatenates, as the
-    // cells' tags (Uday, 12-08); a face of the domain wall, with one cell, is not tracked. For one
-    // tag (m_t_ops_entity): its boundary, or a face carrying it. As 2D's edge_is_on_surface().
     // A face's id is its lowest cell's id times 4 plus its local index there
     // (TetMesh::Tuple::fid()). The grow loop's length collapses (m_t_ops_grow_sub): its
-    // substructure. Else the grow loop (EXPERIMENTAL_t_ops_grow): the stored flag.
+    // substructure. Else the stored flag.
     if (m_t_ops_grow_sub) {
         std::array<size_t, 3> f = get_face_vids(tuple_from_face(fid / 4, int(fid % 4)));
         std::sort(f.begin(), f.end());
         return m_t_ops_grow_sub(2, f) != 0;
-    }
-    if (m_t_ops && !m_offset_params.t_ops_grow) {
-        const Tuple f = tuple_from_face(fid / 4, int(fid % 4));
-        const std::optional<Tuple> other = f.switch_tetrahedron(*this);
-        if (!other) return false;
-        return face_tracked_live(fid, f.tid(*this), other->tid(*this));
     }
     return m_face_attribute.at(fid).m_is_surface_fs;
 }
@@ -309,23 +269,6 @@ void TopoOffsetTetMesh::substructure_feature_neighbors(const size_t vid, std::ve
         return;
     }
     TetOptimizerMesh::substructure_feature_neighbors(vid, out);
-}
-
-bool TopoOffsetTetMesh::face_tracked_live(const size_t fid, const size_t t1, const size_t t2) const
-{
-    // See face_is_on_surface().
-    const CellTag a = t_ops_tags(t1), b = t_ops_tags(t2);
-    const int64_t entity = m_t_ops_entity.local();
-    if (entity == -2) return false; // the mesh alone (t_ops_loop())
-    if (entity >= 0) {
-        return a.count(entity) != b.count(entity) || face_own_tags_held(fid).count(entity) > 0;
-    }
-    return a != b || !face_own_tags_held(fid).empty();
-}
-
-CellTag TopoOffsetTetMesh::t_ops_tags(const size_t tid) const
-{
-    return m_tet_attribute[tid].tag;
 }
 
 void TopoOffsetTetMesh::label_offset_boundary()
@@ -980,34 +923,8 @@ bool TopoOffsetTetMesh::swap_before_surface(
 {
     // The grow loop's own rules first (m_t_ops_grow_swap_hook); they count their refusals.
     if (m_t_ops_grow_swap_hook && !m_t_ops_grow_swap_hook(tids, true)) return false;
-    // EXPERIMENTAL_t_ops_loop: no flip of a tracked surface but the loop's front flips (below). A
-    // flip gives its new cells the side of a ring vertex they contain
-    // (swap_capture_surface_sides()), across faces between different labels or tags: the 3D form
-    // of the swap 2D's loop refuses (TopoOffsetTriMesh::swap_edge_before(), which measured it),
-    // where a 2D swap cannot keep the front at all. An interior swap is refused there already, its
-    // ring of more than one label or tag set (swap_capture_tag()).
-    // The loop's front flips (EXPERIMENTAL_t_ops_front_flips, m_t_ops_flip): t_ops_loop() has
-    // flagged the front faces as the engine's tracked surface for its swap pass, and
-    // m_t_ops_front_flip_ok() checks the ring (a flip of the front alone, its inside all band);
-    // the new cells take the sides of the ring vertices (swap_capture_surface_sides()). Judged as
-    // the pass's other swaps, by TetWild's rules (m_op_rules): no energy here.
-    if (m_t_ops) {
-        if (!m_t_ops_flip || !m_t_ops_front_flip_ok || !m_t_ops_front_flip_ok(a, b, c, d))
-            return false;
-        face_extra_capture(tids, m_face_extra_swap.local());
-        edge_label_capture(tids, m_edge_label_swap.local());
-        SwapSurfaceSides& sides = m_swap_sides.local();
-        sides.worthwhile = false;
-        sides.saw_case = false;
-        sides.on_complex = false;
-        sides.on_sheet = false;
-        m_swap_record.local().clear();
-        if (!swap_capture_surface_sides(tids, a, b, c, d)) {
-            return swap_reject(SwapReject::app_capture_label);
-        }
-        if (!tetwild_rules()) swap_energy_before_surface(tids);
-        return true;
-    }
+    // Under m_t_ops (the grow loop's smoothing pass) no flip of a tracked surface.
+    if (m_t_ops) return false;
     // m_face_extra and the edge label, as the base's face_attribute_tracker(); swap_after_cells()
     // assigns them.
     face_extra_capture(tids, m_face_extra_swap.local());
@@ -1642,8 +1559,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
             return false;
         }
         if (!energy_lowered()) return false;
-        // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10), after the cheaper rules
-        if (m_t_ops && !t_ops_cannot_advance_kept(tids)) return false;
         ++iter_cnt_swap;
         return true;
     }
@@ -1692,9 +1607,6 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
     // surface faces, so a flip refused there is rolled back -- m_vertex_extra is registered in
     // m_vertex_attr_group, so these writes roll back with it.
     for (const size_t v : sides.abcd) refresh_offset_membership(v);
-    // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): the loop's front flips too, on the
-    // refreshed state (rolled back with it)
-    if (m_t_ops && !t_ops_cannot_advance_kept(tids)) return false;
     if (sides.worthwhile) ++funnel_committed;
     if (sides.on_complex) ++m_complex_flips;
     ++iter_cnt_swap;
@@ -1703,27 +1615,11 @@ bool TopoOffsetTetMesh::swap_after_cells(const std::vector<size_t>& tids, bool i
 
 bool TopoOffsetTetMesh::collapse_edge_after(const Tuple& t)
 {
-    // EXPERIMENTAL_t_ops_loop decides before it collapses by rules of its own (t_ops_loop()), and
-    // keeps the stored state as the engine does: the bookkeeping alone, none of the rules here or
-    // the engine's but the envelope rule in the length collapses (below); the engine's
-    // invariants() still refuses an inverted cell. The engine's split reads that state: it holds
-    // a tracked face's halves to the face's envelope, and the face's labels say which. As 2D's,
-    // which measured it.
-    if (m_t_ops) {
-        // The length collapses (m_t_ops_hold): main's envelope rule, the engine's after-check
-        // (TetOptimizerMesh::collapse_edge_after()): each tracked face the collapse leaves at the
-        // survivor, carried from the removed vertex, lies inside its envelope (a front face has
-        // none, surface_envelope_for_face()). As 2D's.
-        if (m_t_ops_hold.local()) {
-            for (const auto& [vids, attr] : collapse_cache.local().surface_faces) {
-                if (surface_triangle_is_outside(vids[0], vids[1], vids[2], attr)) return false;
-            }
-        }
-        if (!TetOptimizerMesh::collapse_edge_bookkeeping_after(t)) return false;
-        // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): t is at the survivor, whose cells are
-        // the ones the collapse made.
-        return t_ops_cannot_advance_kept(get_one_ring_tids_for_vertex(t.vid(*this)));
-    }
+    // Under m_t_ops the stored state is kept as the engine keeps it: the bookkeeping alone, none
+    // of the rules here or the engine's; the engine's invariants() still refuses an inverted cell.
+    // The engine's split reads that state: it holds a tracked face's halves to the face's
+    // envelope, and the face's labels say which. As 2D's, which measured it.
+    if (m_t_ops) return TetOptimizerMesh::collapse_edge_bookkeeping_after(t);
     if (!TetOptimizerMesh::collapse_edge_after(t)) {
         return false;
     }
@@ -2232,12 +2128,10 @@ bool TopoOffsetTetMesh::smooth_after(const Tuple& t)
                     after = std::max(after, smoothing_cell_energy(tid, q));
                 }
                 if (ok && after <= before && m_t_ops_grow_check(locs)) {
-                    ++m_grow_smooth_tries_taken;
                     m_t_ops_grow_checked = true;
                     return true;
                 }
             }
-            ++m_grow_smooth_tries_none;
             return false; // the engine rolls the position and the stored qualities back
         }
         return TetOptimizerMesh::smooth_after(t);

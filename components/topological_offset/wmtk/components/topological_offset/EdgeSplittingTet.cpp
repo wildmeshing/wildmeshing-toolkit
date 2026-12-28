@@ -102,31 +102,6 @@ bool TopoOffsetTetMesh::split_edge_before(const Tuple& t)
     return marching_split_edge_before(t);
 }
 
-bool TopoOffsetTetMesh::t_ops_cannot_advance_kept(const std::vector<size_t>& tids)
-{
-    // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10), as 2D's (TopoOffsetTriMesh's, which says
-    // why two edges, and the loop's keep_cannot_advance).
-    if (m_t_ops_cannot_advance.empty() || !m_t_ops_can_advance) return true;
-    std::set<size_t> within_two_edges; // not `near`: <windows.h> defines it empty
-    for (const size_t tid : tids) {
-        for (const size_t v : oriented_tet_vids(tid)) within_two_edges.insert(v);
-    }
-    for (int ring = 0; ring < 2; ++ring) {
-        const std::set<size_t> from = within_two_edges;
-        for (const size_t v : from) {
-            for (const size_t u : get_one_ring_vids_for_vertex(v)) within_two_edges.insert(u);
-        }
-    }
-    for (const size_t v : within_two_edges) {
-        if (v < m_t_ops_cannot_advance.size() && m_t_ops_cannot_advance[v] &&
-            m_t_ops_can_advance(v)) {
-            ++m_t_ops_cannot_advance_refused;
-            return false;
-        }
-    }
-    return true;
-}
-
 bool TopoOffsetTetMesh::split_edge_is_due(const Tuple& e) const
 {
     // Must stay the shared pass's own test, or the order above waits on edges the pass will never
@@ -228,8 +203,8 @@ bool TopoOffsetTetMesh::marching_split_edge_before(const Tuple& t)
             ++m_marching_midpoint_splits;
         }
     } else if (m_edge_split_mode == EdgeSplitMode::TSplit) {
-        // EXPERIMENTAL_t_ops_loop's t_split (t_ops_loop()): at the fraction the loop chose, from
-        // the end it names. As 2D's.
+        // t_split (the grow loop's split_mid()): at the fraction m_t_split holds, from the end it
+        // names. As 2D's.
         const TSplitPlacement& placement = m_t_split.local();
         const size_t from = placement.from;
         if (from != cache.v1_id && from != cache.v2_id) {

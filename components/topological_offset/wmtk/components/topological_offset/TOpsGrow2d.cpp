@@ -393,8 +393,8 @@ void TopoOffsetTriMesh::t_ops_grow()
             }
             continue;
         }
-        // Band k may touch itself iff an entry pairs its output tags (the loop reads a pair (x, x),
-        // TOpsLoop2d.cpp, link_ok(): x's boundary may touch itself): two parts of the band merge.
+        // Band k may touch itself iff an entry pairs its output tags (a pair (x, x): x's boundary
+        // may touch itself): two parts of the band merge.
         const auto i2 = m_tag_name_to_id.find(n2);
         bool read = false;
         for (size_t k = 0; i2 != m_tag_name_to_id.end() && k < nb; ++k) {
@@ -631,14 +631,6 @@ void TopoOffsetTriMesh::t_ops_grow()
 
     // Task A2 (12-23): the cuts are made in passes per offset growth operation (cr_at(), before the
     // take), and lem:steps-fair proves that order fair.
-    const auto cf_edges_at = [&](const size_t v) { // the edges of the triangles at v
-        std::set<std::array<size_t, 2>> es;
-        for (const size_t f : get_one_ring_fids_for_vertex(v)) {
-            const auto t = oriented_tri_vids(f);
-            for (size_t j = 0; j < 3; ++j) es.insert(ekey(t[j], t[(j + 1) % 3]));
-        }
-        return es;
-    };
 
     // Framework, restoring (C)'s splits, with the operations of the shared simplicial_embedding()
     // (split_face, split_edge at EdgeSplitMode::Midpoint): a triangle at its centroid, an edge at
@@ -1298,7 +1290,6 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     TakeStats run_st;
     size_t left_last = 0; // the last round's TakeStats::left
-    size_t gap_opp_cuts = 0; // log only: the edges off s that the gap cuts split
     // The method is 3D's, one dimension down (TOpsGrow3d.cpp, the comment at redo_first, where its
     // rules and their reasons are). Where 2D differs: only edges are cut, and a fold is at a
     // vertex.
@@ -1775,33 +1766,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         }
         return n;
     };
-    // The tracked curves (feature dimension 1, the domain wall included): per curve, components and
-    // V - E, which a split keeps (it adds one vertex and one edge to its curve); read at the start
-    // and in each CUTS1 line, which counts the curves where they differ (must be 0).
-    const auto cr_curves = [&]() {
-        std::map<int, std::vector<std::array<size_t, 2>>> by;
-        for (const auto& [a, b] : all_edges()) {
-            const int c = feature_e(a, b);
-            if (feature_dim[size_t(c)] == 1) by[c].push_back({{a, b}});
-        }
-        std::map<int, std::pair<size_t, int64_t>> r;
-        for (const auto& [c, es] : by) {
-            std::map<size_t, size_t> parent;
-            for (const auto& e : es)
-                for (const size_t v : e) parent.emplace(v, v);
-            const auto find = [&](size_t x) {
-                while (parent.at(x) != x) x = parent.at(x) = parent.at(parent.at(x));
-                return x;
-            };
-            size_t comp = parent.size();
-            for (const auto& e : es) {
-                const size_t x = find(e[0]), y = find(e[1]);
-                if (x != y) parent.at(x) = y, --comp;
-            }
-            r[c] = {comp, int64_t(parent.size()) - int64_t(es.size())};
-        }
-        return r;
-    };
     // "A d-simplex is large if its size is at least l" (main.tex, sec:termination), decided
     // exactly.
     const auto large = [&](const size_t fid) {
@@ -1991,7 +1955,6 @@ void TopoOffsetTriMesh::t_ops_grow()
                 for (const auto& [a, b] : br.opp) split_mid(a, b, half);
                 ++st.passes;
                 st.split_e += br.ws.size() + br.opp.size();
-                gap_opp_cuts += br.opp.size();
             }
             if (mode == TAKE_GAP) return br.n > 0;
         }
@@ -2209,11 +2172,11 @@ void TopoOffsetTriMesh::t_ops_grow()
     // first by w, (x, s, w) puts x in Cl St_O(s), and s claims (x, s, y) with no split.
     // Remeshing between rounds (12-13). A round: R1 and R2; then the exit test's conditions on
     // Growth's work; then R3, in every round; then the exit test's quality clause. R3 is the
-    // remeshing of the whole mesh at the old loop's target length l s (TOpsLoop2d.cpp,
-    // t_ops_loop()): length splits (R3a), length collapses (R3b), swaps (R3c) and one smoothing
-    // pass (R3d), below. The round logs how many front vertices break (C) with a simplex not
-    // smaller than l_k after R3. One entry only: R3 changes O's simplices through the engine's
-    // operations, which carry the labels (membership in O) but not the band maps.
+    // remeshing of the whole mesh at the target length l s: length splits (R3a), length collapses
+    // (R3b), swaps (R3c) and one smoothing pass (R3d), below. The round logs how many front
+    // vertices break (C) with a simplex not smaller than l_k after R3. One entry only: R3 changes
+    // O's simplices through the engine's operations, which carry the labels (membership in O) but
+    // not the band maps.
     if (nb != 1)
         log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
     logger().info(
@@ -2241,8 +2204,7 @@ void TopoOffsetTriMesh::t_ops_grow()
     // edge with no envelope in the loop or outside its labels' envelopes (up to 1111 tracked
     // edges a case): a region edge the front lies along keeps its class and its tubes
     // (surface_envelope_for_edge()). Nor of 3D's surface flip (2D swaps no tracked edge).
-    // A triangle's AMIPS (2 when equilateral), MAX_ENERGY when flat or inverted in doubles, as the
-    // old loop reads it (t_ops_loop(), amips_q()).
+    // A triangle's AMIPS (2 when equilateral), MAX_ENERGY when flat or inverted in doubles.
     const auto amips_q = [&](const std::array<size_t, 3>& vs) { return get_quality(vs); };
     // s of an edge: the mean of its ends' sizing scalars, as the engine's gates read it.
     const auto sizing = [&](const size_t a, const size_t b) {
@@ -2270,8 +2232,8 @@ void TopoOffsetTriMesh::t_ops_grow()
     };
     // The engine's substructure link condition (TriMesh::substructure_link_condition(), after
     // Vivodtzev et al.) with the substructure given by in_sub(x, y) on edges. The engine's own
-    // reads its tracked edges (edge_is_on_surface(): outside t_ops_loop() the stored tracking of
-    // the input partition), which are neither the tracked curves (the domain wall, an edge with
+    // reads its tracked edges (edge_is_on_surface(): the stored tracking of the input
+    // partition), which are neither the tracked curves (the domain wall, an edge with
     // one triangle, is a curve here and is untracked there) nor O. For the collapse of (u, v):
     // refused if the edge is in the substructure less than both ends are (order: 0 on no edge of
     // it, 1 on two, 2 otherwise); else it needs Lk(u) ∩ Lk(v) = Lk(u, v) in the mesh coned at a
@@ -2592,7 +2554,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             nfr_refused);
         assign_bands();
     };
-    // R3a, length splits, the old loop's (t_ops_loop(), _2_length_split): the engine's pass
+    // R3a, length splits: the engine's pass
     // (split_all_edges()), longest first until no edge has length >= 4/3 l s (split_edge_is_due()),
     // through the engine's split (EdgeSplitMode::Optimization,
     // TriOptimizerMesh::split_edge_before() / _after()), which keeps the stored state R3 reads:
@@ -2954,12 +2916,12 @@ void TopoOffsetTriMesh::t_ops_grow()
     // engine's swap through m_t_ops_grow_swap_hook (first in swap_edge_before()), counting into
     // swap_hook_rs. The hook also sets the swap's label writes (r3_fixup: the four rim edges keep
     // their records, the new edge takes the triangles' label). Where 2D differs from 3D: the
-    // tag-and-label rule is the loop's, not the engine's: the component asks it only under
-    // m_t_ops (swap_edge_before()), which also brings t_ops_cannot_advance_kept(); the tracked and
-    // box edges are the engine's (TriOptimizerMesh::swap_edge_before()), so the hook has no
-    // order-0 rule. The new edge already there, an inverted triangle and the worst AMIPS not
-    // dropping are the engine's (swap_edge_before(), swap_quality_allowed()). MEASURED: the rules
-    // in the hook, outputs byte-identical to the same rules ahead of the engine's call in all 65.
+    // tag-and-label rule is not the engine's, and the component asks it only under m_t_ops
+    // (swap_edge_before()), which R3c leaves off; the tracked and box edges are the engine's
+    // (TriOptimizerMesh::swap_edge_before()), so the hook has no order-0 rule. The new edge already
+    // there, an inverted triangle and the worst AMIPS not dropping are the engine's
+    // (swap_edge_before(), swap_quality_allowed()). MEASURED: the rules in the hook, outputs
+    // byte-identical to the same rules ahead of the engine's call in all 65.
     std::vector<std::pair<std::array<size_t, 2>, EdgeExtra2d>> fx_rim;
     EdgeExtra2d fx_made;
     std::array<size_t, 2> fx_cd{{0, 0}};
@@ -3038,15 +3000,14 @@ void TopoOffsetTriMesh::t_ops_grow()
         swap_hook_rs = nullptr;
         r3_fixup = nullptr;
     };
-    // R3d, one smoothing pass, the old loop's (TOpsLoop2d.cpp, t_ops_loop(), smoothing; Uday
-    // 12-13): the engine's pass (smooth_all_vertices(1)) under TriWild's rules, AMIPS, the stored
-    // quality refreshed first (its veto reads it), the frames off, m_t_ops on as in the old loop
-    // (the tubes read the tags as stored). The vertex rules read the grow loop's O (on_front(),
-    // the labels) through m_t_ops_grow_smooth_role and m_t_ops_grow_side_ok, not the loop's
+    // R3d, one smoothing pass (Uday 12-13): the engine's pass (smooth_all_vertices(1)) under
+    // TriWild's rules, AMIPS, the stored quality refreshed first (its veto reads it), the frames
+    // off, m_t_ops on (the tubes read the tags as stored). The vertex rules read the grow loop's O
+    // (on_front(), the labels) through m_t_ops_grow_smooth_role and m_t_ops_grow_side_ok, not
     // face-label sides, which miss O's one- and zero-dimensional parts:
     //  - the domain wall frozen; a tracked point moves inside its anchor's ball; a vertex of a
     //    tracked curve moves by the engine's held move, inside its tube (the per-tag tubes,
-    //    eps), as in the old loop;
+    //    eps);
     //  - every other vertex moves as one vertex: the rule on f at a vertex of O (side[v] 1;
     //    main.tex, Implementation), a vertex off O has no such rule; a front vertex moves under
     //    the rule on f at a front vertex and the rule on the front (front_within());
@@ -3143,27 +3104,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         r3_moves = true;
         smooth_all_vertices(1);
         r3_moves = false;
-        logger().info(
-            "\t[grow] round {} (R3d) contact slide offered again: offers 0, vertices offered "
-            "0 (distinct 0), moves taken 0, of the offered within l_k of the forbidden set "
-            "where the pass ends 0",
-            round);
-        logger().info(
-            "\t[grow] round {} (R3d) contact slide: failing front vertices 0 (removed by R3 0, off "
-            "the front 0, frozen 0), given the slide 0; taken at t 0, at a shorter try 0, refused "
-            "at "
-            "every try 0 (for quality alone 0, inversion alone 0, otherwise 0; a reason at some "
-            "try: "
-            "inverted 0, quality 0, position 0, front rule 0, (C) 0; none reported 0; inversion "
-            "and "
-            "quality alone 0); the first try refused: inverted 0, quality 0, position 0, front "
-            "rule "
-            "0, (C) 0; the worst AMIPS of a moved vertex's triangles: median 0, max 0, above "
-            "stop_energy 0; the front rule's F zone decided 0, accepted 0; tracked vertices given "
-            "the slide 0, moved 0, refused at every try (halved) 0; moves to the target farther "
-            "than "
-            "l_k from the forbidden set where R3d ends 0, of them within l_k where it started 0",
-            round);
         // The engine's rounding sweep (round_all_vertices()), as TriWild's local_operations()
         // follows every smoothing pass with it. A rounding moves no double position (it sets the
         // exact position to it) and is refused if a triangle at the vertex inverts; it asks no
@@ -3559,45 +3499,6 @@ void TopoOffsetTriMesh::t_ops_grow()
             i_v,
             r2_bad);
     }
-    // I_{<k} as the labels give it now: edges, vertices, components, the vertices on other than two
-    // of its edges (ends and junctions), length. Components, V - E and the ends and junctions are
-    // the input's for the whole run; low_bad counts the
-    // rounds where they are not (must be 0).
-    struct LowState
-    {
-        size_t e = 0, v = 0, comp = 0, ends = 0;
-        double len = 0;
-        bool same_topology(const LowState& o) const
-        {
-            return comp == o.comp && ends == o.ends && v + o.e == o.v + e;
-        }
-    };
-    const auto low_state = [&]() {
-        LowState r;
-        std::map<size_t, std::vector<size_t>> adj;
-        for (const auto& [a, b] : all_edges()) {
-            if (!low_e(a, b)) continue;
-            ++r.e;
-            r.len += (P(a) - P(b)).norm();
-            adj[a].push_back(b);
-            adj[b].push_back(a);
-        }
-        r.v = adj.size();
-        std::set<size_t> seen;
-        for (const auto& [v, ys] : adj) {
-            r.ends += ys.size() != 2;
-            if (!seen.insert(v).second) continue;
-            ++r.comp;
-            std::vector<size_t> stack{v};
-            while (!stack.empty()) {
-                const size_t x = stack.back();
-                stack.pop_back();
-                for (const size_t y : adj[x])
-                    if (seen.insert(y).second) stack.push_back(y);
-            }
-        }
-        return r;
-    };
     // The outside of the domain is forbidden, and the rules at a vertex of I_{<k} are stated for a
     // vertex off dOmega only: the run stops where I_{<k} has a vertex on dOmega.
     for (const Tuple& t : get_vertices()) {
@@ -3611,21 +3512,10 @@ void TopoOffsetTriMesh::t_ops_grow()
                 P(v).x(),
                 P(v).y());
     }
-    const LowState low0 = low_state();
-    size_t low_bad = 0;
-    // DEBUG_growth_round_log: the per-round diagnostics below that only feed the log run, or are
-    // skipped and logged as "not read". As 3D's (the comment there): each writes only its own
-    // counts, so the end mesh does not depend on it.
-    const bool rlog = m_offset_params.debug_growth_round_log;
-    const auto read_or = [&](const auto& x) {
-        return rlog ? fmt::format("{}", x) : std::string("not read");
-    };
-    const std::map<int, std::pair<size_t, int64_t>> cr_curves0 = cr_curves(); // Task A2
     for (round = 1; round <= max_rounds; ++round) {
         const double t_round = elapsed();
         od_round = round, od_pass = 0, od_s = -1, od_op = 0;
         if (round == 1) od_ev("start");
-        if (rlog && !low_state().same_topology(low0)) ++low_bad;
         // The round's R3 counts.
         RemeshStats rs;
         bool round_stop = false; // the exit test passed: G after Growth, quality after R3
@@ -4421,29 +4311,11 @@ void TopoOffsetTriMesh::t_ops_grow()
                     st.lk_op[j][2],
                     st.lk_op[j][3],
                     st.lk_op[j][4]);
-            // Task A2, log only: this round's cut rules (the comment at cr_at())
-            // Edges of the triangles at front vertices to which a rule applies now, at the end
-            // of Growth: main.tex leaves none at a vertex whose step ran last.
-            std::set<std::array<size_t, 2>> left;
-            for (const Tuple& tv : get_vertices()) {
-                if (!rlog || !on_front(tv.vid(*this))) continue;
-                for (const auto& e : cf_edges_at(tv.vid(*this))) {
-                    if (cr_test(e).rule != 0) left.insert(e);
-                }
-            }
-            const auto cv = rlog ? cr_curves() : cr_curves0;
-            size_t curves_bad = 0;
-            for (const auto& [c, x] : cr_curves0) {
-                const auto it = cv.find(c);
-                curves_bad += it == cv.end() || it->second != x;
-            }
-            for (const auto& [c, x] : cv) curves_bad += !cr_curves0.count(c);
+            // Log only: this round's cut rules (the comment at cr_at()).
             logger().info(
                 "\t[grow] CUTS1 round {}: tau {:.6g}, tau' {:.6g}, max_tol {:.6g}; steps that ran "
                 "the cut rules {}; cuts root {}, rise {}, dip {}, of them of edges of tracked "
-                "curves {} (of the domain wall {}); tracked curves whose components or V - E "
-                "differ from the start's {} (must be 0); edges of the triangles at front vertices "
-                "to which a rule applies at the end of Growth {}",
+                "curves {} (of the domain wall {})",
                 round,
                 tol,
                 m_offset_params.t_ops_grow_tau_prime,
@@ -4453,16 +4325,13 @@ void TopoOffsetTriMesh::t_ops_grow()
                 cr_r.cut[1],
                 cr_r.cut[2],
                 cr_r.tracked,
-                cr_r.wall,
-                read_or(curves_bad),
-                read_or(left.size()));
+                cr_r.wall);
             cr_r = CrRound();
             logger().info(
                 "\t[grow] round {}: vertices taken from Q2 {} (changed nothing {})",
                 round,
                 q2_takes,
                 n_nothing);
-            logger().info("\t[grow] round {}: R1 takes skipped, closed star unchanged 0", round);
             queue1.clear();
             nf_tally(round, "after Growth", true); // log only
             queue2.clear();
@@ -4759,8 +4628,7 @@ void TopoOffsetTriMesh::t_ops_grow()
         forbidden_max = std::max(forbidden_max, forbidden_now);
         // The topology of O and I (topo_str()) is not in the round's line: it only feeds the log,
         // and computed in every round it took 8 to 11 % of a run (MEASURED, vertex convergence:
-        // screw15_out, v05_input1_out, r2_sphere_convex_a). It is logged once, at the end of the
-        // run, where the mesh is the last round's.
+        // screw15_out, v05_input1_out, r2_sphere_convex_a). It is logged once, at the start.
         logger().info(
             "\t[grow] round {}: {} front vertices in {} batches; takes: {} claimed ({} simplices), "
             "{} nothing to take; {} gap cuts, splits of edges {}; breaking simplices not smaller "
@@ -4781,15 +4649,10 @@ void TopoOffsetTriMesh::t_ops_grow()
             st.cuts,
             st.outside_D,
             forbidden_now,
-            rlog ? counts_str() : std::string("O's counts not read"),
+            counts_str(),
             stopped ? "SOME (see above)" : "none",
             elapsed() - t_round,
             elapsed());
-        logger().info(
-            "\t[grow] round {}: third-edge splits 0, edges split at one root found from both "
-            "ends 0, by distance to the nearer end / l_k in "
-            "[0,1e-3,1e-2,.1,.5,1,inf): 0 0 0 0 0 0",
-            round);
         {
             logger().info(
                 "\t[grow] round {} (R1 and R2): takes from queue1 {}, of them after a "
@@ -4860,7 +4723,7 @@ void TopoOffsetTriMesh::t_ops_grow()
                             k);
                     return t.empty() ? t : t + ")";
                 }(),
-                rlog ? remesh_state() : std::string("the front's state not read"),
+                remesh_state(),
                 t_r3,
                 rs.t_passes);
         }
@@ -5052,32 +4915,7 @@ void TopoOffsetTriMesh::t_ops_grow()
             open_allowed,
             open_size / l_term,
             count_folds(nullptr, true).folds);
-        const LowState low1 = low_state();
-        low_bad += !low1.same_topology(low0);
-        logger().info(
-            "\t[grow] LINKS end: I_{{<k}} at the start and the end: edges {} {}, vertices {} "
-            "{}, "
-            "components {} {}, ends and junctions {} {}, length {:.6g} {:.6g}; rounds where "
-            "its "
-            "topology was not the input's {} (must be 0)",
-            low0.e,
-            low1.e,
-            low0.v,
-            low1.v,
-            low0.comp,
-            low1.comp,
-            low0.ends,
-            low1.ends,
-            low0.len,
-            low1.len,
-            rlog ? fmt::format("{}", low_bad)
-                 : fmt::format("{} (rounds not read, the end only)", low_bad));
     }
-    // Log only: the topology of O and I, once, at the end of the run (the rounds' lines leave it
-    // out, see there); the mesh is the last round's, so it is that round's topology.
-    logger().info(
-        "\t[grow] at the end: topology (components, Euler characteristic) {}",
-        topo_str());
     const auto [short_o, short_at_o] = shortest_edges();
     logger().info(
         "\t[grow] run summary: {} after {} rounds; claimed simplices {}; {} gap cuts, splits "
@@ -5101,15 +4939,6 @@ void TopoOffsetTriMesh::t_ops_grow()
         short_o,
         short_at_o,
         elapsed());
-    logger().info(
-        "\t[grow] gap cuts over the run: edges off s with a forbidden end split {}; R3d's tries: "
-        "moves "
-        "taken at a shorter try {}, refused at every try {}; R3d: front vertices off the level "
-        "set given a move, summed over the R3d passes 0, their tries refused by the front rule "
-        "0; R3b: front edges off the level set passed 0",
-        gap_opp_cuts,
-        m_grow_smooth_tries_taken,
-        m_grow_smooth_tries_none);
     if (frames) frame(out + "_grow_mesh_end.vtu", true);
 
     // The output: band k's faces carry entry k's output tags (the loop's add_band()); O's edges

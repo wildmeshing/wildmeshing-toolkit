@@ -1020,8 +1020,7 @@ public:
         return !l.none() && size_t(*l.begin()) < m_edge_tag_names.size();
     }
     /// The tags edge `e` carries itself: the curve group (on_curve) and its edge tags
-    /// (edge_has_tag()), as edge_bounds_regions() reads them. The loop (t_ops_loop()) tracks an
-    /// edge that carries one; it never releases them where the band covers the edge.
+    /// (edge_has_tag()), as edge_bounds_regions() reads them.
     CellTag edge_own_tags_held(const Tuple& e) const;
     /// The tracked features (EXPERIMENTAL_t_ops_grow, 12-13; TOpsGrow2d.cpp): the ones simwild
     /// tracks. A region = the faces of one tag set; an edge is tracked if it carries an edge tag or
@@ -3367,37 +3366,10 @@ public:
      * one Out entry, after construct_offset() without the march.
      */
     void t_ops_grow();
-    /// Set by t_ops_loop(): edge_is_on_surface() reads the faces' tags, the collapse hooks pass
-    /// (the loop decides before it calls them; the engine's invariants() refuses inversions).
+    /// Set by the grow loop around its smoothing pass (R3d, TOpsGrow2d.cpp), false elsewhere. The
+    /// collapse hooks then keep the bookkeeping alone, and swap_edge_before() refuses a swap
+    /// between faces of different labels or tags (Optimize2d.cpp).
     bool m_t_ops = false;
-    /// Under m_t_ops, >= 0: edge_is_on_surface() tracks only the edges whose two faces differ in
-    /// this tag (one tag's boundary alone); -2: no edge (the mesh alone); -1: every boundary. For
-    /// EXPERIMENTAL_t_ops_allow_contact's per-tag checks. Per thread: the loop's passes run
-    /// through main's scheduler (num_threads), and the link condition reads it mid-operation.
-    mutable wmtk::threading::enumerable_thread_specific<int64_t> m_t_ops_entity{int64_t(-1)};
-    /// Set by t_ops_loop() inside a whole join: invariants() lets a flat or inverted face pass.
-    /// The join's splits and collapses give back every face it started with (each split point
-    /// goes into x or back into its s), so a face flat in between is never left.
-    /// Per thread, as m_t_ops_entity.
-    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_join{char(0)};
-    /// Set by t_ops_loop() around a length collapse (12-07): collapse_edge_after() then holds
-    /// every tracked edge the collapse leaves, carried from the removed vertex, inside its
-    /// envelope, the engine's after-check. The loop's other collapses undo its own splits and
-    /// need none. Per thread, as m_t_ops_entity.
-    mutable wmtk::threading::enumerable_thread_specific<char> m_t_ops_hold{char(0)};
-    /// EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): per vertex, whether it is a front vertex
-    /// that cannot advance next to a region, as the loop marked them at the start of its length
-    /// collapses and swaps; empty elsewhere, and when none is. m_t_ops_can_advance: the loop's
-    /// reading of whether a
-    /// vertex can advance (a front vertex more than tol inside the level set whose take takes
-    /// a face), set for the loop's run.
-    std::vector<char> m_t_ops_cannot_advance;
-    std::function<bool(size_t)> m_t_ops_can_advance;
-    /// The operations t_ops_cannot_advance_kept() refused, for the loop's report.
-    std::atomic<size_t> m_t_ops_cannot_advance_refused{0};
-    /// Whether no marked vertex within two edges of a vertex of the faces fids (an operation's new
-    /// faces) can advance; false, and counted, refuses the operation, which the engine rolls back.
-    bool t_ops_cannot_advance_kept(const std::vector<size_t>& fids);
     /// EXPERIMENTAL_t_ops_grow (TOpsGrow2d.cpp): set around its remeshing
     /// operations, null elsewhere. invariants() asks it last, with the triangles the operation
     /// made, on the mesh as the operation left it; false refuses the operation, which the engine
@@ -3425,12 +3397,9 @@ public:
     /// engine's tests and the grow check (Optimize2d.cpp smooth_after()). The flag
     /// m_t_ops_grow_checked says the check already passed on the mesh as it stands. As 3D's.
     bool m_t_ops_grow_checked = false;
-    size_t m_grow_smooth_tries_taken = 0, m_grow_smooth_tries_none = 0;
     std::function<bool(size_t, const Vector2d&)> m_t_ops_grow_side_ok;
     /// As 3D's.
     std::function<void(const Vector2d&, Vector2d&)> m_t_ops_grow_toward_forbidden;
-    /// Under m_t_ops: face fid's tags as tracking reads them: as stored.
-    CellTag t_ops_tags(size_t fid) const;
     /// t_split's placement (EdgeSplitMode::TSplit): the new vertex at `from` + fraction (other end
     /// - `from`), exactly; the split writes the new vertex's id to new_vertex.
     struct TSplitPlacement
@@ -3439,7 +3408,7 @@ public:
         Rational fraction = Rational(0.5);
         size_t new_vertex = size_t(-1);
     };
-    /// Per thread, as m_t_ops_entity.
+    /// Per thread.
     wmtk::threading::enumerable_thread_specific<TSplitPlacement> m_t_split;
 
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,

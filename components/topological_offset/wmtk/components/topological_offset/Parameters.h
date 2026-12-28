@@ -125,28 +125,27 @@ struct Parameters : public wmtk::OptimizerParameters
     /// (TopoOffsetTriMesh / TopoOffsetTetMesh::label_growth()). With optimize_offset false the
     /// grown band is the result. On by default since 2026-11-25 (Uday).
     bool label_growth = true;
-    /// EXPERIMENTAL_t_ops_loop (see the spec, 2026-12-06): the offset loop v0.1, t_split and
-    /// t_collapse under the link condition on the band energy alone, in place of the march, label
-    /// growth and the optimization (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()). One Out
-    /// entry.
+    /// EXPERIMENTAL_t_ops_loop (see the spec, 2026-12-06): with t_ops_grow, the growth loop
+    /// (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_grow()) in place of the march, label growth
+    /// and the optimization. One Out entry.
     bool t_ops_loop = false;
     /// EXPERIMENTAL_t_ops_allow_contact (see the spec, v0.2): tag-name pairs whose boundaries may
-    /// touch under t_ops_loop (TopoOffsetTriMesh / TopoOffsetTetMesh::t_ops_loop()), each with its
+    /// touch under t_ops_loop, each with its
     /// contact type (12-10), "through" or "weld", which the vertex take
     /// (EXPERIMENTAL_t_ops_vertex_take) and the 2D growth loop (EXPERIMENTAL_t_ops_grow) read;
     /// "through" where the entry names none.
     std::vector<std::array<std::string, 3>> t_ops_allow_contact;
     /// EXPERIMENTAL_t_ops_vertex_take (see the spec, 12-10): the growth step's takes are made
     /// per front vertex, each taking all or part of its star off S in one decision
-    /// (TopoOffsetTriMesh::t_ops_loop(), and in 3D TopoOffsetTetMesh::t_ops_loop();
-    /// offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md).
+    /// (offset-runs/loop_v01_cpp_2026-12-06/vertex_take/DESIGN.md). Only the t_ops_no_march check
+    /// below reads it.
     bool t_ops_vertex_take = false;
     /// EXPERIMENTAL_t_ops_no_march (see the spec, 12-10): no march; O starts empty on the input's
     /// boundary and the loop's takes grow it (construct_offset(); 3D not run yet, 12-10). It
     /// adds a weld pair (output tag, selection) to t_ops_allow_contact for every entry.
     bool t_ops_no_march = false;
     /// EXPERIMENTAL_t_ops_grow (see the spec): the growth loop of vertex_take/DESIGN.md (D and D'
-    /// relative to the take at s, 12-12) in place of t_ops_loop()'s rounds
+    /// relative to the take at s, 12-12)
     /// (TopoOffsetTriMesh::t_ops_grow(); needs t_ops_no_march; entries with the same output tags
     /// are one band, other output tags not read yet). 3D (TopoOffsetTetMesh::t_ops_grow()) runs
     /// the same loop one dimension up.
@@ -217,8 +216,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// Log-only: after every operation pass, the held objects' contact topology against the pass
     /// before (TopoOffsetTetMesh / TopoOffsetTriMesh::held_topology_check(); see the spec).
     bool debug_held_topology = false;
-    /// DEBUG_growth_round_log (see the spec): the Growth loop's per-round log-only diagnostics.
-    bool debug_growth_round_log = true;
     /// EXPERIMENTAL_exit_no_folds (see the spec): the loop does not exit while a fold
     /// (TopoOffsetTetMesh::fold_test()) remains.
     bool exit_no_folds = true;
@@ -609,7 +606,6 @@ struct Parameters : public wmtk::OptimizerParameters
         stuck_refine_force_split = json_params["stuck_refine_force_split"];
         offset_amips_weight = json_params["offset_amips_weight"];
         debug_held_topology = json_params["DEBUG_held_topology"];
-        debug_growth_round_log = json_params["DEBUG_growth_round_log"];
         exit_no_folds = json_params["EXPERIMENTAL_exit_no_folds"];
         remesh_pass_after_growth_envelope = json_params["remesh_pass_after_growth_envelope"];
         if (remesh_pass_after_growth_envelope != "front_conv" &&

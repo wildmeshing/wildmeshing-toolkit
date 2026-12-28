@@ -291,8 +291,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // execute offset
         igl::Timer timer;
         timer.start();
-        // EXPERIMENTAL_t_ops_loop (see the spec): the march builds the band, then the offset loop
-        // v0.1 in place of label growth and the optimization (below).
+        // EXPERIMENTAL_t_ops_loop (see the spec): the growth loop in place of label growth and the
+        // optimization (below).
         const bool t_ops = mesh.m_offset_params.t_ops_loop;
         mesh.construct_offset(output_filename);
 
@@ -328,13 +328,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
-        // EXPERIMENTAL_t_ops_loop: the loop grows the band the march built (12-07: born by the
-        // march, an order-free collar of the input complex; before, by the loop's own first
-        // t_split pass, which left it in pieces touching at the input's corners). It reads d
-        // through the exact band integral, which init_offset_potential() builds.
+        // EXPERIMENTAL_t_ops_loop: the growth loop (EXPERIMENTAL_t_ops_grow, 12-11) grows the band.
+        // It reads d through the exact band integral, which init_offset_potential() builds.
         if (t_ops) {
             mesh.init_offset_potential();
-            // EXPERIMENTAL_t_ops_grow (12-11): the growth loop in place of the loop's rounds.
             mesh.t_ops_grow();
         }
 
@@ -626,8 +623,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // execute offset
         igl::Timer timer;
         timer.start();
-        // EXPERIMENTAL_t_ops_loop (see the spec): the march builds the band, then the offset loop
-        // in place of label growth and the optimization (below). As in 2D.
+        // EXPERIMENTAL_t_ops_loop (see the spec): the growth loop in place of label growth and the
+        // optimization (below). As in 2D.
         const bool t_ops = mesh.m_offset_params.t_ops_loop;
         mesh.construct_offset(output_filename);
 
@@ -663,12 +660,11 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
-        // EXPERIMENTAL_t_ops_loop: the loop grows the band the march built. It reads d through
-        // the exact band integral, which init_offset_potential() builds. As in 2D.
+        // EXPERIMENTAL_t_ops_loop: the growth loop (EXPERIMENTAL_t_ops_grow, 12-12) grows the band.
+        // It reads d through the exact band integral, which init_offset_potential() builds. As in
+        // 2D.
         if (t_ops) {
             mesh.init_offset_potential();
-            // EXPERIMENTAL_t_ops_grow (12-12, the 12-12 rules only): the growth loop in place of
-            // the loop's rounds. As in 2D.
             mesh.t_ops_grow();
         }
 

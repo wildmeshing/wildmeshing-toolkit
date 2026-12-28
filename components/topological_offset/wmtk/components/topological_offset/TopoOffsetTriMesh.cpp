@@ -2499,8 +2499,7 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
             // share, the one whose selection holds it). No entry (a Parameters built by hand, the
             // unit tests): ambient. As in 3D. Written over the face's own tags but the protected
             // ones (band_face_tags()). EXPERIMENTAL_t_ops_loop too (Uday, 12-08: protected_tags
-            // applies to the march alone); the loop's own operations then concatenate
-            // (t_ops_loop()).
+            // applies to the march alone).
             const size_t k = band_face_entry(f_id);
             const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag{0};
             m_face_attribute[f_id].tags = band_face_tags(m_face_attribute[f_id].tags, ids);
@@ -2615,10 +2614,8 @@ bool TopoOffsetTriMesh::edge_bounds_regions(const Tuple& e) const
     if (m_edge_extra[eid].on_curve || edge_has_any_tag(eid)) return true;
     const std::optional<Tuple> opp = e.switch_face(*this);
     if (!opp) return false; // the wall bounds none: the box rule holds it, as 3D
-    // EXPERIMENTAL_t_ops_loop, after the march (m_t_ops): a face the loop gives the band keeps
-    // every tag (t_ops_loop()'s add_band()), so a triangle's regions are its tags as stored, as
-    // the loop's tracking reads them (edge_is_on_surface()). Read as above, the R2 boundary a
-    // join covers would be untracked while the loop still tracks it.
+    // Under m_t_ops (the grow loop's smoothing pass) a triangle's regions are its tags as
+    // stored.
     const auto regions = [&](const size_t f) {
         const CellTag& g = m_face_attribute[f].tags;
         return m_face_extra[f].label == 2 && !m_t_ops ? m_offset_params.protected_kept(g) : g;
@@ -2692,9 +2689,7 @@ bool TopoOffsetTriMesh::invariants(const std::vector<Tuple>& tris)
     // is not (an un-rounded vertex handed on in V_rational: m_posf is only its rounding, in which
     // its cells can be flat or inverted). A flat face is refused, as before. Const, so smoothing,
     // which runs this on a ring of neighbours, records no read (TriOptimizerMesh::smooth_after()).
-    // Inside a whole join of EXPERIMENTAL_t_ops_loop every face passes (see m_t_ops_join).
     const bool grow_checked = std::exchange(m_t_ops_grow_checked, false); // see the flag
-    if (m_t_ops_join.local()) return true;
     for (const Tuple& t : tris) {
         if (is_inverted(oriented_tri_vids(t))) return false;
     }

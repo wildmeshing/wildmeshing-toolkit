@@ -205,25 +205,6 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
     if (eid == static_cast<size_t>(-1) || !t.is_valid(*this)) {
         return false;
     }
-    // EXPERIMENTAL_t_ops_loop: tracked iff the two faces carry different tag sets, read from the
-    // faces as they are (t_ops_tags()), or the edge carries a tag of its own, the curve group or
-    // an edge tag (edge_own_tags_held()), which the loop never releases: it concatenates, as the
-    // faces' tags (Uday, 12-08); an edge of the domain wall, with one face, is not tracked. For
-    // one tag (m_t_ops_entity): its boundary, or an edge carrying it. The grow loop
-    // (EXPERIMENTAL_t_ops_grow): the stored record below. As 3D's face_is_on_surface(); 2D's
-    // vertex_is_on_surface() reads this, so it follows.
-    if (m_t_ops && !m_offset_params.t_ops_grow) {
-        const std::optional<Tuple> other = t.switch_face(*this);
-        if (!other) return false;
-        const CellTag t1 = t_ops_tags(t.fid(*this));
-        const CellTag t2 = t_ops_tags(other->fid(*this));
-        const int64_t entity = m_t_ops_entity.local();
-        if (entity == -2) return false; // the mesh alone (t_ops_loop())
-        if (entity >= 0) {
-            return t1.count(entity) != t2.count(entity) || edge_own_tags_held(t).count(entity) > 0;
-        }
-        return t1 != t2 || !edge_own_tags_held(t).empty();
-    }
     // The edge's own tracking record, never a comparison of the incident faces' tag sets: it is
     // assigned from the input partition, propagated by split, collapse and swap alike, and
     // cleared only where the band covers a region boundary and no tag set differs across it any
@@ -233,11 +214,6 @@ bool TopoOffsetTriMesh::edge_is_on_surface(const std::array<size_t, 2>& vids) co
     // Spelled out rather than delegating to is_edge_on_surface(vids) so the tuple lookup the
     // guard above already paid for is reused.
     return m_edge_attribute[eid].m_is_surface_fs;
-}
-
-CellTag TopoOffsetTriMesh::t_ops_tags(const size_t fid) const
-{
-    return m_face_attribute[fid].tags;
 }
 
 bool TopoOffsetTriMesh::vertex_is_on_surface(const size_t vid) const
@@ -500,10 +476,6 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
         ++m_repulsion_embed_refused;
         return false;
     }
-    if (m_t_ops) {
-        // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10)
-        if (!t_ops_cannot_advance_kept(made)) return false;
-    }
     // TriWild's rules (m_op_rules): the engine's max rule decided before this hook
     // (swap_quality_allowed()); no sum rule. As 3D's.
     if (!triwild_rules()) {
@@ -522,31 +494,13 @@ bool TopoOffsetTriMesh::swap_edge_after(const Tuple& t)
 
 bool TopoOffsetTriMesh::collapse_edge_after(const Tuple& t)
 {
-    // EXPERIMENTAL_t_ops_loop decides before it collapses by rules of its own (t_ops_loop()), and
-    // keeps the stored state as the engine does: the bookkeeping alone, none of the rules here or
-    // the engine's but the envelope rule in the length collapses (below); the engine's
-    // invariants() still refuses an inverted face. The engine's split reads that state: it holds
-    // a tracked edge's halves to the edge's envelope, and the edge's labels say which. MEASURED
-    // (12-07, the 63 runs of the 2D cases): skipping the bookkeeping, 51 runs left region-boundary
-    // edges untracked, up to 231; with it none, and the same outcome round by round in every run.
-    if (m_t_ops) {
-        // The length collapses (m_t_ops_hold, 12-07): main's envelope rule, the engine's
-        // after-check (TriOptimizerMesh::collapse_edge_after()): each tracked edge the collapse
-        // leaves at the survivor, carried from the removed vertex, lies inside its envelope (the
-        // per-tag tubes of build_boundary_envelopes(); a front edge has none,
-        // surface_envelope_for_edge()). The vertices of A and of region boundaries collapse
-        // under it; before, they were frozen. MEASURED (the 24 2D cases, serial): every region
-        // boundary within 0.54 eps of the input's; the same 20 converge, most in fewer rounds.
-        if (m_t_ops_hold.local()) {
-            for (const auto& [vids, attr] : collapse_cache.local().surface_edges) {
-                if (surface_segment_is_outside(vids[0], vids[1], attr)) return false;
-            }
-        }
-        if (!TriOptimizerMesh::collapse_edge_bookkeeping_after(t)) return false;
-        // EXPERIMENTAL_t_ops_keep_cannot_advance (12-10): t is at the survivor, whose faces are
-        // the ones the collapse made.
-        return t_ops_cannot_advance_kept(get_one_ring_fids_for_vertex(t.vid(*this)));
-    }
+    // Under m_t_ops the stored state is kept as the engine keeps it: the bookkeeping alone, none
+    // of the rules here or the engine's; the engine's invariants() still refuses an inverted face.
+    // The engine's split reads that state: it holds a tracked edge's halves to the edge's
+    // envelope, and the edge's labels say which. MEASURED (12-07, the 63 runs of the 2D cases):
+    // skipping the bookkeeping, 51 runs left region-boundary edges untracked, up to 231; with it
+    // none.
+    if (m_t_ops) return TriOptimizerMesh::collapse_edge_bookkeeping_after(t);
     const size_t v2_id = collapse_cache.local().v2_id;
     // THE ENERGY RULE for a collapse (see tri_energy()): the sum of tri_energy() over the faces
     // the collapse changed -- the survivor's ring less v2's old faces outside v1's ring, which
@@ -1332,12 +1286,10 @@ bool TopoOffsetTriMesh::smooth_after(const Tuple& t)
                     after = std::max(after, smoothing_cell_energy(ring[i], q));
                 }
                 if (ok && after <= before && m_t_ops_grow_check(locs)) {
-                    ++m_grow_smooth_tries_taken;
                     m_t_ops_grow_checked = true;
                     return true;
                 }
             }
-            ++m_grow_smooth_tries_none;
             return false; // the engine rolls the position and the stored qualities back
         }
         return TriOptimizerMesh::smooth_after(t);

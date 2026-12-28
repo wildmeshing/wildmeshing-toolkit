@@ -441,11 +441,8 @@ bool TopoOffsetTetMesh::face_bounds_regions(const Tuple& f) const
     // between a band cell and a cell of its old region's complement bounds nothing any more -- the
     // front runs there, and only there. Uday 2026-11-27: growth eats into an unprotected region,
     // and the faces it uncovers are front, not that region's surface, from the flip on.
-    // EXPERIMENTAL_t_ops_loop, after the march (m_t_ops): a cell the loop gives the band keeps
-    // every tag (t_ops_loop()'s add_band()), so a cell's regions are its tags as stored, as the
-    // loop's tracking reads them (face_is_on_surface()). Read as above, the region boundary a
-    // join covers would be untracked while the loop still tracks it. As 2D's
-    // edge_bounds_regions().
+    // Under m_t_ops (the grow loop's smoothing pass) a cell's regions are its tags as stored. As
+    // 2D's edge_bounds_regions().
     const std::optional<Tuple> opp = f.switch_tetrahedron(*this);
     if (opp) {
         const auto regions = [&](const size_t t) {
@@ -2749,21 +2746,6 @@ bool TopoOffsetTetMesh::is_order_2_edge(const Tuple& e) const
 
 size_t TopoOffsetTetMesh::get_order_of_vertex(const size_t vid) const
 {
-    // EXPERIMENTAL_t_ops_loop: from the faces as face_is_on_surface() then reads them, from the
-    // tags, not the stored order, which the loop does not keep (2D reads its orders live,
-    // TriMesh); cached inside the loop's link condition (m_t_ops_in_link). The grow loop
-    // (EXPERIMENTAL_t_ops_grow) keeps the stored order (TOpsGrow3d.cpp).
-    if (m_t_ops && !m_offset_params.t_ops_grow) {
-        if (!m_t_ops_in_link.local()) return compute_vertex_order(vid);
-        const int64_t entity = m_t_ops_entity.local();
-        std::vector<std::pair<int64_t, size_t>>& at = m_t_ops_order_cache.local()[vid];
-        for (const auto& [e, order] : at) {
-            if (e == entity) return order;
-        }
-        const size_t order = compute_vertex_order(vid);
-        at.emplace_back(entity, order);
-        return order;
-    }
     return m_vertex_attribute.at(vid).m_order;
 }
 
@@ -3726,9 +3708,7 @@ bool TopoOffsetTetMesh::invariants(const std::vector<Tuple>& tets)
     // is not (an un-rounded vertex handed on in V_rational: m_posf is only its rounding, in which
     // its cells can be flat or inverted). A flat tet is refused, as before. Const, so smoothing,
     // which runs this on a ring of neighbours, records no read (TetOptimizerMesh::smooth_after()).
-    // Inside a whole join of EXPERIMENTAL_t_ops_loop every cell passes (see m_t_ops_join).
     const bool grow_checked = std::exchange(m_t_ops_grow_checked, false); // see the flag
-    if (m_t_ops_join.local()) return true;
     for (const Tuple& t : tets) {
         if (is_inverted(oriented_tet_vids(t))) return false;
     }
