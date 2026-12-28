@@ -1,4 +1,4 @@
-// GrowthExact on cases worked out by hand (coding_plan.md, stages 3, 4, 5, 7 and 13).
+// GrowthExact on cases worked out by hand.
 #include <catch2/catch_test_macros.hpp>
 
 #include <wmtk/components/topological_offset/GrowthExact.hpp>
@@ -244,7 +244,7 @@ TEST_CASE("grow-exact-rule-that-cannot-cut-throws", "[grow_exact]")
     const auto p = params(Q(10), Q(1, 4), Q(1), Q(1, 8));
     CHECK_THROWS_AS(
         root_on_edge(I, P3(Q(1), Q(0)), P3(Q(2), Q(0)), Q(1), Q(400), p),
-        std::logic_error);
+        std::runtime_error);
 }
 
 // ---- the rise rule on a triangle (d = 3).
@@ -274,7 +274,7 @@ TEST_CASE("grow-exact-rise-on-triangle-circumcenter", "[grow_exact]")
 
 TEST_CASE("grow-exact-rise-on-triangle-no-rational-point", "[grow_exact]")
 {
-    // lem:exact-triangle(c): f >= 1 on T only at an irrational point P, where f = 1.
+    // f >= 1 on T only at an irrational point P, where f = 1.
     const std::vector<Vector3r> V{
         P3(Q(0), Q(1), Q(0)),
         P3(Q(1), Q(1), Q(1)),
