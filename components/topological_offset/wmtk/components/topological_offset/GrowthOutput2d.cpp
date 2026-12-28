@@ -22,18 +22,21 @@ void Growth2d::write_frame(const std::string& path)
             {{row[t[0]], row[t[1]], row[t[2]]},
              m_mesh.m_face_extra[fid].label,
              !allowed_face(fid),
-             feature_f(fid)});
+             m_mesh.tracked_feature_f(m_tfs, fid)});
     }
     for (const auto& [a, b] : all_edges())
         cells.push_back(
             {{row[a], row[b]},
              m_mesh.m_edge_extra[eid_of(a, b)].label,
              !allowed_edge(a, b),
-             feature_e(a, b)});
+             m_mesh.tracked_feature_e(m_tfs, a, b)});
     for (const Tuple& t : verts) {
         const size_t v = t.vid(m_mesh);
         cells.push_back(
-            {{row[v]}, m_mesh.m_vertex_extra[v].label, !allowed_vertex(v), feature_v(v)});
+            {{row[v]},
+             m_mesh.m_vertex_extra[v].label,
+             !allowed_vertex(v),
+             m_mesh.tracked_feature_v(m_tfs, v)});
     }
     write_growth_frame(path, V, f, cells);
 }
@@ -47,9 +50,10 @@ std::vector<std::array<size_t, 4>> Growth2d::feature_counts()
         if (c.size() <= size_t(id)) c.resize(size_t(id) + 1, {{0, 0, 0, 0}});
         ++c[size_t(id)][size_t(d)];
     };
-    for (const size_t fid : all_fids()) add(feature_f(fid), 2);
-    for (const auto& [a, b] : all_edges()) add(feature_e(a, b), 1);
-    for (const Tuple& t : m_mesh.get_vertices()) add(feature_v(t.vid(m_mesh)), 0);
+    for (const size_t fid : all_fids()) add(m_mesh.tracked_feature_f(m_tfs, fid), 2);
+    for (const auto& [a, b] : all_edges()) add(m_mesh.tracked_feature_e(m_tfs, a, b), 1);
+    for (const Tuple& t : m_mesh.get_vertices())
+        add(m_mesh.tracked_feature_v(m_tfs, t.vid(m_mesh)), 0);
     c.resize(m_tfs.names.size(), {{0, 0, 0, 0}});
     return c;
 }

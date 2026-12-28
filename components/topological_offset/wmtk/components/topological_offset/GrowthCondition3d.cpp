@@ -1,6 +1,7 @@
 #include "Growth3d.hpp"
 
 #include <wmtk/utils/Logger.hpp>
+#include <wmtk/utils/ManifoldCheck.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -19,14 +20,19 @@ namespace wmtk::components::topological_offset {
 // (a rim), on three or more, or on two of different surfaces; else in its surface or region.
 int TopoOffsetTetMesh::tracked_feature_t(TrackedFeatures& tf, const size_t tid)
 {
+    const auto [it, unread] = tf.of_t.try_emplace(sorted<4>(oriented_tet_vids(tid)));
+    if (!unread) return it->second;
     const auto s = tf_cell_set(tf, m_tet_attribute[tid].tag);
     FKey key{0};
     put_set(key, s);
-    return tf_id(tf, key, 3, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
+    return it->second =
+               tf_id(tf, key, 3, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
 }
 
 int TopoOffsetTetMesh::tracked_feature_f(TrackedFeatures& tf, const std::array<size_t, 3>& f)
 {
+    const auto [it, unread] = tf.of_f.try_emplace(sorted<3>(f));
+    if (!unread) return it->second;
     std::set<std::vector<int64_t>> sides;
     size_t n = 0; // the tets at f
     for (const size_t t : tets_of_face(f)) {
@@ -42,32 +48,25 @@ int TopoOffsetTetMesh::tracked_feature_f(TrackedFeatures& tf, const std::array<s
         FKey key{0};
         put_set(key, *sides.begin());
         const auto s = *sides.begin();
-        return tf_id(tf, key, 3, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
+        return it->second =
+                   tf_id(tf, key, 3, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
     }
     FKey key{1};
     put_set(key, tags);
     key.push_back(int64_t(sides.size()));
     for (const auto& s : sides) put_set(key, s);
-    return tf_id(tf, key, 2, [&] {
-        return "surface " +
-               (tags.empty() ? std::string() : tf_set_name(m_tag_id_to_name, tags) + " in ") +
-               tf_names_of(m_tag_id_to_name, sides, " | ");
-    });
+    return it->second = tf_id(tf, key, 2, [&] {
+               return "surface " +
+                      (tags.empty() ? std::string()
+                                    : tf_set_name(m_tag_id_to_name, tags) + " in ") +
+                      tf_names_of(m_tag_id_to_name, sides, " | ");
+           });
 }
-
-// The feature memo also serves the edge and face reads inside a vertex's and an edge's feature:
-// each is of a simplex of the closed star, whose entry is true while only splits change it
-// (memo_forget() drops it). Why: re-reading them was 28 % of a collapse pass.
-namespace {
-
-thread_local const std::function<int(size_t, size_t)>* g_feature_e_hook = nullptr;
-thread_local const std::function<int(const std::array<size_t, 3>&)>* g_feature_f_hook = nullptr;
-thread_local const TrackedFeatures* g_feature_tf =
-    nullptr; // the memo's features; others read directly
-} // namespace
 
 int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, const size_t b)
 {
+    const auto [it, unread] = tf.of_e.try_emplace(sorted<2>({{a, b}}));
+    if (!unread) return it->second;
     // A plain edge: no edge tag, every tet at it of one tag set (the skipped tags left out), every
     // face at it in two tets and with no face tag. Then each face at it is in its region, and so is
     // the edge: the region of its tets' set. Why: tracked_feature_e() was 11 % of the run.
@@ -111,67 +110,66 @@ int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
                 }
             }
         }
-        if (plain) return tracked_feature_t(tf, tids[0]);
+        if (plain) return it->second = tracked_feature_t(tf, tids[0]);
     }
-    const auto slow = [&]() -> int {
-        std::vector<int64_t> etags;
-        const size_t eid = tuple_from_edge({{a, b}}).eid(*this);
-        for (const auto& [id, bit] : m_edge_tag_bit) {
-            if (edge_has_tag(eid, bit) && !tf.skip.count(id)) etags.push_back(id);
+    std::vector<int64_t> etags;
+    const size_t eid = tuple_from_edge({{a, b}}).eid(*this);
+    for (const auto& [id, bit] : m_edge_tag_bit) {
+        if (edge_has_tag(eid, bit) && !tf.skip.count(id)) etags.push_back(id);
+    }
+    std::sort(etags.begin(), etags.end());
+    std::set<std::vector<int64_t>> around;
+    std::set<std::array<size_t, 3>> faces;
+    for (const size_t t : get_incident_tids_for_edge(a, b)) {
+        around.insert(tf_cell_set(tf, m_tet_attribute[t].tag));
+        for (const size_t c : oriented_tet_vids(t)) {
+            if (c == a || c == b) continue;
+            std::array<size_t, 3> f{{a, b, c}};
+            std::sort(f.begin(), f.end());
+            faces.insert(f);
         }
-        std::sort(etags.begin(), etags.end());
-        std::set<std::vector<int64_t>> around;
-        std::set<std::array<size_t, 3>> faces;
-        for (const size_t t : get_incident_tids_for_edge(a, b)) {
-            around.insert(tf_cell_set(tf, m_tet_attribute[t].tag));
-            for (const size_t c : oriented_tet_vids(t)) {
-                if (c == a || c == b) continue;
-                std::array<size_t, 3> f{{a, b, c}};
-                std::sort(f.begin(), f.end());
-                faces.insert(f);
+    }
+    std::set<int64_t> ftags;
+    std::set<int> surfaces;
+    int n = 0, region = -1;
+    for (const auto& f : faces) {
+        const int ff = tracked_feature_f(tf, f);
+        if (tf.dims[size_t(ff)] == 2) {
+            ++n;
+            surfaces.insert(ff);
+            for (const int64_t id : face_own_tags_held(std::get<1>(tuple_from_face(f)))) {
+                if (!tf.skip.count(id)) ftags.insert(id);
             }
+        } else {
+            region = ff;
         }
-        std::set<int64_t> ftags;
-        std::set<int> surfaces;
-        int n = 0, region = -1;
-        for (const auto& f : faces) {
-            const int ff = g_feature_f_hook && &tf == g_feature_tf ? (*g_feature_f_hook)(f)
-                                                                   : tracked_feature_f(tf, f);
-            if (tf.dims[size_t(ff)] == 2) {
-                ++n;
-                surfaces.insert(ff);
-                for (const int64_t id : face_own_tags_held(std::get<1>(tuple_from_face(f)))) {
-                    if (!tf.skip.count(id)) ftags.insert(id);
-                }
-            } else {
-                region = ff;
-            }
-            // on the mesh boundary: a face with one tet
-            if (tets_of_face(f).size() < 2) around.insert({-1});
-        }
-        if (etags.empty() && n == 0 && region >= 0) return region;
-        if (etags.empty() && n == 2 && surfaces.size() == 1) return *surfaces.begin();
-        const std::vector<int64_t> ft(ftags.begin(), ftags.end());
-        FKey key{2};
-        put_set(key, etags);
-        key.push_back(int64_t(around.size()));
-        for (const auto& s : around) put_set(key, s);
-        put_set(key, ft);
-        key.push_back(n == 1 ? 1 : 0);
-        return tf_id(tf, key, 1, [&] {
-            return "curve " +
-                   (etags.empty() ? std::string() : tf_set_name(m_tag_id_to_name, etags) + " in ") +
-                   tf_names_of(m_tag_id_to_name, around, " | ") +
-                   (ft.empty() ? std::string()
-                               : "; surfaces " + tf_set_name(m_tag_id_to_name, ft)) +
-                   (n == 1 ? " (rim)" : "");
-        });
-    };
-    return slow();
+        // on the mesh boundary: a face with one tet
+        if (tets_of_face(f).size() < 2) around.insert({-1});
+    }
+    if (etags.empty() && n == 0 && region >= 0) return it->second = region;
+    if (etags.empty() && n == 2 && surfaces.size() == 1) return it->second = *surfaces.begin();
+    const std::vector<int64_t> ft(ftags.begin(), ftags.end());
+    FKey key{2};
+    put_set(key, etags);
+    key.push_back(int64_t(around.size()));
+    for (const auto& s : around) put_set(key, s);
+    put_set(key, ft);
+    key.push_back(n == 1 ? 1 : 0);
+    return it->second = tf_id(tf, key, 1, [&] {
+               return "curve " +
+                      (etags.empty() ? std::string()
+                                     : tf_set_name(m_tag_id_to_name, etags) + " in ") +
+                      tf_names_of(m_tag_id_to_name, around, " | ") +
+                      (ft.empty() ? std::string()
+                                  : "; surfaces " + tf_set_name(m_tag_id_to_name, ft)) +
+                      (n == 1 ? " (rim)" : "");
+           });
 }
 
 int TopoOffsetTetMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
 {
+    const auto [it, unread] = tf.of_v.try_emplace(v);
+    if (!unread) return it->second;
     // A plain star, read without the features of its edges and faces: v has no point tag, every
     // tet at v has one tag set, every face at v is in two tets and has no face tag, and no edge at
     // v has an edge tag (the skipped tags left out). Then every face and edge at v is in the
@@ -240,136 +238,91 @@ int TopoOffsetTetMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
                 return false;
             });
         }
-        if (plain) return tracked_feature_t(tf, tids[0]);
+        if (plain) return it->second = tracked_feature_t(tf, tids[0]);
     }
-    const auto slow = [&]() -> int {
-        std::vector<int64_t> pts;
-        for (const auto& [id, bit] : m_point_tag_bit) {
-            if (vertex_has_point(v, bit) && !tf.skip.count(id)) pts.push_back(id);
-        }
-        std::sort(pts.begin(), pts.end());
-        std::set<std::vector<int64_t>> around;
-        for (const size_t t : get_one_ring_tids_for_vertex(v))
-            around.insert(tf_cell_set(tf, m_tet_attribute[t].tag));
-        std::set<int64_t> etags, ftags;
-        std::set<int> curves, surfaces;
-        int n = 0, region = -1;
-        for (const size_t u : get_one_ring_vids_for_vertex(v)) {
-            const int fe = g_feature_e_hook && &tf == g_feature_tf ? (*g_feature_e_hook)(v, u)
-                                                                   : tracked_feature_e(tf, v, u);
-            if (tf.dims[size_t(fe)] == 1) {
-                ++n;
-                curves.insert(fe);
-                const size_t eid = tuple_from_edge({{v, u}}).eid(*this);
-                for (const auto& [id, bit] : m_edge_tag_bit) {
-                    if (edge_has_tag(eid, bit) && !tf.skip.count(id)) etags.insert(id);
-                }
-            } else if (tf.dims[size_t(fe)] == 2) {
-                surfaces.insert(fe);
-            } else {
-                region = fe;
+    std::vector<int64_t> pts;
+    for (const auto& [id, bit] : m_point_tag_bit) {
+        if (vertex_has_point(v, bit) && !tf.skip.count(id)) pts.push_back(id);
+    }
+    std::sort(pts.begin(), pts.end());
+    std::set<std::vector<int64_t>> around;
+    for (const size_t t : get_one_ring_tids_for_vertex(v))
+        around.insert(tf_cell_set(tf, m_tet_attribute[t].tag));
+    std::set<int64_t> etags, ftags;
+    std::set<int> curves, surfaces;
+    int n = 0, region = -1;
+    for (const size_t u : get_one_ring_vids_for_vertex(v)) {
+        const int fe = tracked_feature_e(tf, v, u);
+        if (tf.dims[size_t(fe)] == 1) {
+            ++n;
+            curves.insert(fe);
+            const size_t eid = tuple_from_edge({{v, u}}).eid(*this);
+            for (const auto& [id, bit] : m_edge_tag_bit) {
+                if (edge_has_tag(eid, bit) && !tf.skip.count(id)) etags.insert(id);
             }
+        } else if (tf.dims[size_t(fe)] == 2) {
+            surfaces.insert(fe);
+        } else {
+            region = fe;
         }
-        // The tracked faces at v (their face tags, and v on the mesh boundary).
-        for (const auto& [f, fid, ts] : faces_at_vertex(v)) {
-            if (ts.size() < 2) around.insert({-1});
-            if (tf.dims[size_t(
-                    g_feature_f_hook && &tf == g_feature_tf ? (*g_feature_f_hook)(f)
-                                                            : tracked_feature_f(tf, f))] != 2)
-                continue;
-            for (const int64_t id : face_own_tags_held(std::get<1>(tuple_from_face(f)))) {
-                if (!tf.skip.count(id)) ftags.insert(id);
-            }
+    }
+    // The tracked faces at v (their face tags, and v on the mesh boundary).
+    for (const auto& [f, fid, ts] : faces_at_vertex(v)) {
+        if (ts.size() < 2) around.insert({-1});
+        if (tf.dims[size_t(tracked_feature_f(tf, f))] != 2) continue;
+        for (const int64_t id : face_own_tags_held(std::get<1>(tuple_from_face(f)))) {
+            if (!tf.skip.count(id)) ftags.insert(id);
         }
-        if (pts.empty() && n == 0 && surfaces.empty() && region >= 0) return region;
-        if (pts.empty() && n == 0 && surfaces.size() == 1) return *surfaces.begin();
-        if (pts.empty() && n == 2 && curves.size() == 1) return *curves.begin();
-        const std::vector<int64_t> et(etags.begin(), etags.end()), ft(ftags.begin(), ftags.end());
-        FKey key{3};
-        put_set(key, pts);
-        key.push_back(int64_t(around.size()));
-        for (const auto& s : around) put_set(key, s);
-        put_set(key, et);
-        put_set(key, ft);
-        key.push_back(n == 1 ? 1 : 0);
-        return tf_id(tf, key, 0, [&] {
-            return "point " +
-                   (pts.empty() ? std::string() : tf_set_name(m_tag_id_to_name, pts) + " ") +
-                   "at " + tf_names_of(m_tag_id_to_name, around, ", ") +
-                   (et.empty() ? std::string() : "; curves " + tf_set_name(m_tag_id_to_name, et)) +
-                   (ft.empty() ? std::string()
-                               : "; surfaces " + tf_set_name(m_tag_id_to_name, ft)) +
-                   (n == 1 ? " (end)" : "");
-        });
-    };
-    return slow();
+    }
+    if (pts.empty() && n == 0 && surfaces.empty() && region >= 0) return it->second = region;
+    if (pts.empty() && n == 0 && surfaces.size() == 1) return it->second = *surfaces.begin();
+    if (pts.empty() && n == 2 && curves.size() == 1) return it->second = *curves.begin();
+    const std::vector<int64_t> et(etags.begin(), etags.end()), ft(ftags.begin(), ftags.end());
+    FKey key{3};
+    put_set(key, pts);
+    key.push_back(int64_t(around.size()));
+    for (const auto& s : around) put_set(key, s);
+    put_set(key, et);
+    put_set(key, ft);
+    key.push_back(n == 1 ? 1 : 0);
+    return it->second = tf_id(tf, key, 0, [&] {
+               return "point " +
+                      (pts.empty() ? std::string() : tf_set_name(m_tag_id_to_name, pts) + " ") +
+                      "at " + tf_names_of(m_tag_id_to_name, around, ", ") +
+                      (et.empty() ? std::string()
+                                  : "; curves " + tf_set_name(m_tag_id_to_name, et)) +
+                      (ft.empty() ? std::string()
+                                  : "; surfaces " + tf_set_name(m_tag_id_to_name, ft)) +
+                      (n == 1 ? " (end)" : "");
+           });
 }
 
-void Growth3d::sync()
+// Whether tracked feature `feature` is allowed, read once per feature.
+bool Growth3d::allowed(const int feature)
 {
     while (m_forbidden.size() < m_tfs.names.size())
-        m_forbidden.push_back(m_forbid_names.count(m_tfs.names[m_forbidden.size()]) ? 1 : 0);
-}
-
-template <class M, class K, class R>
-int Growth3d::memo(M& m, const K& key, const R& read)
-{
-    const auto it = m.find(key);
-    if (it != m.end()) return it->second;
-    const int id = read();
-    sync();
-    m.emplace(key, id);
-    return id;
-}
-
-int Growth3d::feature_t(const size_t tid)
-{
-    return memo(m_memo_t, sorted_tet(tid), [&] { return m_mesh.tracked_feature_t(m_tfs, tid); });
-}
-
-int Growth3d::feature_f(const F3& f)
-{
-    const F3 key = fkey(f);
-    return memo(m_memo_f, key, [&] { return m_mesh.tracked_feature_f(m_tfs, key); });
-}
-
-int Growth3d::feature_e(const size_t a, const size_t b)
-{
-    return memo(m_memo_e, ekey(a, b), [&] { return m_mesh.tracked_feature_e(m_tfs, a, b); });
-}
-
-int Growth3d::feature_v(const size_t v)
-{
-    return memo(m_memo_v, v, [&] { return m_mesh.tracked_feature_v(m_tfs, v); });
-}
-
-void Growth3d::set_feature_hooks()
-{
-    m_fe_hook = [&](const size_t a, const size_t b) { return feature_e(a, b); };
-    m_ff_hook = [&](const F3& f) { return feature_f(f); };
-    g_feature_e_hook = &m_fe_hook;
-    g_feature_f_hook = &m_ff_hook;
-    g_feature_tf = &m_tfs;
+        m_forbidden.push_back(m_forbid_names.count(m_tfs.names[m_forbidden.size()]) > 0);
+    return !m_forbidden[size_t(feature)];
 }
 
 bool Growth3d::allowed_tet(const size_t tid)
 {
-    return m_forbidden[size_t(feature_t(tid))] == 0;
+    return allowed(m_mesh.tracked_feature_t(m_tfs, tid));
 }
 
 bool Growth3d::allowed_face(const F3& f)
 {
-    return m_forbidden[size_t(feature_f(f))] == 0;
+    return allowed(m_mesh.tracked_feature_f(m_tfs, f));
 }
 
 bool Growth3d::allowed_edge(const size_t a, const size_t b)
 {
-    return m_forbidden[size_t(feature_e(a, b))] == 0;
+    return allowed(m_mesh.tracked_feature_e(m_tfs, a, b));
 }
 
 bool Growth3d::allowed_vertex(const size_t v)
 {
-    return m_forbidden[size_t(feature_v(v))] == 0;
+    return allowed(m_mesh.tracked_feature_v(m_tfs, v));
 }
 
 // Forbidding governs claims only: an operation claims only simplices of D(s), every face
@@ -459,7 +412,7 @@ bool Growth3d::low_e(const E2& e)
     if (!solid) return true;
     for (const size_t t : ts) // an edge of a tet of I that is also on a triangle of I_{<k}
         for (const size_t x : sorted_tet(t))
-            if (x != e[0] && x != e[1] && low_f(fkey(F3{{e[0], e[1], x}}))) return true;
+            if (x != e[0] && x != e[1] && low_f(sorted<3>({{e[0], e[1], x}}))) return true;
     return false;
 }
 
@@ -471,175 +424,67 @@ bool Growth3d::low_v(const size_t v)
         for (const size_t y : sorted_tet(t))
             if (y != v) ys.insert(y);
     for (const size_t y : ys)
-        if (low_e(ekey(v, y))) return true;
+        if (low_e(sorted<2>({{v, y}}))) return true;
     return false;
 }
 
-// The manifold rule at v in the state ov: Lk_O(v) is a 2-ball, a 2-sphere or empty, empty only if
-// v is off O or a point of I. X: the link triangles of the tets of O at v; a labelled edge or face
-// at v outside X's faces makes it impure; else X needs one fan at each vertex, to be connected,
-// and V - E + F = 1 or 2 (at dOmega the link is closed by triangles outside, never in X).
-// link_shape(): 0 empty, 1 a 2-ball or 2-sphere, 2 neither; links_ok() passes at I_{<k}.
-int Growth3d::link_shape(const size_t v, const LabelState& ov)
-{
-    const std::vector<size_t> ts = tids_at(v);
-    std::vector<F3> X;
-    std::set<E2> xe;
-    std::set<size_t> xv;
-    for (const size_t t : ts) {
-        F3 f{{0, 0, 0}};
-        size_t i = 0;
-        for (const size_t x : sorted_tet(t))
-            if (x != v && i < 3) f[i++] = x;
-        if (label_in_t(t, ov) == 0) continue;
-        X.push_back(f);
-        for (const E2& e : edges_of_face(f)) xe.insert(e);
-        xv.insert(f.begin(), f.end());
-    }
-    if (X.empty()) return 0;
-    std::vector<size_t> p(X.size());
-    std::iota(p.begin(), p.end(), size_t(0));
-    const std::function<size_t(size_t)> r = [&](const size_t i0) {
-        return p[i0] == i0 ? i0 : (p[i0] = r(p[i0]));
-    };
-    std::map<size_t, std::vector<size_t>> at;
-    for (size_t i0 = 0; i0 < X.size(); ++i0)
-        for (const size_t w : X[i0]) at[w].push_back(i0);
-    for (const auto& [w, idx] : at) { // one fan at w
-        std::vector<size_t> q(idx.size());
-        std::iota(q.begin(), q.end(), size_t(0));
-        const std::function<size_t(size_t)> rq = [&](const size_t i0) {
-            return q[i0] == i0 ? i0 : (q[i0] = rq(q[i0]));
-        };
-        for (size_t a = 0; a < idx.size(); ++a)
-            for (size_t b = a + 1; b < idx.size(); ++b) {
-                size_t common = 0;
-                for (const size_t x : X[idx[a]])
-                    common += std::find(X[idx[b]].begin(), X[idx[b]].end(), x) != X[idx[b]].end();
-                if (common >= 2) q[rq(a)] = rq(b);
-            }
-        size_t n = 0;
-        for (size_t a = 0; a < idx.size(); ++a) n += rq(a) == a;
-        if (n > 1) return 2;
-    }
-    std::map<E2, size_t> first; // connected through edges
-    for (size_t i0 = 0; i0 < X.size(); ++i0)
-        for (const E2& e : edges_of_face(X[i0])) {
-            const auto [it, ins] = first.insert({e, i0});
-            if (!ins) p[r(i0)] = r(it->second);
-        }
-    size_t n = 0;
-    for (size_t i0 = 0; i0 < X.size(); ++i0) n += r(i0) == i0;
-    if (n != 1) return 2;
-    const long chi = long(xv.size()) - long(xe.size()) + long(X.size());
-    return chi == 1 || chi == 2 ? 1 : 2;
-}
-
+// The manifold rule at v in the state ov: Lk_O(v) is a 2-ball, a 2-sphere or empty; every vertex
+// of I_{<k} passes.
 bool Growth3d::links_ok(const size_t v, const LabelState& ov)
 {
-    return low_v(v) || link_shape(v, ov) != 2;
+    return low_v(v) ||
+           utils::vertex_is_manifold(m_mesh, m_mesh.tuple_from_vertex(v), [&](const size_t t) {
+               return label_in_t(t, ov) != 0;
+           });
 }
 
-// The manifold rule at an edge e in the state ov: Lk_O(e), the edges opposite e in the tets of O
-// at e, is an arc, a circle or empty. It lies in Lk(e), an arc or a circle, so it is one iff it is
-// connected: the tets joined through the faces at e. Why: else O could touch itself along an edge
-// between two curve edges of I.
-bool Growth3d::edge_link_ok(const E2& e, const LabelState& ov)
+// The homology over Z2, relative to the simplices left out, of a set of simplices: numbered
+// vertices, edges and faces, and tets.
+bool Growth3d::acyclic(
+    const std::map<size_t, size_t>& nv,
+    const std::map<E2, size_t>& ne,
+    const std::map<F3, size_t>& nf,
+    const std::vector<size_t>& tets)
 {
-    std::vector<E2> op;
-    for (const size_t t : tids_at_edge(e[0], e[1])) {
-        if (label_in_t(t, ov) == 0) continue;
-        E2 o{{0, 0}};
-        size_t i = 0;
-        for (const size_t x : sorted_tet(t))
-            if (x != e[0] && x != e[1] && i < 2) o[i++] = x;
-        op.push_back(o);
+    std::array<std::vector<std::vector<size_t>>, 4> x;
+    x[0].resize(nv.size()), x[1].resize(ne.size()), x[2].resize(nf.size());
+    const auto put = [](std::vector<size_t>& c, const auto& m, const auto& k) {
+        if (const auto it = m.find(k); it != m.end()) c.push_back(it->second);
+    };
+    for (const auto& [e, i] : ne)
+        for (const size_t w : e) put(x[1][i], nv, w);
+    for (const auto& [f, i] : nf)
+        for (const E2& e : edges_of_face(f)) put(x[2][i], ne, e);
+    for (const size_t t : tets) {
+        x[3].emplace_back();
+        for (const F3& f : faces_of(sorted_tet(t))) put(x[3].back(), nf, f);
     }
-    if (op.empty()) return true;
-    std::vector<char> in(op.size(), 0);
-    std::vector<size_t> stack{0};
-    in[0] = 1;
-    size_t n = 1;
-    while (!stack.empty()) {
-        const E2 c = op[stack.back()];
-        stack.pop_back();
-        for (size_t j = 0; j < op.size(); ++j)
-            if (!in[j] &&
-                (op[j][0] == c[0] || op[j][0] == c[1] || op[j][1] == c[0] || op[j][1] == c[1])) {
-                in[j] = 1;
-                ++n;
-                stack.push_back(j);
-            }
-    }
-    return n == op.size();
+    return grow_exact::acyclic(x);
 }
 
-// Rank over Z2 of a 0/1 matrix given as rows of bits.
-size_t Growth3d::rank_z2(std::vector<std::vector<uint64_t>> m)
-{
-    size_t rank = 0;
-    const size_t words = m.empty() ? 0 : m[0].size();
-    for (size_t c = 0; c < words * 64 && rank < m.size(); ++c) {
-        const size_t w = c / 64;
-        const uint64_t bit = uint64_t(1) << (c % 64);
-        size_t piv = rank;
-        while (piv < m.size() && !(m[piv][w] & bit)) ++piv;
-        if (piv == m.size()) continue;
-        std::swap(m[piv], m[rank]);
-        for (size_t i0 = 0; i0 < m.size(); ++i0)
-            if (i0 != rank && (m[i0][w] & bit))
-                for (size_t k0 = 0; k0 < words; ++k0) m[i0][k0] ^= m[rank][k0];
-        ++rank;
-    }
-    return rank;
-}
-
-// The meeting set C n S of the tets T and the state S (ov): the vertices, edges and faces of T
-// in O in that state (no tet of T is in S). Its Betti numbers over Z2, from the ranks r1, r2 of
-// the edge-vertex and face-edge incidences: b0 = V - r1, b1 = E - r1 - r2, b2 = F - r2. C n S
-// is contractible iff b0 = 1, b1 = b2 = 0: a subcomplex of R^3 has no torsion, and Theorem 3's
+// Whether the meeting set C n S of the tets T and the state S (ov) is contractible: the vertices,
+// edges and faces of T in O in that state (no tet of T is in S). It is iff it has the homology of
+// a point, 0 relative to one of its vertices: a subcomplex of R^3 has no torsion, and Theorem 3's
 // proof gives contractible from the homology of a point for d <= 3.
-std::array<long, 3> Growth3d::meeting_betti(const std::vector<size_t>& T, const LabelState& ov)
+bool Growth3d::meeting_set_ok(const std::vector<size_t>& T, const LabelState& ov)
 {
-    std::set<size_t> V;
-    std::set<E2> E;
-    std::set<F3> Fs;
+    size_t v0 = size_t(-1);
+    std::map<size_t, size_t> nv;
+    std::map<E2, size_t> ne;
+    std::map<F3, size_t> nf;
     for (const size_t t : T) {
         const T4 q = sorted_tet(t);
-        for (const size_t x : q)
-            if (label_in_v(x, ov) != 0) V.insert(x);
+        for (const size_t x : q) {
+            if (label_in_v(x, ov) == 0) continue;
+            if (v0 == size_t(-1)) v0 = x;
+            if (x != v0) nv.emplace(x, nv.size());
+        }
         for (const E2& e : edges_of_tet(q))
-            if (label_in_e(e, ov) != 0) E.insert(e);
+            if (label_in_e(e, ov) != 0) ne.emplace(e, ne.size());
         for (const F3& f : faces_of(q))
-            if (label_in_f(f, ov) != 0) Fs.insert(f);
+            if (label_in_f(f, ov) != 0) nf.emplace(f, nf.size());
     }
-    std::map<size_t, size_t> vi;
-    std::map<E2, size_t> ei;
-    for (const size_t x : V) vi.emplace(x, vi.size());
-    for (const E2& e : E) ei.emplace(e, ei.size());
-    std::vector<std::vector<uint64_t>> d1(E.size(), std::vector<uint64_t>(V.size() / 64 + 1, 0));
-    std::vector<std::vector<uint64_t>> d2(Fs.size(), std::vector<uint64_t>(E.size() / 64 + 1, 0));
-    size_t i0 = 0;
-    for (const E2& e : E) {
-        for (const size_t x : e) {
-            const auto it = vi.find(x);
-            if (it != vi.end()) d1[i0][it->second / 64] |= uint64_t(1) << (it->second % 64);
-        }
-        ++i0;
-    }
-    i0 = 0;
-    for (const F3& f : Fs) {
-        for (const E2& e : edges_of_face(f)) {
-            const auto it = ei.find(e);
-            if (it != ei.end()) d2[i0][it->second / 64] |= uint64_t(1) << (it->second % 64);
-        }
-        ++i0;
-    }
-    const size_t r1 = rank_z2(d1), r2 = rank_z2(d2);
-    return std::array<long, 3>{
-        {long(V.size()) - long(r1),
-         long(E.size()) - long(r1) - long(r2),
-         long(Fs.size()) - long(r2)}};
+    return v0 != size_t(-1) && acyclic(nv, ne, nf, {});
 }
 
 // L for a claim of the tets T: T and their faces with label 0 get label 2 (claim() adds the
@@ -710,10 +555,14 @@ Growth3d::PreConditionResult Growth3d::pre_condition(
     for (const size_t t : T)
         for (const E2& e : edges_of_tet(sorted_tet(t)))
             if (lo.count(e[0]) && lo.count(e[1]) && !low_e(e)) es.insert(e);
+    // Lk_O(e) is an arc, a circle or empty: else O could touch itself along an edge between two
+    // curve edges of I.
     for (const E2& e : es)
-        if (!edge_link_ok(e, Av)) return r;
-    r.holds =
-        self || meeting_betti(T, is_claim ? LabelState{} : Av) == std::array<long, 3>{{1, 0, 0}};
+        if (!utils::edge_is_manifold(m_mesh, m_mesh.tuple_from_edge(e), [&](const size_t t) {
+                return label_in_t(t, Av) != 0;
+            }))
+            return r;
+    r.holds = self || meeting_set_ok(T, is_claim ? LabelState{} : Av);
     return r;
 }
 
@@ -735,11 +584,6 @@ void Growth3d::check_input()
                 P(v)[1],
                 P(v)[2]);
     }
-}
-
-bool Growth3d::edge_exists(const size_t a, const size_t b)
-{
-    return !tids_at_edge(a, b).empty();
 }
 
 // A d-simplex is large if its size is at least l, decided exactly.

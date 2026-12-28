@@ -1,6 +1,8 @@
 #include "Growth2d.hpp"
 
+#include <wmtk/utils/VectorUtils.h>
 #include <wmtk/utils/Logger.hpp>
+#include <wmtk/utils/ManifoldCheck.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -16,14 +18,19 @@ namespace wmtk::components::topological_offset {
 // The tracked features: TrackedFeatures.hpp (the key and name helpers, shared with 3D).
 int TopoOffsetTriMesh::tracked_feature_f(TrackedFeatures& tf, const size_t fid)
 {
+    const auto [it, unread] = tf.of_f.try_emplace(sorted<3>(oriented_tri_vids(fid)));
+    if (!unread) return it->second;
     const auto s = tf_cell_set(tf, m_face_attribute[fid].tags);
     FKey key{0};
     put_set(key, s);
-    return tf_id(tf, key, 2, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
+    return it->second =
+               tf_id(tf, key, 2, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
 }
 
 int TopoOffsetTriMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, const size_t b)
 {
+    const auto [it, unread] = tf.of_e.try_emplace(sorted<2>({{a, b}}));
+    if (!unread) return it->second;
     std::set<std::vector<int64_t>> sides;
     const auto fids = get_incident_fids_for_edge(a, b);
     for (const size_t fid : fids) sides.insert(tf_cell_set(tf, m_face_attribute[fid].tags));
@@ -36,21 +43,25 @@ int TopoOffsetTriMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
         FKey key{0};
         put_set(key, *sides.begin());
         const auto s = *sides.begin();
-        return tf_id(tf, key, 2, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
+        return it->second =
+                   tf_id(tf, key, 2, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
     }
     FKey key{1};
     put_set(key, tags);
     key.push_back(int64_t(sides.size()));
     for (const auto& s : sides) put_set(key, s);
-    return tf_id(tf, key, 1, [&] {
-        return "curve " +
-               (tags.empty() ? std::string() : tf_set_name(m_tag_id_to_name, tags) + " in ") +
-               tf_names_of(m_tag_id_to_name, sides, " | ");
-    });
+    return it->second = tf_id(tf, key, 1, [&] {
+               return "curve " +
+                      (tags.empty() ? std::string()
+                                    : tf_set_name(m_tag_id_to_name, tags) + " in ") +
+                      tf_names_of(m_tag_id_to_name, sides, " | ");
+           });
 }
 
 int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
 {
+    const auto [it, unread] = tf.of_v.try_emplace(v);
+    if (!unread) return it->second;
     std::vector<int64_t> pts;
     for (const auto& [id, bit] : m_point_tag_bit) {
         if (vertex_has_point(v, bit) && !tf.skip.count(id)) pts.push_back(id);
@@ -76,8 +87,8 @@ int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
             region = fe;
         }
     }
-    if (pts.empty() && n == 0 && region >= 0) return region;
-    if (pts.empty() && n == 2 && curves.size() == 1) return *curves.begin();
+    if (pts.empty() && n == 0 && region >= 0) return it->second = region;
+    if (pts.empty() && n == 2 && curves.size() == 1) return it->second = *curves.begin();
     const std::vector<int64_t> et(etags.begin(), etags.end());
     FKey key{2};
     put_set(key, pts);
@@ -85,77 +96,45 @@ int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
     for (const auto& s : around) put_set(key, s);
     put_set(key, et);
     key.push_back(n == 1 ? 1 : 0);
-    return tf_id(tf, key, 0, [&] {
-        return "point " + (pts.empty() ? std::string() : tf_set_name(m_tag_id_to_name, pts) + " ") +
-               "at " + tf_names_of(m_tag_id_to_name, around, ", ") +
-               (et.empty() ? std::string() : "; curves " + tf_set_name(m_tag_id_to_name, et)) +
-               (n == 1 ? " (end)" : "");
-    });
+    return it->second = tf_id(tf, key, 0, [&] {
+               return "point " +
+                      (pts.empty() ? std::string() : tf_set_name(m_tag_id_to_name, pts) + " ") +
+                      "at " + tf_names_of(m_tag_id_to_name, around, ", ") +
+                      (et.empty() ? std::string()
+                                  : "; curves " + tf_set_name(m_tag_id_to_name, et)) +
+                      (n == 1 ? " (end)" : "");
+           });
 }
 
 std::vector<size_t> Growth2d::link(const size_t s)
 {
-    std::set<size_t> ring;
-    for (const size_t fid : m_mesh.get_one_ring_fids_for_vertex(s)) {
-        for (const size_t u : m_mesh.oriented_tri_vids(fid)) {
-            if (u != s) ring.insert(u);
-        }
-    }
-    return std::vector<size_t>(ring.begin(), ring.end());
+    std::vector<size_t> ring = m_mesh.get_one_ring_vids_for_vertex_duplicate(s);
+    vector_unique(ring);
+    set_erase(ring, s); // the engine's list has s in it
+    return ring;
 }
 
-void Growth2d::sync()
+// Whether tracked feature `feature` is allowed, read once per feature.
+bool Growth2d::allowed(const int feature)
 {
     while (m_forbidden.size() < m_tfs.names.size())
-        m_forbidden.push_back(m_forbid_names.count(m_tfs.names[m_forbidden.size()]) ? 1 : 0);
-}
-
-template <class M, class K, class R>
-int Growth2d::memo(M& m, const K& key, const R& read)
-{
-    const auto it = m.find(key);
-    if (it != m.end()) return it->second;
-    const int id = read();
-    sync();
-    m.emplace(key, id);
-    return id;
-}
-
-int Growth2d::feature_f(const size_t fid)
-{
-    const auto t = m_mesh.oriented_tri_vids(fid);
-    std::array<size_t, 3> key{{t[0], t[1], t[2]}};
-    std::sort(key.begin(), key.end());
-    return memo(m_memo_f, key, [&] { return m_mesh.tracked_feature_f(m_tfs, fid); });
-}
-
-int Growth2d::feature_e(const size_t a, const size_t b)
-{
-    const std::array<size_t, 2> key{{std::min(a, b), std::max(a, b)}};
-    return memo(m_memo_e, key, [&] { return m_mesh.tracked_feature_e(m_tfs, a, b); });
-}
-
-int Growth2d::feature_v(const size_t v)
-{
-    return memo(m_memo_v, v, [&] { return m_mesh.tracked_feature_v(m_tfs, v); });
+        m_forbidden.push_back(m_forbid_names.count(m_tfs.names[m_forbidden.size()]) > 0);
+    return !m_forbidden[size_t(feature)];
 }
 
 bool Growth2d::allowed_face(const size_t fid)
 {
-    const int id = feature_f(fid);
-    return m_forbidden[size_t(id)] == 0;
+    return allowed(m_mesh.tracked_feature_f(m_tfs, fid));
 }
 
 bool Growth2d::allowed_edge(const size_t a, const size_t b)
 {
-    const int id = feature_e(a, b);
-    return m_forbidden[size_t(id)] == 0;
+    return allowed(m_mesh.tracked_feature_e(m_tfs, a, b));
 }
 
 bool Growth2d::allowed_vertex(const size_t v)
 {
-    const int id = feature_v(v);
-    return m_forbidden[size_t(id)] == 0;
+    return allowed(m_mesh.tracked_feature_v(m_tfs, v));
 }
 
 // Forbidding governs claims only: an operation claims only simplices of D(s), every face
@@ -171,71 +150,6 @@ bool Growth2d::claimed_forbidden(const size_t fid)
         if (!allowed_edge(t[j], t[(j + 1) % 3]) || !allowed_vertex(t[j])) return true;
     }
     return false;
-}
-
-Growth2d::Link Growth2d::link_of(const size_t s)
-{
-    Link r;
-    for (const size_t fid : m_mesh.get_one_ring_fids_for_vertex(s)) {
-        LinkEdge e{{0, 0}};
-        size_t i = 0;
-        for (const size_t u : m_mesh.oriented_tri_vids(fid))
-            if (u != s && i < 2) e[i++] = u;
-        std::sort(e.begin(), e.end());
-        r[fid] = e;
-    }
-    return r;
-}
-
-// All of L: the link edges, and at s on dOmega two edges outside the domain, forbidden, that
-// join the ends of the arc (the vertices in one link edge) to one more vertex. Why: on the arc
-// alone, the test below refuses an X in its middle, whose complement is two pieces there and
-// one piece on the circle.
-std::set<Growth2d::LinkEdge> Growth2d::closed_link(const Link& lk)
-{
-    const size_t outside = size_t(-1); // no vertex of the mesh
-    std::set<LinkEdge> A;
-    std::map<size_t, size_t> n;
-    for (const auto& [f, e] : lk) {
-        A.insert(e);
-        ++n[e[0]];
-        ++n[e[1]];
-    }
-    for (const auto& [v, k] : n)
-        if (k == 1) A.insert(LinkEdge{{v, outside}});
-    return A;
-}
-
-// T connected through shared vertices
-bool Growth2d::connected(const std::vector<LinkEdge>& T)
-{
-    if (T.empty()) return true;
-    std::vector<size_t> p(T.size());
-    std::iota(p.begin(), p.end(), size_t(0));
-    const std::function<size_t(size_t)> r = [&](const size_t i) {
-        return p[i] == i ? i : (p[i] = r(p[i]));
-    };
-    std::map<size_t, size_t> first;
-    for (size_t i = 0; i < T.size(); ++i)
-        for (const size_t v : T[i]) {
-            const auto [it, ins] = first.insert({v, i});
-            if (!ins) p[r(i)] = r(it->second);
-        }
-    size_t n = 0;
-    for (size_t i = 0; i < T.size(); ++i) n += r(i) == i;
-    return n == 1;
-}
-
-// The manifold rule (ball), the arc test: X a subset of A (A: all of L)
-bool Growth2d::arc_test(const std::set<LinkEdge>& X, const std::set<LinkEdge>& A)
-{
-    if (X.size() == A.size()) return true;
-    if (X.empty()) return false;
-    const std::vector<LinkEdge> xv(X.begin(), X.end());
-    std::vector<LinkEdge> cv;
-    for (const LinkEdge& e : A)
-        if (!X.count(e)) cv.push_back(e);
-    return connected(xv) && connected(cv);
 }
 
 // An operation is made only if, with C the changed triangles and their faces, (1) in O before and
@@ -259,11 +173,6 @@ bool Growth2d::low_v(const size_t v)
     return false;
 }
 
-Growth2d::LinkEdge Growth2d::link_edge_key(const size_t a, const size_t b)
-{
-    return LinkEdge{{std::min(a, b), std::max(a, b)}};
-}
-
 bool Growth2d::ov_f(const LabelState& o, const size_t f)
 {
     return o.f_on.count(f) > 0 || (inO_f(f) && o.f_off.count(f) == 0);
@@ -271,7 +180,7 @@ bool Growth2d::ov_f(const LabelState& o, const size_t f)
 
 bool Growth2d::ov_e(const LabelState& o, const size_t a, const size_t b)
 {
-    const LinkEdge e = link_edge_key(a, b);
+    const E2 e = sorted<2>({{a, b}});
     return o.e_on.count(e) > 0 || (inO_e(a, b) && o.e_off.count(e) == 0);
 }
 
@@ -280,46 +189,35 @@ bool Growth2d::ov_v(const LabelState& o, const size_t v)
     return o.v_on.count(v) > 0 || (inO_v(v) && o.v_off.count(v) == 0);
 }
 
-// Lk_{O_k}(v) in state o: 0 empty, 1 an arc or the circle, 2 neither.
-int Growth2d::link_shape(const LabelState& o, const size_t v)
-{
-    const Link lk = link_of(v);
-    std::set<LinkEdge> X;
-    for (const auto& [f, e] : lk)
-        if (ov_f(o, f)) X.insert(e);
-    return X.empty() ? 0 : arc_test(X, closed_link(lk)) ? 1 : 2;
-}
-
-// The manifold rule (links) at v in state o: Lk_{O_k}(v) is empty, an arc or the circle; every
-// vertex of I_{<k} passes.
+// The manifold rule at v in state o: Lk_O(v) is empty, an arc or the circle; every vertex of
+// I_{<k} passes.
 bool Growth2d::links_ok(const LabelState& o, const size_t v)
 {
-    return low_v(v) || link_shape(o, v) != 2;
+    return low_v(v) ||
+           utils::vertex_is_manifold(m_mesh, m_mesh.tuple_from_vertex(v), [&](const size_t f) {
+               return ov_f(o, f);
+           });
 }
 
 // The meeting set C n S of the changed triangles T, S as an overlay: no triangle of T is in S,
 // so C n S is a graph; contractible iff non-empty, connected and V - E = 1.
 bool Growth2d::meeting_set_ok(const std::vector<size_t>& T, const LabelState& S)
 {
-    std::set<size_t> vs;
-    std::set<LinkEdge> es;
+    std::map<size_t, size_t> vs; // each vertex's number
+    std::set<E2> es;
     for (const size_t f : T) {
         const auto t = m_mesh.oriented_tri_vids(f);
         for (size_t i = 0; i < 3; ++i) {
-            if (ov_v(S, t[i])) vs.insert(t[i]);
-            if (ov_e(S, t[i], t[(i + 1) % 3])) es.insert(link_edge_key(t[i], t[(i + 1) % 3]));
+            if (ov_v(S, t[i])) vs.emplace(t[i], vs.size());
+            if (ov_e(S, t[i], t[(i + 1) % 3])) es.insert(sorted<2>({{t[i], t[(i + 1) % 3]}}));
         }
     }
-    if (vs.empty() || vs.size() != es.size() + 1) return false;
-    std::map<size_t, size_t> p;
-    for (const size_t v : vs) p[v] = v;
-    const std::function<size_t(size_t)> r = [&](const size_t i) {
-        return p[i] == i ? i : (p[i] = r(p[i]));
-    };
-    for (const LinkEdge& e : es) p[r(e[0])] = r(e[1]);
-    size_t n = 0;
-    for (const size_t v : vs) n += r(v) == v;
-    return n == 1;
+    if (vs.size() != es.size() + 1) return false;
+    label_change::detail::UnionFind parts(vs.size());
+    for (const E2& e : es) parts.join(vs.at(e[0]), vs.at(e[1]));
+    for (size_t i = 1; i < vs.size(); ++i)
+        if (parts.find(i) != parts.find(0)) return false;
+    return true;
 }
 
 // The state after the operation at s on triangles T. Claim: T and their faces not in O. Give-up:
@@ -337,7 +235,7 @@ Growth2d::state_after(const size_t s, const std::vector<size_t>& T, const bool c
             for (size_t i = 0; i < 3; ++i) {
                 if (!ov_v(o, t[i])) o.v_on.insert(t[i]);
                 if (!ov_e(o, t[i], t[(i + 1) % 3]))
-                    o.e_on.insert(link_edge_key(t[i], t[(i + 1) % 3]));
+                    o.e_on.insert(sorted<2>({{t[i], t[(i + 1) % 3]}}));
             }
         }
         return o;
@@ -347,9 +245,9 @@ Growth2d::state_after(const size_t s, const std::vector<size_t>& T, const bool c
         if (inO_f(f)) o.f_off.insert(f);
     }
     const auto off_e = [&](const size_t a, const size_t b) {
-        o.e_on.erase(link_edge_key(a, b));
+        o.e_on.erase(sorted<2>({{a, b}}));
         if (inO_e(a, b) && m_mesh.m_edge_extra[eid_of(a, b)].label != 1)
-            o.e_off.insert(link_edge_key(a, b));
+            o.e_off.insert(sorted<2>({{a, b}}));
     };
     const auto off_v = [&](const size_t v) {
         o.v_on.erase(v);
@@ -364,10 +262,10 @@ Growth2d::state_after(const size_t s, const std::vector<size_t>& T, const bool c
         if (!kept) off_e(s, y);
     }
     if (s_left) off_v(s);
-    std::set<LinkEdge> le;
+    std::set<E2> le;
     std::set<size_t> lv;
     for (const size_t f : T) {
-        LinkEdge e{{0, 0}};
+        E2 e{{0, 0}};
         size_t i = 0;
         for (const size_t u : m_mesh.oriented_tri_vids(f))
             if (u != s && i < 2) e[i++] = u;
@@ -375,7 +273,7 @@ Growth2d::state_after(const size_t s, const std::vector<size_t>& T, const bool c
         le.insert(e);
         lv.insert(e.begin(), e.end());
     }
-    for (const LinkEdge& e : le) {
+    for (const E2& e : le) {
         if (m_mesh.m_edge_extra[eid_of(e[0], e[1])].label != 2 || !ov_e(o, e[0], e[1])) continue;
         bool kept = false;
         for (const size_t f : m_mesh.get_incident_fids_for_edge(e[0], e[1]))

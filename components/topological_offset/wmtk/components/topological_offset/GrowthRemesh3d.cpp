@@ -129,7 +129,7 @@ void Growth3d::kept_drop(Kept2& k, const std::vector<T4>& removed, const size_t 
         for (size_t& x : m) {
             if (x == a) x = b;
         }
-        put(tkey(m));
+        put(sorted<4>(m));
     }
     const size_t none = size_t(-1);
     for (SubKept* s : {&k.o, &k.i}) {
@@ -184,14 +184,14 @@ void Growth3d::set_remesh_hooks()
         // memo_forget()) and its accept path (the kept answers).
         m_removed_cells.clear();
         for (const size_t t : tids_at(a))
-            m_removed_cells.push_back(tkey(m_mesh.oriented_tet_vids(t)));
+            m_removed_cells.push_back(sorted<4>(m_mesh.oriented_tet_vids(t)));
         m_collapse_images.clear();
         for (T4 t : m_removed_cells) {
             if (std::find(t.begin(), t.end(), b) != t.end()) continue;
             for (size_t& w : t) {
                 if (w == a) w = b;
             }
-            m_collapse_images.push_back(tkey(t));
+            m_collapse_images.push_back(sorted<4>(t));
         }
         m_made_cells.clear();
         m_hook_a = a;
@@ -272,10 +272,10 @@ void Growth3d::set_remesh_hooks()
 void Growth3d::memo_forget(const std::vector<T4>& ts)
 {
     for (const T4& t : ts) {
-        m_memo_t.erase(t);
-        for (const F3& f : faces_of(t)) m_memo_f.erase(f);
-        for (const E2& e : edges_of_tet(t)) m_memo_e.erase(e);
-        for (const size_t v : t) m_memo_v.erase(v);
+        m_tfs.of_t.erase(t);
+        for (const F3& f : faces_of(t)) m_tfs.of_f.erase(f);
+        for (const E2& e : edges_of_tet(t)) m_tfs.of_e.erase(e);
+        for (const size_t v : t) m_tfs.of_v.erase(v);
     }
 }
 
@@ -344,7 +344,7 @@ void Growth3d::remesh_begin()
             bool had = m_fd_phase == 0 || m_folds_now.count(e) > 0;
             if (!had && col && (e[0] == m_hook_b || e[1] == m_hook_b)) {
                 const size_t x = e[0] == m_hook_b ? e[1] : e[0];
-                had = m_folds_now.count(ekey(m_hook_a, x)) > 0;
+                had = m_folds_now.count(sorted<2>({{m_hook_a, x}})) > 0;
             }
             if (had) continue;
             if (forget) {
@@ -592,7 +592,7 @@ void Growth3d::smooth_vertices()
             // or surface by the engine's constrained move. As 2D's.
             role[v] = 1;
             side[v] = on_front(v) ? 2 : inO_v(v) ? 1 : 0;
-            if (side[v]) f2_was[v] = f2(v);
+            if (side[v]) f2_was[v] = vf(v).f2;
         }
     }
     m_mesh.m_t_ops_grow_smooth_role = [&](const size_t v) { // called where the move of v starts

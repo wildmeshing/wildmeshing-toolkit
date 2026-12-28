@@ -61,7 +61,7 @@ char Growth2d::gap_kind(const size_t f0)
     if (const auto it = m_gap_memo.find(f0); it != m_gap_memo.end()) return it->second;
     std::vector<size_t> q{f0};
     std::set<size_t> T{f0}, nv, comps;
-    std::set<std::array<size_t, 2>> ne;
+    std::set<E2> ne;
     const auto add = [&](const std::vector<size_t>& fs) {
         for (const size_t f : fs)
             if (!T.count(f) && open_cell(f)) T.insert(f), q.push_back(f);
@@ -76,7 +76,7 @@ char Growth2d::gap_kind(const size_t f0)
                 comps.insert(component(x[j]));
             else if (nv.insert(x[j]).second)
                 add(m_mesh.get_one_ring_fids_for_vertex(x[j]));
-            if (const auto e = ekey(x[j], x[(j + 1) % 3]);
+            if (const auto e = sorted<2>({{x[j], x[(j + 1) % 3]}});
                 !inO_e(e[0], e[1]) && ne.insert(e).second)
                 add(m_mesh.get_incident_fids_for_edge(e[0], e[1]));
         }
@@ -153,7 +153,7 @@ Growth2d::FrontCounts Growth2d::refine_sizing()
         m_l_term / std::max(m_mesh.m_params.l, 1e-300));
     std::vector<std::vector<size_t>> past; // the triangles at each front edge past max_tol
     for (const auto& [a, b] : all_edges())
-        if (front_edge(a, b) && edge_rule(ekey(a, b)).rule > 1)
+        if (front_edge(a, b) && edge_rule({{a, b}}).rule > 1)
             past.push_back(m_mesh.get_incident_fids_for_edge(a, b));
     FrontCounts n;
     n.past = past.size();

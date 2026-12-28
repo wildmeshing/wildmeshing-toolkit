@@ -15,7 +15,7 @@
 namespace wmtk::components::topological_offset {
 
 Growth3d::Growth3d(TopoOffsetTetMesh& mesh)
-    : m_mesh(checked(mesh))
+    : m_mesh(mesh)
     , m_delta(mesh.region_delta(-1))
     , m_bx(mesh.band_exact_for(-1))
     , m_tol(mesh.m_offset_params.t_ops_grow_tau)
@@ -23,7 +23,7 @@ Growth3d::Growth3d(TopoOffsetTetMesh& mesh)
 {
     // l: EXPERIMENTAL_t_ops_growth_termination_len, explicit and separate from the trace's
     // tolerance. As 2D's.
-    m_l_term = read_termination_len(m_mesh.m_offset_params);
+    m_l_term = m_mesh.m_offset_params.t_ops_growth_termination_len;
     m_l_exact = Rational(m_l_term); // the guard l of the pre-condition
     // f^2 at a vertex, exact: a vertex test compares the rational f^2 with the square of a
     // positive rational bound; a bound that is not positive decides alone. Kept with the exact
@@ -46,7 +46,6 @@ Growth3d::Growth3d(TopoOffsetTetMesh& mesh)
         m_self_touch,
         m_forbid_names);
     m_tfs.skip = m_out_ids;
-    set_feature_hooks();
 
     // The forbidden set W gets a level set of its own at distance l (add_forbidden()): O's target
     // is f_I <= delta and d_W >= l. So the root cuts land the front there, a simplex at W has a
@@ -90,10 +89,6 @@ Growth3d::Growth3d(TopoOffsetTetMesh& mesh)
     }();
 
 
-    // Every point of a tracked complex stays within env of the set it covered at the start: an
-    // envelope of its own for each, not one around all of them.
-    if (!m_mesh.m_params.per_input_envelopes)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow needs per_input_envelopes");
     // ---- Setup: O = I (labels 1, as the construction left them). As 2D's.
     for (const Tuple& t : m_mesh.get_vertices()) {
         int& l = m_mesh.m_vertex_extra[t.vid(m_mesh)].label;
@@ -165,7 +160,7 @@ Growth3d::Growth3d(TopoOffsetTetMesh& mesh)
         write_features(
             m_mesh.m_offset_params.output_path + "_grow_features.json",
             m_tfs,
-            m_forbidden,
+            m_forbid_names,
             counts);
 }
 
@@ -179,9 +174,6 @@ void Growth3d::run()
     // tracked face is kept to its labels' envelopes from the start, those under the front included.
     // Why: else collapses along a curved input surface left up to 145 faces outside its envelope.
     m_mesh.m_t_ops_grow_hold_tracked = true;
-    if (!m_mesh.envelope_for(-1))
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop needs the input's envelope");
-    read_settle_level(params);
     m_o_sub = [&](const int dim, const std::array<size_t, 3>& x) {
         return sub_order(false, dim, x);
     };
@@ -268,21 +260,6 @@ void Growth3d::run()
     m_mesh.consolidate_mesh();
 }
 
-// One offset entry, as 2D's.
-TopoOffsetTetMesh& Growth3d::checked(TopoOffsetTetMesh& mesh)
-{
-    if (mesh.m_offset_params.offsets.size() != 1)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
-    if (mesh.m_offset_params.direction(0) != Direction::Out)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: no direction; select a region's boundary as tracked "
-            "features and forbid the side not to grow into");
-    if (!mesh.m_band_exact)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the band integral is not built");
-    if (mesh.NUM_THREADS != 0) log_and_throw_error("EXPERIMENTAL_t_ops_grow: num_threads 0 only");
-    return mesh;
-}
-
 const Vector3d& Growth3d::P(const size_t v)
 {
     return m_mesh.m_vertex_attribute[v].m_posf;
@@ -364,32 +341,10 @@ const Growth3d::VtxF& Growth3d::vf(const size_t v)
     return m;
 }
 
-Rational Growth3d::f2(const size_t v)
-{
-    return vf(v).f2;
-}
-
 // Beyond if f > delta + tau, on the level set if |f - delta| <= tau, inside if f < delta - tau.
 bool Growth3d::beyond(const size_t v)
 {
     return vf(v).side == grow_exact::Side::Beyond;
-}
-
-Growth3d::E2 Growth3d::ekey(const size_t a, const size_t b)
-{
-    return E2{{std::min(a, b), std::max(a, b)}};
-}
-
-Growth3d::F3 Growth3d::fkey(F3 f)
-{
-    std::sort(f.begin(), f.end());
-    return f;
-}
-
-Growth3d::T4 Growth3d::tkey(T4 t)
-{
-    std::sort(t.begin(), t.end());
-    return t;
 }
 
 // The engine's edge id: the lowest tet at both ends times 6 plus the edge's local index there
@@ -430,7 +385,7 @@ size_t Growth3d::fid_of(const F3& f)
 
 Growth3d::T4 Growth3d::sorted_tet(const size_t tid)
 {
-    return tkey(m_mesh.oriented_tet_vids(tid));
+    return sorted<4>(m_mesh.oriented_tet_vids(tid));
 }
 
 size_t Growth3d::tid_of(const T4& t)
@@ -506,14 +461,14 @@ std::vector<Growth3d::E2> Growth3d::all_edges()
 {
     std::vector<E2> es;
     for (const Tuple& e : m_mesh.get_edges())
-        es.push_back(ekey(e.vid(m_mesh), e.switch_vertex(m_mesh).vid(m_mesh)));
+        es.push_back(sorted<2>({{e.vid(m_mesh), e.switch_vertex(m_mesh).vid(m_mesh)}}));
     return es;
 }
 
 std::vector<Growth3d::F3> Growth3d::all_faces()
 {
     std::vector<F3> fs;
-    for (const Tuple& f : m_mesh.get_faces()) fs.push_back(fkey(m_mesh.get_face_vids(f)));
+    for (const Tuple& f : m_mesh.get_faces()) fs.push_back(sorted<3>(m_mesh.get_face_vids(f)));
     return fs;
 }
 
@@ -605,7 +560,10 @@ void Growth3d::grow()
     {
         m_first = m_redo_first;
         m_redo_vs.clear();
-        if (!m_first) first_pass();
+        if (!m_first) {
+            m_queue1.clear();
+            swp_passes();
+        }
         // trial_copy is the mesh and O as they were before the cut on trial, a copy
         // kept up to date over the stars that a kept cut changed. Vertex and tet indices of
         // an undone cut are not used again (they stay removed), as everything kept by index
@@ -649,7 +607,7 @@ void Growth3d::grow()
 
 Key Growth3d::key(const size_t v)
 {
-    return Key{f2(v), v};
+    return Key{vf(v).f2, v};
 }
 
 void Growth3d::note_pre(const size_t s)
@@ -680,15 +638,6 @@ void Growth3d::after_take(const size_t s)
         put(x);
         for (const size_t y : m_mesh.get_one_ring_vids_for_vertex(x)) put(y);
     }
-}
-
-bool Growth3d::take_no_split(const size_t s)
-{
-    m_claimed_vs.clear();
-    note_pre(s);
-    if (!take(s, TAKE_NO_SPLIT, m_claimed_vs)) return false;
-    after_take(s);
-    return true;
 }
 
 // A front vertex is taken, from either queue or by a max_tol cut, only if it is off the level
@@ -734,7 +683,12 @@ void Growth3d::drain_q1()
         if (!may_take(s)) continue;
         // A beyond front vertex is taken as every other: the offset growth operation at
         // it cuts, then gives up (take()).
-        if (!take_no_split(s)) m_queue2.insert(key(s));
+        m_claimed_vs.clear();
+        note_pre(s);
+        if (take(s, TAKE_NO_SPLIT, m_claimed_vs))
+            after_take(s);
+        else
+            m_queue2.insert(key(s));
     }
 }
 
@@ -761,18 +715,12 @@ void Growth3d::swp_passes()
     }
 }
 
-void Growth3d::first_pass()
-{
-    if (!m_first) m_queue1.clear();
-    swp_passes();
-}
-
 void Growth3d::first_pass_from_input()
 {
     trial_begin(all_tids(), std::numeric_limits<double>::infinity());
     m_trial_on = false;
     m_from_input = true;
-    first_pass();
+    swp_passes();
     m_from_input = false;
     m_gap_memo.clear();
     if (!m_stopped)
@@ -813,6 +761,8 @@ void Growth3d::first_pass_from_input()
 // The growth loop on tet meshes (Growth3d, which says the method).
 void TopoOffsetTetMesh::t_ops_grow()
 {
+    if (!m_band_exact)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the band integral is not built");
     Growth3d(*this).run();
 }
 

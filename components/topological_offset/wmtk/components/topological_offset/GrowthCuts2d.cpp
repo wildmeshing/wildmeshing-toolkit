@@ -19,7 +19,7 @@ namespace wmtk::components::topological_offset {
 // exact point, un-rounded. So a piece lies in the simplex it is a piece of up to that rounding.
 void Growth2d::split_mid(const size_t a, const size_t b, const Rational& from_a)
 {
-    const Tuple t = edge_tuple(a, b);
+    const Tuple t = m_mesh.get_tuple_from_edge(simplex::Edge(a, b));
     // A vertex that a split makes takes an id larger than every other vertex's: m is the first id
     // never used; a split that gave another throws.
     const size_t m = m_mesh.vert_capacity();
@@ -68,7 +68,7 @@ Growth2d::EdgeRule Growth2d::read_edge_rule(const VtxF& a, const VtxF& b)
     return t;
 }
 
-const Growth2d::EdgeRule& Growth2d::edge_rule(const std::array<size_t, 2>& e)
+const Growth2d::EdgeRule& Growth2d::edge_rule(const E2& e)
 {
     const VtxF &a = vf(e[0]), &b = vf(e[1]);
     EdgeRuleMemo& k = m_edge_rule_memo[e];
@@ -85,13 +85,14 @@ bool Growth2d::cut_at_cell(const size_t f)
     if (m_cell_cut_memo[f].at != at)
         m_cell_cut_memo[f] = {
             at,
-            edge_rule(ekey(t[0], t[1])).rule != 0 || edge_rule(ekey(t[1], t[2])).rule != 0 ||
-                edge_rule(ekey(t[2], t[0])).rule != 0};
+            edge_rule(sorted<2>({{t[0], t[1]}})).rule != 0 ||
+                edge_rule(sorted<2>({{t[1], t[2]}})).rule != 0 ||
+                edge_rule(sorted<2>({{t[2], t[0]}})).rule != 0};
     return m_cell_cut_memo[f].cut;
 }
 
 // The point of the edge where f is largest, up to tau / 10, and f - delta there.
-std::pair<double, double> Growth2d::farthest_point(const std::array<size_t, 2>& e)
+std::pair<double, double> Growth2d::farthest_point(const E2& e)
 {
     const Vector2d a = P(e[0]), u = P(e[1]) - a;
     return grow_exact::farthest_on_edge(
@@ -101,7 +102,7 @@ std::pair<double, double> Growth2d::farthest_point(const std::array<size_t, 2>& 
 }
 
 // Cuts edge e, to which a rule applies. t_at: the cut point from e[0], in place of the rule's.
-void Growth2d::cut_edge(const std::array<size_t, 2>& e, const Rational* t_at)
+void Growth2d::cut_edge(const E2& e, const Rational* t_at)
 {
     const EdgeRule t = edge_rule(e);
     if (t.rule == 0)
@@ -141,13 +142,13 @@ void Growth2d::cut_edge(const std::array<size_t, 2>& e, const Rational* t_at)
 bool Growth2d::cut_star(const size_t s)
 {
     for (int pass = 1;; ++pass) {
-        std::set<std::array<size_t, 2>> faces;
+        std::set<E2> faces;
         for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(s)) {
             if (!cut_at_cell(f)) continue; // no rule applies to an edge of it
             const auto t = m_mesh.oriented_tri_vids(f);
-            for (size_t j = 0; j < 3; ++j) faces.insert(ekey(t[j], t[(j + 1) % 3]));
+            for (size_t j = 0; j < 3; ++j) faces.insert(sorted<2>({{t[j], t[(j + 1) % 3]}}));
         }
-        std::vector<std::array<size_t, 2>> listed;
+        std::vector<E2> listed;
         for (const auto& e : faces) {
             const int r_ = edge_rule(e).rule;
             if (r_ == 1 || r_ == 2) listed.push_back(e);
@@ -177,8 +178,7 @@ bool Growth2d::cut_star(const size_t s)
 void Growth2d::start_cut()
 {
     bool cut = false;
-    std::vector<E2> es;
-    for (const auto& [a, b] : all_edges()) es.push_back(ekey(a, b));
+    std::vector<E2> es = all_edges();
     std::sort(es.begin(), es.end());
     for (const E2& e : es) {
         if (inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1])) continue;
@@ -204,8 +204,7 @@ void Growth2d::start_cut()
 // As 3D's.
 void Growth2d::start_cut_beside_forbidden()
 {
-    std::vector<E2> es;
-    for (const auto& [a, b] : all_edges()) es.push_back(ekey(a, b));
+    std::vector<E2> es = all_edges();
     std::sort(es.begin(), es.end());
     bool cut = false;
     for (const E2& e : es) {
@@ -284,7 +283,7 @@ void Growth2d::max_tol_cuts()
 {
     size_t past_before = std::numeric_limits<size_t>::max(); // past max_tol after the sweep before
     for (int sweep = 1; !m_stopped && m_redo_vs.empty(); ++sweep) {
-        std::set<std::array<size_t, 2>> sw_es;
+        std::set<E2> sw_es;
         for (const Tuple& vt : m_mesh.get_vertices()) {
             const size_t v = vt.vid(m_mesh);
             if (!on_front(v)) continue;
@@ -292,10 +291,11 @@ void Growth2d::max_tol_cuts()
             for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(v)) {
                 const auto t = m_mesh.oriented_tri_vids(f);
                 for (size_t j = 0; j < 3; ++j)
-                    if (front_edge(t[j], t[(j + 1) % 3])) sw_es.insert(ekey(t[j], t[(j + 1) % 3]));
+                    if (front_edge(t[j], t[(j + 1) % 3]))
+                        sw_es.insert(sorted<2>({{t[j], t[(j + 1) % 3]}}));
             }
         }
-        std::vector<std::array<size_t, 2>> sw_L;
+        std::vector<E2> sw_L;
         for (const auto& e : sw_es)
             if (edge_rule(e).rule > 1) sw_L.push_back(e);
         // the farthest from the level set first
@@ -342,7 +342,7 @@ void Growth2d::max_tol_cuts()
         }
         size_t past = 0; // the front edges still past max_tol
         for (const auto& [a, b] : all_edges())
-            past += front_edge(a, b) && past_on_edge(ekey(a, b)) > 0;
+            past += front_edge(a, b) && past_on_edge({{a, b}}) > 0;
         if (past >= std::exchange(past_before, past) || !kept) break;
         if (sweep >= 100) {
             logger().warn("\t[grow] round {}: 100 sweeps of max_tol cuts, no more", m_round);

@@ -3,14 +3,37 @@
 #include <wmtk/utils/Logger.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace wmtk::components::topological_offset {
+
+/// A hash of a simplex's sorted vertices, for maps that are only looked up, never walked in order.
+struct SimplexHash
+{
+    static uint64_t mix(uint64_t x)
+    {
+        x += 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        return x ^ (x >> 31);
+    }
+    template <size_t N>
+    size_t operator()(const std::array<size_t, N>& a) const
+    {
+        uint64_t h = 0;
+        for (const size_t x : a) h = mix(h ^ uint64_t(x));
+        return size_t(h);
+    }
+    size_t operator()(const size_t v) const { return size_t(mix(uint64_t(v))); }
+};
 
 /// The tracked features of EXPERIMENTAL_t_ops_grow, numbered in the order met and named as the grow
 /// log prints them: the struct both meshes fill (TopoOffsetTriMesh::tracked_feature_*,
@@ -22,6 +45,14 @@ struct TrackedFeatures
     std::map<std::vector<int64_t>, int> ids;
     std::vector<std::string> names;
     std::vector<int> dims;
+    /// Each simplex's feature, kept by its sorted vertices. A feature reads only the tags in the
+    /// simplex's closed star, which a split carries to the pieces, so an entry stays true while
+    /// only splits change the mesh; after a collapse or a swap the caller erases the entries of the
+    /// faces of the cells removed and made.
+    std::unordered_map<size_t, int, SimplexHash> of_v;
+    std::unordered_map<std::array<size_t, 2>, int, SimplexHash> of_e;
+    std::unordered_map<std::array<size_t, 3>, int, SimplexHash> of_f;
+    std::unordered_map<std::array<size_t, 4>, int, SimplexHash> of_t;
 };
 
 // A feature's key is made of tag-id sets (a set is written as its size, then the ids; the outside

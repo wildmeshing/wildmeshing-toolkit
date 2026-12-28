@@ -43,13 +43,9 @@ std::set<size_t> Growth2d::folds_among(const std::vector<size_t>& vs)
 {
     std::set<size_t> out;
     for (const size_t v : vs) {
-        std::set<size_t> xs;
-        for (const size_t fid : m_mesh.get_one_ring_fids_for_vertex(v))
-            for (const size_t u : m_mesh.oriented_tri_vids(fid))
-                if (u != v) xs.insert(u);
         std::vector<std::pair<std::array<size_t, 2>, Vector2d>> es;
-        for (const size_t x : xs) {
-            const Tuple e = edge_tuple(v, x);
+        for (const size_t x : link(v)) {
+            const Tuple e = m_mesh.get_tuple_from_edge(simplex::Edge(v, x));
             if (!m_mesh.edge_is_offset_surface_live(e)) continue;
             const size_t a = e.vid(m_mesh), b = e.switch_vertex(m_mesh).vid(m_mesh);
             Vector2d n;
@@ -188,17 +184,17 @@ std::set<size_t> Growth2d::folds_of(const std::vector<size_t>& vs)
     return f;
 }
 
-std::vector<size_t> Growth2d::live_vertices()
+std::vector<size_t> Growth2d::all_vids()
 {
-    std::vector<size_t> all;
-    for (const Tuple& t : m_mesh.get_vertices()) all.push_back(t.vid(m_mesh));
-    return all;
+    std::vector<size_t> vs;
+    for (const Tuple& t : m_mesh.get_vertices()) vs.push_back(t.vid(m_mesh));
+    return vs;
 }
 
 void Growth2d::read_folds()
 {
     m_gap_memo.clear();
-    m_folds_before = folds_of(live_vertices());
+    m_folds_before = folds_of(all_vids());
 }
 
 void Growth2d::trial_begin(const std::vector<size_t>& fs, const double d)
@@ -246,7 +242,7 @@ bool Growth2d::trial_end(const bool gap, const bool undo)
             if (vertex_connectivity()[v].m_is_removed) continue;
             live.push_back(v);
             for (const size_t y : link(v))
-                if (front_edge(v, y)) es.insert(ekey(v, y)), live.push_back(y);
+                if (front_edge(v, y)) es.insert(sorted<2>({{v, y}})), live.push_back(y);
         }
         for (const E2& e : es)
             if (ok && past_on_edge(e) >= m_trial_distance && !was(e)) ok = false;

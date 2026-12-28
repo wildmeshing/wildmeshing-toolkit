@@ -708,6 +708,22 @@ struct Parameters : public wmtk::OptimizerParameters
         // its multiple for the curves and points; delta: each entry's target_distance) and the
         // guard l > 0.
         if (t_ops_grow) {
+            if (settle_mark != "vertex" && settle_mark != "edge" && settle_mark != "face")
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\" or \"face\" in "
+                    "the growth loop, not \"{}\"",
+                    settle_mark);
+            if (offsets.size() != 1)
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
+            if (direction(0) != Offset::Direction::Out)
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: no direction; select a region's boundary as tracked "
+                    "features and forbid the side not to grow into");
+            if (!per_input_envelopes)
+                log_and_throw_error("EXPERIMENTAL_t_ops_grow needs per_input_envelopes");
+            if (num_threads != 0)
+                log_and_throw_error("EXPERIMENTAL_t_ops_grow: num_threads 0 only");
             const double held =
                 envelope_size * std::max({1.0, order2_envelope_ratio, feature_envelope_ratio});
             const Rational tau(t_ops_grow_tau), max_tol(t_ops_grow_max_tol),

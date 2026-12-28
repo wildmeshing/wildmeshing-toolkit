@@ -23,7 +23,7 @@ void Growth3d::write_frame(const std::string& path)
             {{row[q[0]], row[q[1]], row[q[2]], row[q[3]]},
              label_t(t),
              !allowed_tet(t),
-             feature_t(t)});
+             m_mesh.tracked_feature_t(m_tfs, t)});
     }
     const auto add = [&](const std::vector<int>& vs,
                          const int label,
@@ -38,17 +38,21 @@ void Growth3d::write_frame(const std::string& path)
         add({row[g[0]], row[g[1]], row[g[2]]},
             label_f(g),
             allowed_face(g),
-            feature_f(g),
+            m_mesh.tracked_feature_f(m_tfs, g),
             tids_at_face(g));
     for (const E2& e : all_edges())
         add({row[e[0]], row[e[1]]},
             label_e(e),
             allowed_edge(e[0], e[1]),
-            feature_e(e[0], e[1]),
+            m_mesh.tracked_feature_e(m_tfs, e[0], e[1]),
             tids_at_edge(e[0], e[1]));
     for (const Tuple& t : verts) {
         const size_t v = t.vid(m_mesh);
-        add({row[v]}, label_v(v), allowed_vertex(v), feature_v(v), tids_at(v));
+        add({row[v]},
+            label_v(v),
+            allowed_vertex(v),
+            m_mesh.tracked_feature_v(m_tfs, v),
+            tids_at(v));
     }
     write_growth_frame(path, V, f, cells);
 }
@@ -62,10 +66,11 @@ std::vector<std::array<size_t, 4>> Growth3d::feature_counts()
         if (c.size() <= size_t(id)) c.resize(size_t(id) + 1, {{0, 0, 0, 0}});
         ++c[size_t(id)][size_t(d)];
     };
-    for (const size_t tid : all_tids()) add(feature_t(tid), 3);
-    for (const F3& f : all_faces()) add(feature_f(f), 2);
-    for (const auto& [a, b] : all_edges()) add(feature_e(a, b), 1);
-    for (const Tuple& t : m_mesh.get_vertices()) add(feature_v(t.vid(m_mesh)), 0);
+    for (const size_t tid : all_tids()) add(m_mesh.tracked_feature_t(m_tfs, tid), 3);
+    for (const F3& f : all_faces()) add(m_mesh.tracked_feature_f(m_tfs, f), 2);
+    for (const auto& [a, b] : all_edges()) add(m_mesh.tracked_feature_e(m_tfs, a, b), 1);
+    for (const Tuple& t : m_mesh.get_vertices())
+        add(m_mesh.tracked_feature_v(m_tfs, t.vid(m_mesh)), 0);
     c.resize(m_tfs.names.size(), {{0, 0, 0, 0}});
     return c;
 }

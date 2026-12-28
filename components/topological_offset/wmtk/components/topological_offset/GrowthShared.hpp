@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LabelChangeTest.hpp"
 #include "Parameters.h"
 #include "TOpsGrowExact.hpp"
 #include "TrackedFeatures.hpp"
@@ -15,27 +16,7 @@
 
 namespace wmtk::components::topological_offset {
 
-// A hash of a simplex's sorted vertices, for the feature memo and the other maps that are read by
-// find, written by emplace or [] and erased, never walked in order, so a hashed map answers every
-// read as an ordered one would. Why: the ordered maps' lookups were 44 % of a collapse pass.
-struct SimplexHash
-{
-    static uint64_t mix(uint64_t x)
-    {
-        x += 0x9e3779b97f4a7c15ULL;
-        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-        return x ^ (x >> 31);
-    }
-    template <size_t N>
-    size_t operator()(const std::array<size_t, N>& a) const
-    {
-        uint64_t h = 0;
-        for (const size_t x : a) h = mix(h ^ uint64_t(x));
-        return size_t(h);
-    }
-    size_t operator()(const size_t v) const { return size_t(mix(uint64_t(v))); }
-};
+using label_change::detail::sorted;
 
 // Q1 and Q2 take the smallest f first, compared exactly through f^2 (rational at a vertex), then
 // the vertex id.
@@ -61,10 +42,6 @@ void read_allow_contact(
     const std::set<int64_t>& out_ids,
     bool& self_touch,
     std::set<std::string>& forbid_names);
-// EXPERIMENTAL_t_ops_growth_termination_len, which must be set (> 0).
-double read_termination_len(const Parameters& p);
-// settle_mark: 0 "vertex", 1 "edge", 2 "face"; throws on anything else.
-int read_settle_level(const Parameters& p);
 
 // A cell of a frame of Growth, by the rows of its vertices: its label (1 in I, 2 in the rest of O,
 // 0 off O), whether the tags forbid it, and its tracked feature.
@@ -86,7 +63,7 @@ void write_growth_frame(
 void write_features(
     const std::string& path,
     const TrackedFeatures& tf,
-    const std::vector<char>& forbidden,
+    const std::set<std::string>& forbid_names,
     const std::vector<std::array<size_t, 4>>& counts);
 
 } // namespace wmtk::components::topological_offset

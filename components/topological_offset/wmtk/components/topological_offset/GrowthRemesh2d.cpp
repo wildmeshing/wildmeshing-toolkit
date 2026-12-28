@@ -68,7 +68,7 @@ bool Growth2d::sub_link_ok(const size_t u, const size_t v, const InSub& in_sub)
         for (const size_t y : m_mesh.oriented_tri_vids(f)) {
             if (y != x) e[size_t(j++)] = y;
         }
-        return ekey(e[0], e[1]);
+        return sorted<2>({{e[0], e[1]}});
     };
     std::set<std::array<size_t, 2>> link_u;
     for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(u)) link_u.insert(opposite(f, u));
@@ -129,7 +129,7 @@ void Growth2d::set_remesh_hooks()
         // the feature memo's entries it makes untrue, for the (C) check
         m_collapse_images.clear();
         for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(a)) {
-            m_removed_cells.push_back(fkey(f));
+            m_removed_cells.push_back(sorted<3>(m_mesh.oriented_tri_vids(f)));
             std::array<size_t, 3> t = m_removed_cells.back();
             if (std::find(t.begin(), t.end(), b) != t.end()) continue;
             for (size_t& w : t) {
@@ -191,11 +191,11 @@ void Growth2d::set_remesh_hooks()
 void Growth2d::memo_forget(const std::vector<std::array<size_t, 3>>& ts)
 {
     for (const auto& t : ts) {
-        m_memo_f.erase(t);
-        m_memo_e.erase(std::array<size_t, 2>{{t[0], t[1]}});
-        m_memo_e.erase(std::array<size_t, 2>{{t[1], t[2]}});
-        m_memo_e.erase(std::array<size_t, 2>{{t[0], t[2]}});
-        for (const size_t v : t) m_memo_v.erase(v);
+        m_tfs.of_f.erase(t);
+        m_tfs.of_e.erase({{t[0], t[1]}});
+        m_tfs.of_e.erase({{t[1], t[2]}});
+        m_tfs.of_e.erase({{t[0], t[2]}});
+        for (const size_t v : t) m_tfs.of_v.erase(v);
     }
 }
 
@@ -214,7 +214,7 @@ void Growth2d::remesh_begin()
         const bool forget = !m_smoothing;
         std::vector<std::array<size_t, 3>> made_now;
         if (forget && !m_c_pending) {
-            for (const Tuple& t : tris) made_now.push_back(fkey(t.fid(m_mesh)));
+            for (const Tuple& t : tris) made_now.push_back(sorted<3>(m_mesh.oriented_tri_vids(t)));
         }
         const std::vector<std::array<size_t, 3>>& made_cells =
             m_c_pending ? m_collapse_images : made_now;
@@ -444,7 +444,7 @@ void Growth2d::smooth_vertices()
             // the engine's constrained move.
             role[v] = 1;
             side[v] = on_front(v) ? 2 : inO_v(v) ? 1 : 0;
-            if (side[v]) f2_was[v] = f2(v);
+            if (side[v]) f2_was[v] = vf(v).f2;
         }
     }
     m_mesh.m_t_ops_grow_smooth_role = [&](const size_t v) { // called where the move of v starts

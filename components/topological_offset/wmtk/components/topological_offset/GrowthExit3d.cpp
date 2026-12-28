@@ -65,22 +65,7 @@ char Growth3d::gap_kind(const size_t t0)
         for (const F3& f : faces_of(x))
             if (!inO_f(f) && nf.emplace(f, nf.size()).second) add(tids_at_face(f));
     }
-    if (g == 0) {
-        std::array<std::vector<std::vector<size_t>>, 4> x;
-        x[0].resize(nv.size()), x[1].resize(ne.size()), x[2].resize(nf.size());
-        const auto put = [](std::vector<size_t>& c, const auto& m, const auto& k) {
-            if (const auto it = m.find(k); it != m.end()) c.push_back(it->second);
-        };
-        for (const auto& [e, i] : ne)
-            for (const size_t w : e) put(x[1][i], nv, w);
-        for (const auto& [f, i] : nf)
-            for (const E2& e : edges_of_face(f)) put(x[2][i], ne, e);
-        for (const size_t t : q) {
-            x[3].emplace_back();
-            for (const F3& f : faces_of(sorted_tet(t))) put(x[3].back(), nf, f);
-        }
-        if (!grow_exact::acyclic(x)) g = 1;
-    }
+    if (g == 0 && !acyclic(nv, ne, nf, q)) g = 1;
     for (const size_t t : T) m_gap_memo[t] = g;
     return g;
 }
@@ -126,9 +111,7 @@ void Growth3d::exit_test()
         if (m_stall_cooldown > 0) {
             --m_stall_cooldown;
         } else if (m_stall_worst > 0. && m_mesh.optimization_stalled(m_stall_worst, worst)) {
-            for (const size_t tid : all_tids())
-                m_mesh.m_tet_attribute[tid].m_quality =
-                    m_mesh.get_quality(m_mesh.oriented_tet_vids(tid));
+            refresh_quality();
             m_mesh.refine_sizing_around_worst(worst);
             m_stall_cooldown = m_mesh.m_params.stuck_refine_cooldown;
         }

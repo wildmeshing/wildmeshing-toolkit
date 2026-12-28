@@ -187,7 +187,7 @@ bool Growth3d::take(const size_t s, const TakeMode mode, std::vector<size_t>& cl
         std::vector<char> f_e(link_edges.size()), f_se(link_edges.size());
         for (size_t i = 0; i < link_edges.size(); ++i) {
             f_e[i] = brk_e(link_edges[i][0], link_edges[i][1]);
-            f_se[i] = brk_f(fkey({{s, link_edges[i][0], link_edges[i][1]}}));
+            f_se[i] = brk_f(sorted<3>({{s, link_edges[i][0], link_edges[i][1]}}));
         }
         std::vector<signed char> f_large(
             link_faces.size(),
@@ -232,7 +232,7 @@ bool Growth3d::take(const size_t s, const TakeMode mode, std::vector<size_t>& cl
             std::array<size_t, 3> iv, ie; // ie[j]: the edge (f[j], f[(j + 1) % 3])
             for (size_t j = 0; j < 3; ++j) {
                 iv[j] = at_v(f[j]);
-                ie[j] = at_e(ekey(f[j], f[(j + 1) % 3]));
+                ie[j] = at_e(sorted<2>({{f[j], f[(j + 1) % 3]}}));
                 through = through || f_sv[iv[j]] || f_se[ie[j]];
                 if (f_v[iv[j]]) w[j] = true;
                 if (f_e[ie[j]]) w[j] = w[(j + 1) % 3] = true;

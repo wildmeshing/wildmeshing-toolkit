@@ -93,7 +93,7 @@ bool Growth2d::take(const size_t s, const TakeMode mode, std::vector<size_t>& cl
         // forbidden face of it; and every edge of a simplex of B that does not contain s, is not
         // forbidden, and has a forbidden end. Here: the w, and the edges off s.
         std::set<size_t> ws;
-        std::set<std::array<size_t, 2>> opp;
+        std::set<E2> opp;
     };
     const auto breaking = [&]() {
         // With W's level set, the tags of a simplex of an allowed triangle count only where
@@ -145,7 +145,7 @@ bool Growth2d::take(const size_t s, const TakeMode mode, std::vector<size_t>& cl
             ++br.n;
             if (through || forb_x || forb_xy) br.ws.insert(x);
             if (through || forb_y || forb_xy) br.ws.insert(y);
-            if (!forb_xy && (forb_x || forb_y)) br.opp.insert(ekey(x, y));
+            if (!forb_xy && (forb_x || forb_y)) br.opp.insert(sorted<2>({{x, y}}));
         }
         return br;
     };
@@ -193,7 +193,7 @@ bool Growth2d::take(const size_t s, const TakeMode mode, std::vector<size_t>& cl
     // The writes are exactly the tested state.
     const auto write = [&](const LabelState& o, const bool on) {
         for (const size_t f : on ? o.f_on : o.f_off) m_mesh.m_face_extra[f].label = on ? 2 : 0;
-        for (const LinkEdge& e : on ? o.e_on : o.e_off)
+        for (const E2& e : on ? o.e_on : o.e_off)
             m_mesh.m_edge_extra[eid_of(e[0], e[1])].label = on ? 2 : 0;
         for (const size_t v : on ? o.v_on : o.v_off) m_mesh.m_vertex_extra[v].label = on ? 2 : 0;
     };

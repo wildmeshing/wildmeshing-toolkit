@@ -235,7 +235,7 @@ size_t Growth3d::cut_star(const size_t s, const std::function<bool(size_t)>& aft
             return ended;
         };
         for (const auto& [e, c] : le) {
-            if (!edge_exists(e[0], e[1])) continue;
+            if (tids_at_edge(e[0], e[1]).empty()) continue;
             if (done(cut_edge(e, c))) return made;
         }
         for (const auto& [f, c] : lf) {
@@ -252,11 +252,8 @@ size_t Growth3d::cut_star(const size_t s, const std::function<bool(size_t)>& aft
 
 void Growth3d::start_cut()
 {
-    std::vector<E2> es;
-    for (const size_t t : all_tids())
-        for (const E2& e : edges_of_tet(sorted_tet(t))) es.push_back(e);
+    std::vector<E2> es = all_edges();
     std::sort(es.begin(), es.end());
-    es.erase(std::unique(es.begin(), es.end()), es.end());
     bool cut = false;
     for (const E2& e : es) {
         if (inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1])) continue;
@@ -286,11 +283,8 @@ void Growth3d::start_cut()
 // set, 41 tau deep).
 void Growth3d::start_cut_beside_forbidden()
 {
-    std::vector<E2> es;
-    for (const size_t t : all_tids())
-        for (const E2& e : edges_of_tet(sorted_tet(t))) es.push_back(e);
+    std::vector<E2> es = all_edges();
     std::sort(es.begin(), es.end());
-    es.erase(std::unique(es.begin(), es.end()), es.end());
     bool cut = false;
     for (const E2& e : es) {
         if (inO_e(e[0], e[1]) || !beyond(e[0]) || !beyond(e[1])) continue;
@@ -410,7 +404,7 @@ void Growth3d::max_tol_cuts()
         };
         for (const auto& [e, c] : le) {
             if (m_stopped) break;
-            if (!edge_exists(e[0], e[1])) continue;
+            if (tids_at_edge(e[0], e[1]).empty()) continue;
             if (waits(e)) continue;
             if (!due(tids_at_edge(e[0], e[1]))) continue;
             if (was_undone({e[0], e[1]})) continue;

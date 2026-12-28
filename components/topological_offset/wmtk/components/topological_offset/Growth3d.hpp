@@ -96,9 +96,6 @@ private:
     using FoldTest = TopoOffsetTetMesh::FoldTest;
 
 
-    // I is what the selection names, a tag expression or tracked features; which side O grows into
-    // is decided by the forbidden features alone.
-    using Direction = Parameters::Offset::Direction;
     struct VtxF
     {
         size_t id = 0; // 0: not read
@@ -209,17 +206,12 @@ private:
 
 
     // Growth3d.cpp
-    static TopoOffsetTetMesh& checked(TopoOffsetTetMesh& mesh);
     const Vector3d& P(const size_t v);
     double dist(const size_t v);
     grow_exact::InputComplex input_complex();
     double dist_at(const Vector3d& q);
     const VtxF& vf(const size_t v);
-    Rational f2(const size_t v);
     bool beyond(const size_t v);
-    E2 ekey(const size_t a, const size_t b);
-    F3 fkey(F3 f);
-    T4 tkey(T4 t);
     size_t eid_of(const size_t a, const size_t b);
     size_t fid_of(const F3& f);
     T4 sorted_tet(const size_t tid);
@@ -247,22 +239,13 @@ private:
     Key key(const size_t v);
     void note_pre(const size_t s);
     void after_take(const size_t s);
-    bool take_no_split(const size_t s);
     bool may_take(const size_t s);
     void drain_q1();
     void swp_passes();
-    void first_pass();
     void first_pass_from_input();
 
     // GrowthCondition3d.cpp
-    void sync();
-    template <class M, class K, class R>
-    int memo(M& m, const K& key, const R& read);
-    int feature_t(const size_t tid);
-    int feature_f(const F3& f);
-    int feature_e(const size_t a, const size_t b);
-    int feature_v(const size_t v);
-    void set_feature_hooks();
+    bool allowed(const int feature);
     bool allowed_tet(const size_t tid);
     bool allowed_face(const F3& f);
     bool allowed_edge(const size_t a, const size_t b);
@@ -279,11 +262,13 @@ private:
     bool low_f(const F3& f);
     bool low_e(const E2& e);
     bool low_v(const size_t v);
-    int link_shape(const size_t v, const LabelState& ov);
     bool links_ok(const size_t v, const LabelState& ov);
-    bool edge_link_ok(const E2& e, const LabelState& ov);
-    size_t rank_z2(std::vector<std::vector<uint64_t>> m);
-    std::array<long, 3> meeting_betti(const std::vector<size_t>& T, const LabelState& ov);
+    bool acyclic(
+        const std::map<size_t, size_t>& nv,
+        const std::map<E2, size_t>& ne,
+        const std::map<F3, size_t>& nf,
+        const std::vector<size_t>& tets);
+    bool meeting_set_ok(const std::vector<size_t>& T, const LabelState& ov);
     LabelState state_after_claim(const std::vector<size_t>& T);
     LabelState state_after_give_up(const std::vector<size_t>& T);
     PreConditionResult pre_condition(
@@ -292,7 +277,6 @@ private:
         const bool is_claim,
         const bool self);
     void check_input();
-    bool edge_exists(const size_t a, const size_t b);
     bool large(const size_t tid);
 
     // GrowthCuts3d.cpp
@@ -450,17 +434,6 @@ private:
     TrackedFeatures m_tfs{};
     // per feature, whether it is forbidden
     std::vector<char> m_forbidden{};
-    // Each simplex's feature, kept by its sorted vertices. A feature reads only the tags in the
-    // simplex's closed star, which a split carries to the pieces, so an entry stays true while only
-    // splits change the mesh; collapses and swaps drop the entries they make untrue
-    // (memo_forget()). Why: one case went from 330 s to 4.0 s.
-    std::unordered_map<size_t, int, SimplexHash> m_memo_v{};
-    std::unordered_map<E2, int, SimplexHash> m_memo_e{};
-    std::unordered_map<F3, int, SimplexHash> m_memo_f{};
-    std::unordered_map<T4, int, SimplexHash> m_memo_t{};
-    // the edge and face feature readers the mesh calls (set_feature_hooks())
-    std::function<int(size_t, size_t)> m_fe_hook{};
-    std::function<int(const F3&)> m_ff_hook{};
     // the forbidden set W is not empty
     bool m_has_w{};
     // A check failed and the run stops: every tet positively oriented in its exact positions, read

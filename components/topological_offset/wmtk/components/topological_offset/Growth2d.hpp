@@ -50,7 +50,7 @@ namespace wmtk::components::topological_offset {
 //
 // The outside of the domain is forbidden: O may lie on dOmega (the edges in one triangle), not
 // cross it. A vertex or an edge of O on dOmega is on the front whatever its star, and the link of
-// a vertex of dOmega is closed to a circle by two edges outside (closed_link()); no other rule
+// a vertex of dOmega is closed to a circle by two edges outside; no other rule
 // reads the outside.
 class Growth2d
 {
@@ -68,10 +68,8 @@ private:
     using FaceAttributes = TopoOffsetTriMesh::FaceAttributes;
 
 
-    // I is what the selection names, a tag expression or tracked features; which side O grows into
-    // is decided by the forbidden features alone. A region's boundary as I: select its curves, e.g.
-    // "curve ambient | tag_0".
-    using Direction = Parameters::Offset::Direction;
+    // The mesh's edges, each by its sorted vertices.
+    using E2 = std::array<size_t, 2>;
     struct VtxF
     {
         size_t id = 0; // 0: not read
@@ -84,15 +82,11 @@ private:
     };
     // The pre-condition. Purity: every simplex of O is a face of a triangle of O, so an operation
     // claims triangles with their faces, and a give-up also removes what of label 2 no triangle of
-    // O then holds. The manifold rule: after the operation Lk_O(s) is one arc or the whole link L,
-    // a circle with one edge per triangle at s (closed_link()): X = L, or X and the rest of L are
-    // non-empty and connected through shared vertices.
-    using LinkEdge = std::array<size_t, 2>; // an edge of L, sorted
-    using Link = std::map<size_t, LinkEdge>; // per triangle at s (by face id), its link edge
+    // O then holds. The manifold rule: after the operation Lk_O(s) is one arc or the whole link.
     struct LabelState
     {
         std::set<size_t> f_off, f_on, v_off, v_on;
-        std::set<LinkEdge> e_off, e_on;
+        std::set<E2> e_off, e_on;
     };
     // The cut rules, on edges: root (an inside and a beyond end: cut at a point with |f - delta| <=
     // tau'), rise (no beyond end, a point with f >= delta + max_tol: cut there), dip (no inside
@@ -131,8 +125,6 @@ private:
         size_t vertices = 0, off = 0, past = 0;
     };
     using Queue = std::set<Key, QueueOrder>;
-    // The mesh's simplices, each by its sorted vertices.
-    using E2 = std::array<size_t, 2>;
     // The mesh and O as they were before the cut on trial (trial_begin()).
     struct TrialCopy
     {
@@ -152,20 +144,14 @@ private:
 
 
     // Growth2d.cpp
-    static TopoOffsetTriMesh& checked(TopoOffsetTriMesh& mesh);
     const Vector2d& P(const size_t v);
     double dist(const size_t v);
     grow_exact::InputComplex input_complex();
     double dist_at(const Vector2d& x);
     const VtxF& vf(const size_t v);
-    Rational f2(const size_t v);
     bool beyond(const size_t v);
-    Tuple edge_tuple(const size_t a, const size_t b);
-    std::array<size_t, 2> ekey(const size_t a, const size_t b);
-    std::array<size_t, 3> fkey(const size_t fid);
     size_t eid_of(const size_t a, const size_t b);
-    size_t fid_of(const size_t a, const size_t b, const size_t c);
-    std::vector<std::array<size_t, 2>> all_edges();
+    std::vector<E2> all_edges();
     std::vector<size_t> all_fids();
     bool fixed_input_vertex(const size_t v);
     bool inO_v(const size_t v);
@@ -176,36 +162,23 @@ private:
     Key key(const size_t v);
     void note_pre(const size_t s);
     void after_take(const size_t s);
-    bool take_no_split(const size_t s);
     bool may_take(const size_t s);
     void drain();
     void swp_passes();
-    void first_pass();
     void first_pass_from_input();
 
     // GrowthCondition2d.cpp
     std::vector<size_t> link(const size_t s);
-    void sync();
-    template <class M, class K, class R>
-    int memo(M& m, const K& key, const R& read);
-    int feature_f(const size_t fid);
-    int feature_e(const size_t a, const size_t b);
-    int feature_v(const size_t v);
+    bool allowed(const int feature);
     bool allowed_face(const size_t fid);
     bool allowed_edge(const size_t a, const size_t b);
     bool allowed_vertex(const size_t v);
     bool claimed_forbidden(const size_t fid);
-    Link link_of(const size_t s);
-    std::set<LinkEdge> closed_link(const Link& lk);
-    bool connected(const std::vector<LinkEdge>& T);
-    bool arc_test(const std::set<LinkEdge>& X, const std::set<LinkEdge>& A);
     bool low_e(const size_t a, const size_t b);
     bool low_v(const size_t v);
-    LinkEdge link_edge_key(const size_t a, const size_t b);
     bool ov_f(const LabelState& o, const size_t f);
     bool ov_e(const LabelState& o, const size_t a, const size_t b);
     bool ov_v(const LabelState& o, const size_t v);
-    int link_shape(const LabelState& o, const size_t v);
     bool links_ok(const LabelState& o, const size_t v);
     bool meeting_set_ok(const std::vector<size_t>& T, const LabelState& S);
     LabelState state_after(const size_t s, const std::vector<size_t>& T, const bool claim);
@@ -222,10 +195,10 @@ private:
     void split_mid(const size_t a, const size_t b, const Rational& from_a);
     std::optional<grow_exact::Cut> root_cut_at_contact(const VtxF& a, const VtxF& b);
     EdgeRule read_edge_rule(const VtxF& a, const VtxF& b);
-    const EdgeRule& edge_rule(const std::array<size_t, 2>& e);
+    const EdgeRule& edge_rule(const E2& e);
     bool cut_at_cell(const size_t f);
-    std::pair<double, double> farthest_point(const std::array<size_t, 2>& e);
-    void cut_edge(const std::array<size_t, 2>& e, const Rational* t_at = nullptr);
+    std::pair<double, double> farthest_point(const E2& e);
+    void cut_edge(const E2& e, const Rational* t_at = nullptr);
     bool cut_star(const size_t s);
     void start_cut_beside_forbidden();
     void cut_level_set_crossings();
@@ -248,7 +221,7 @@ private:
     void copy_all();
     double past_on_edge(const E2& e);
     std::set<size_t> folds_of(const std::vector<size_t>& vs);
-    std::vector<size_t> live_vertices();
+    std::vector<size_t> all_vids();
     void read_folds();
     void trial_begin(const std::vector<size_t>& fs, const double d);
     bool trial_end(const bool gap = false, const bool undo = false);
@@ -337,13 +310,6 @@ private:
     TrackedFeatures m_tfs{};
     // per feature, whether it is forbidden
     std::vector<char> m_forbidden{};
-    // Each simplex's feature, kept by its sorted vertices. A feature reads only the tags and edge
-    // records in the simplex's closed star, which a split carries to the pieces, so an entry stays
-    // true while only splits change the mesh; collapses and swaps drop the entries they make untrue
-    // (memo_forget()). Why: the features were 64 % of the run.
-    std::unordered_map<size_t, int, SimplexHash> m_memo_v{};
-    std::unordered_map<std::array<size_t, 2>, int, SimplexHash> m_memo_e{};
-    std::unordered_map<std::array<size_t, 3>, int, SimplexHash> m_memo_f{};
     // the forbidden set W is not empty
     bool m_has_w{};
     // a trial is under way
@@ -375,7 +341,7 @@ private:
     // the vertex and triangle capacities when the trial began: the ids from there on are new
     size_t m_trial_first_vertex = 0;
     // edge_rule()'s answers, by sorted vertices
-    std::map<std::array<size_t, 2>, EdgeRuleMemo> m_edge_rule_memo{};
+    std::map<E2, EdgeRuleMemo> m_edge_rule_memo{};
     // cut_at_cell()'s answers, by triangle
     std::vector<CellCutMemo> m_cell_cut_memo{};
     // The engine checks every remeshing operation after it (m_t_ops_grow_check, rolled back if
@@ -415,9 +381,9 @@ private:
     // The swap's label writes (the swap hook runs the loop's swap rules: no edge of O's boundary or
     // one-dimensional part; both triangles of one tag set and one label; no new triangle flat): the
     // four rim edges keep their records, the new edge cd takes the triangles' label.
-    std::vector<std::pair<std::array<size_t, 2>, EdgeExtra2d>> m_fx_rim{};
+    std::vector<std::pair<E2, EdgeExtra2d>> m_fx_rim{};
     EdgeExtra2d m_fx_made{};
-    std::array<size_t, 2> m_fx_cd{};
+    E2 m_fx_cd{};
     // empty after an operation that changed no label
     std::vector<size_t> m_claimed_vs{};
     // Q1 and Q2, by Key

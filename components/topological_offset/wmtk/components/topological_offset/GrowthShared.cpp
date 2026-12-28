@@ -70,28 +70,6 @@ void read_allow_contact(
     }
 }
 
-double read_termination_len(const Parameters& p)
-{
-    const double l_term = p.t_ops_growth_termination_len;
-    if (!(l_term > 0.))
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: EXPERIMENTAL_t_ops_growth_termination_len must be set (> 0)");
-    return l_term;
-}
-
-int read_settle_level(const Parameters& p)
-{
-    const std::string& mark = p.settle_mark;
-    const int settle_level = mark == "vertex" ? 0 : mark == "edge" ? 1 : mark == "face" ? 2 : -1;
-    if (settle_level < 0)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\" or \"face\" in the "
-            "growth loop, not \"{}\"; a growth config must set it (the default, "
-            "\"vertex_edge\", is the offset loop's)",
-            mark);
-    return settle_level;
-}
-
 void write_growth_frame(
     const std::string& path,
     const Eigen::MatrixXd& V,
@@ -121,7 +99,7 @@ void write_growth_frame(
 void write_features(
     const std::string& path,
     const TrackedFeatures& tf,
-    const std::vector<char>& forbidden,
+    const std::set<std::string>& forbid_names,
     const std::vector<std::array<size_t, 4>>& counts)
 {
     nlohmann::json features = nlohmann::json::array();
@@ -134,7 +112,7 @@ void write_features(
              {"edges", counts[i][1]},
              {"faces", counts[i][2]},
              {"tets", counts[i][3]},
-             {"forbidden", {int(forbidden[i])}}});
+             {"forbidden", {int(forbid_names.count(tf.names[i]))}}});
     std::ofstream(path) << features.dump(1) << "\n";
 }
 

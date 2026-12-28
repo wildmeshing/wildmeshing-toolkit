@@ -15,7 +15,7 @@
 namespace wmtk::components::topological_offset {
 
 Growth2d::Growth2d(TopoOffsetTriMesh& mesh)
-    : m_mesh(checked(mesh))
+    : m_mesh(mesh)
     , m_delta(mesh.region_delta(-1))
     , m_bx(mesh.band_exact_for(-1))
     , m_tol(mesh.m_offset_params.t_ops_grow_tau)
@@ -23,7 +23,7 @@ Growth2d::Growth2d(TopoOffsetTriMesh& mesh)
 {
     // l: EXPERIMENTAL_t_ops_growth_termination_len, apart from the trace's tolerance. Why: with l
     // the tolerance, every front vertex facing allowed space ended in [0.90, 1.10] delta.
-    m_l_term = read_termination_len(m_mesh.m_offset_params);
+    m_l_term = m_mesh.m_offset_params.t_ops_growth_termination_len;
     m_l_exact = Rational(m_l_term); // the guard l of the pre-condition
     // f^2 at a vertex, exact: a vertex test compares the rational f^2 with the square of a
     // positive rational bound; a bound that is not positive decides alone. Kept with the exact
@@ -56,8 +56,7 @@ Growth2d::Growth2d(TopoOffsetTriMesh& mesh)
             for (int j = 0; j < 3; ++j) {
                 const size_t a = e.vid(m_mesh), b = e.switch_vertex(m_mesh).vid(m_mesh);
                 if (!allowed_edge(a, b))
-                    se[{{std::min(a, b), std::max(a, b)}}] =
-                        m_mesh.m_edge_extra[e.eid(m_mesh)].label == 1;
+                    se[sorted<2>({{a, b}})] = m_mesh.m_edge_extra[e.eid(m_mesh)].label == 1;
                 if (!allowed_vertex(a)) sv.insert(a);
                 e = e.switch_vertex(m_mesh).switch_edge(m_mesh);
             }
@@ -159,7 +158,7 @@ Growth2d::Growth2d(TopoOffsetTriMesh& mesh)
         write_features(
             m_mesh.m_offset_params.output_path + "_grow_features.json",
             m_tfs,
-            m_forbidden,
+            m_forbid_names,
             counts);
 }
 
@@ -167,7 +166,6 @@ void Growth2d::run()
 {
     const Parameters& params = m_mesh.m_offset_params;
     if (params.debug_output) write_frame(params.output_path + "_grow_mesh_start.vtu");
-    read_settle_level(params);
     set_remesh_hooks();
     init_sizing();
     check_input();
@@ -247,23 +245,6 @@ void Growth2d::run()
     m_mesh.consolidate_mesh();
 }
 
-// One offset: O is the simplices with a label other than 0.
-TopoOffsetTriMesh& Growth2d::checked(TopoOffsetTriMesh& mesh)
-{
-    if (mesh.m_offset_params.offsets.size() != 1)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
-    if (mesh.m_offset_params.direction(0) != Direction::Out) {
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: no direction; select a region's boundary curves as "
-            "tracked features and forbid the side not to grow into");
-    }
-    if (!mesh.m_band_exact)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the band integral is not built");
-    // Batches are built and run serially, so the result does not depend on the thread count.
-    if (mesh.NUM_THREADS != 0) log_and_throw_error("EXPERIMENTAL_t_ops_grow: num_threads 0 only");
-    return mesh;
-}
-
 const Vector2d& Growth2d::P(const size_t v)
 {
     return m_mesh.m_vertex_attribute[v].m_posf;
@@ -333,33 +314,10 @@ const Growth2d::VtxF& Growth2d::vf(const size_t v)
     return m;
 }
 
-Rational Growth2d::f2(const size_t v)
-{
-    return vf(v).f2;
-}
-
 // Beyond if f > delta + tau, on the level set if |f - delta| <= tau, inside if f < delta - tau.
 bool Growth2d::beyond(const size_t v)
 {
     return vf(v).side == grow_exact::Side::Beyond;
-}
-
-Growth2d::Tuple Growth2d::edge_tuple(const size_t a, const size_t b)
-{
-    return m_mesh.get_tuple_from_edge(simplex::Edge(a, b));
-}
-
-std::array<size_t, 2> Growth2d::ekey(const size_t a, const size_t b)
-{
-    return std::array<size_t, 2>{{std::min(a, b), std::max(a, b)}};
-}
-
-std::array<size_t, 3> Growth2d::fkey(const size_t fid)
-{
-    const auto vs = m_mesh.oriented_tri_vids(fid);
-    std::array<size_t, 3> k{{vs[0], vs[1], vs[2]}};
-    std::sort(k.begin(), k.end());
-    return k;
 }
 
 // Membership in O (the labels; the class comment).
@@ -368,16 +326,11 @@ size_t Growth2d::eid_of(const size_t a, const size_t b)
     return m_mesh.edge_id_from_simplex(simplex::Edge(a, b));
 }
 
-size_t Growth2d::fid_of(const size_t a, const size_t b, const size_t c)
+std::vector<Growth2d::E2> Growth2d::all_edges()
 {
-    return m_mesh.tuple_from_simplex(simplex::Face(a, b, c)).fid(m_mesh);
-}
-
-std::vector<std::array<size_t, 2>> Growth2d::all_edges()
-{
-    std::vector<std::array<size_t, 2>> es;
+    std::vector<E2> es;
     for (const Tuple& e : m_mesh.get_edges())
-        es.push_back({{e.vid(m_mesh), e.switch_vertex(m_mesh).vid(m_mesh)}});
+        es.push_back(sorted<2>({{e.vid(m_mesh), e.switch_vertex(m_mesh).vid(m_mesh)}}));
     return es;
 }
 
@@ -451,7 +404,10 @@ void Growth2d::grow()
     {
         m_first = m_redo_first;
         m_redo_vs.clear();
-        if (!m_first) first_pass();
+        if (!m_first) {
+            m_queue1.clear();
+            swp_passes();
+        }
         // trial_copy is the mesh and O as they were before the cut on trial, a copy
         // kept up to date over the stars that a kept cut changed. As 3D's.
         m_trial_copy = TrialCopy();
@@ -488,7 +444,7 @@ void Growth2d::grow()
 
 Key Growth2d::key(const size_t v)
 {
-    return Key{f2(v), v};
+    return Key{vf(v).f2, v};
 }
 
 void Growth2d::note_pre(const size_t s)
@@ -521,17 +477,6 @@ void Growth2d::after_take(const size_t s)
     }
 }
 
-// The operation at s without a gap cut; false (nothing happens) if a simplex of St(s) breaks
-// (C) with diameter >= l.
-bool Growth2d::take_no_split(const size_t s)
-{
-    m_claimed_vs.clear();
-    note_pre(s);
-    if (!take(s, TAKE_NO_SPLIT, m_claimed_vs)) return false;
-    after_take(s);
-    return true;
-}
-
 // Growth takes a front vertex, from either queue or in a sweep of max_tol cuts, only if
 // it is not on the level set (within tau) or a front edge at it is past max_tol; during
 // a trial, only one of the trial's. As 3D's.
@@ -549,7 +494,7 @@ bool Growth2d::may_take(const size_t s)
     // The pass from I takes only vertices off the level set, as 3D's.
     if (m_from_input) return false;
     for (const size_t x : link(s))
-        if (front_edge(s, x) && edge_rule(ekey(s, x)).rule > 1) return true;
+        if (front_edge(s, x) && edge_rule(sorted<2>({{s, x}})).rule > 1) return true;
     return false;
 }
 
@@ -569,7 +514,12 @@ void Growth2d::drain()
         if (!may_take(s)) continue;
         // A beyond front vertex is taken as every other: the offset growth operation at
         // it cuts, then gives up (take()).
-        if (!take_no_split(s)) m_queue2.insert(key(s));
+        m_claimed_vs.clear();
+        note_pre(s);
+        if (take(s, TAKE_NO_SPLIT, m_claimed_vs))
+            after_take(s);
+        else
+            m_queue2.insert(key(s));
     }
 }
 
@@ -596,18 +546,12 @@ void Growth2d::swp_passes()
     }
 }
 
-void Growth2d::first_pass()
-{
-    if (!m_first) m_queue1.clear();
-    swp_passes();
-}
-
 void Growth2d::first_pass_from_input()
 {
     trial_begin(all_fids(), std::numeric_limits<double>::infinity());
     m_trial_on = false;
     m_from_input = true;
-    first_pass();
+    swp_passes();
     m_from_input = false;
     m_gap_memo.clear();
     if (!m_stopped)
@@ -616,7 +560,7 @@ void Growth2d::first_pass_from_input()
                 m_redo_vs.push_back(v);
     std::vector<Vector2d> mid; // the fold vertices
     if (!m_stopped)
-        for (const size_t v : folds_of(live_vertices()))
+        for (const size_t v : folds_of(all_vids()))
             if (!m_folds_before.count(v)) mid.push_back(P(v));
     if ((!m_redo_vs.empty() || !mid.empty()) && m_redo_n < 12) {
         ++m_redo_n;
@@ -646,6 +590,8 @@ void Growth2d::first_pass_from_input()
 // The growth loop on triangle meshes (Growth2d, which says the method).
 void TopoOffsetTriMesh::t_ops_grow()
 {
+    if (!m_band_exact)
+        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the band integral is not built");
     Growth2d(*this).run();
 }
 
