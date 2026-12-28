@@ -6,6 +6,7 @@
 #include "TOpsGrowExact.hpp"
 #include "TrackedFeatures.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -19,25 +20,50 @@ namespace wmtk::components::topological_offset {
 
 using label_change::detail::sorted;
 
-// The fixed numbers of the method.
+// The fixed numbers of the method. "tau" is the tolerance at a vertex, "l" the smallest target
+// length.
 
-/// The passes from I that are undone at most; each halves the target length where it failed, so 12
-/// take it from 4096 l to l. The pass after them is kept as it is.
+/// The passes from I that are undone at most; each halves the sizing where it failed, so 12 take it
+/// from 4096 l to l. The pass after them is kept with its faults, with a warning.
 constexpr size_t max_undone_passes = 12;
 /// The sweeps of max_tol cuts in a round. They end by themselves, when one lowers the number of
 /// front simplices past max_tol no more; this only bounds the round.
 constexpr int max_sweeps = 100;
-/// A round ends, and so do the cuts at a vertex; more vertices taken from queue 1 (per vertex of the
-/// mesh) or more passes of cuts than this contradict that, and throw.
-constexpr size_t max_pops_per_vertex = 100;
+/// A round ends, and so do the cuts at a vertex. More vertices taken from queue 1 in a round (per
+/// vertex of the mesh, those of undone trials too) or more passes of cuts at a vertex contradict
+/// that: the run throws and writes no mesh.
+constexpr size_t max_taken_per_vertex = 100;
 constexpr int max_cut_passes = 1000;
-/// The accuracy, in units of tau, of the farthest point of an edge, which orders the cuts and
-/// places a rise cut, and of the crossing of two level sets in a triangle, which places a vertex.
-/// Whether a rule applies is decided exactly, without them.
+/// The accuracy, in units of tau, of the farthest point of an edge: small against tau. The point is
+/// read in doubles; it places a rise cut, orders the max_tol cuts, and trial_ok() compares it.
 constexpr double farthest_point_accuracy = .1;
+/// The largest |f - delta| of a triangle past max_tol is read in doubles at its 45 points
+/// (i, j, k) / 8, i + j + k = 8, an estimate from below. trial_ok() compares it; whether a rule
+/// cuts the triangle is decided exactly.
+constexpr int triangle_grid = 8;
+/// The accuracy, in units of tau, of the crossing of the two level sets in a triangle, in doubles.
 constexpr double crossing_accuracy = 1e-3;
+/// No vertex is made nearer than this to a vertex at a crossing of the two level sets, whose
+/// tolerances are tau and l / 2: a vertex that near is on both.
+inline double crossing_spacing(const double tau, const double l)
+{
+    return .5 * std::min(tau, .5 * l);
+}
+/// A gap cut splits an edge at the middle: each halves the simplices in the gap, so gap cuts end,
+/// at l.
+constexpr double gap_cut_at = .5;
+/// A trial at a vertex may leave another one off the level set, if that one is nearer to it by
+/// this, in units of tau. So a chain of trials, each caused by the one before, ends.
+constexpr double min_trial_gain = 1.;
 /// Above 1 by more than the rounding, so that no edge is split for its length at the start sizing.
 constexpr double not_split_margin = 1.000001;
+/// The sizing is halved at a place where the front is off, as main and the engine do.
+constexpr double sizing_factor = .5;
+/// The smallest sizing scalar: l, or main's min_sizing_scalar (0.001 by default) if that is larger.
+inline double smallest_sizing(const Parameters& p, const double l, const double target_length)
+{
+    return std::max(p.min_sizing_scalar, l / target_length);
+}
 
 /// The cut rules: at the level set, at a point farther than delta + max_tol, at one nearer than
 /// delta - max_tol.
@@ -57,6 +83,33 @@ struct QueueOrder
     }
 };
 
+/// Whether O can claim the open cells of a gap at once: yes, not without a change of topology, or
+/// not as one of them is forbidden or has a forbidden face.
+enum class GapKind { Fillable, ChangesTopology, Forbidden };
+
+/// The front, for the log and the warnings at the end of a run.
+struct FrontCounts
+{
+    size_t vertices = 0;
+    size_t off = 0; // off the level set, those left out not counted
+    /// Off the level set too, but left out of the exit: where the level set cannot be reached
+    /// (unreachable()), and vertices of I nearer than l to the forbidden set.
+    size_t left_out = 0;
+    size_t past = 0; // its simplices past max_tol
+};
+/// What a round did, for its line in the log.
+struct RoundLog
+{
+    FrontCounts front; // after Growth
+    size_t folds = 0, folds_after = 0; // after Growth and after the remeshing, those left out too
+    std::string first_pass = "-"; // of a pass from I: kept, or undone and by what
+    bool done = false;
+    double t_grow = 0, t_exit = 0, t_remesh = 0; // seconds
+};
+void log_round(int round, const RoundLog& r, int dim);
+/// Warns of every fault left on the front, and if no cell was claimed.
+void warn_of_faults(const FrontCounts& front, size_t folds, size_t claimed, int dim);
+
 /// Copies entry i of the mesh's `live` to `kept`, or back.
 template <class Live, class Kept>
 void copy_entry(Live& live, Kept& kept, const size_t i, const bool back)
@@ -73,7 +126,7 @@ std::set<int64_t> read_output_tags(
     const Parameters& p,
     const std::map<std::string, int64_t>& tag_name_to_id);
 /// EXPERIMENTAL_t_ops_allow_contact: an entry [t, name, "forbid"], t an output tag, forbids the
-/// feature named; a pair of output tags lets O touch itself. Logs the entries it does not read.
+/// feature named; a pair of output tags lets O touch itself. Warns of the entries it does not read.
 void read_allow_contact(
     const Parameters& p,
     const std::map<std::string, int64_t>& tag_name_to_id,

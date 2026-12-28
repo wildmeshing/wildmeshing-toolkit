@@ -1,6 +1,6 @@
-// The framework of the growth loop on triangle meshes: the simplices and their labels, the tracked
-// features and their permission, the link condition and the pre-condition. The 3D twin is
-// GrowthScaffold3d.cpp.
+// The framework of the growth loop on triangle meshes: the tracked features and their permission, f
+// and the input complex, the simplices and their labels, and the test that O keeps its topology.
+// The 3D twin is GrowthScaffold3d.cpp.
 #include "Growth2d.hpp"
 
 #include <wmtk/utils/VectorUtils.h>
@@ -102,6 +102,90 @@ int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
            });
 }
 
+const Vector2d& Growth2d::position(const size_t v)
+{
+    return m_mesh.m_vertex_attribute[v].m_posf;
+}
+
+double Growth2d::dist(const size_t v)
+{
+    return dist_at(position(v));
+}
+
+double Growth2d::dist_at(const Vector2d& x)
+{
+    return m_I0.has_forbidden() ? m_I0.value(Vector3d(x[0], x[1], 0))
+                                : m_exact_distance->distance(x);
+}
+
+grow_exact::InputComplex Growth2d::input_complex()
+{
+    std::vector<Vector2r> V;
+    std::vector<int64_t> at(m_mesh.vert_capacity(), -1);
+    std::vector<std::vector<int64_t>> S;
+    const auto add = [&](const auto& vs) {
+        S.emplace_back();
+        for (const size_t v : vs) {
+            if (at[v] < 0) {
+                at[v] = int64_t(V.size());
+                V.push_back(m_mesh.m_vertex_attribute[v].pos());
+            }
+            S.back().push_back(at[v]);
+        }
+    };
+    for (const Tuple& t : m_mesh.get_faces())
+        if (label_f(t.fid(m_mesh)) == 1) add(m_mesh.oriented_tri_vids(t));
+    for (const Tuple& t : m_mesh.get_edges())
+        if (m_mesh.m_edge_extra[t.eid(m_mesh)].label == 1)
+            add(E2{{t.vid(m_mesh), t.switch_vertex(m_mesh).vid(m_mesh)}});
+    for (const size_t v : all_vids())
+        if (label_v(v) == 1) add(std::array<size_t, 1>{{v}});
+    return grow_exact::InputComplex(V, S);
+}
+
+const Growth2d::VertexF& Growth2d::f_at(const size_t v)
+{
+    if (v >= m_f_memo.size()) m_f_memo.resize(v + 1);
+    VertexF& m = m_f_memo[v];
+    const VertexAttributes& at = m_mesh.m_vertex_attribute[v];
+    // Two positions stored as doubles are equal exactly when their doubles are; comparing those
+    // makes no rationals.
+    const bool in_d = !at.m_exact.stored();
+    bool same = m.id != 0;
+    if (same && in_d && m.in_d)
+        same = at.m_posf == m.pd;
+    else
+        for (int i = 0; i < 2 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
+    m.in_d = in_d;
+    if (in_d) m.pd = at.m_posf;
+    if (!same) {
+        m.id = ++m_f_ids;
+        m.p = grow_exact::lift(at.pos());
+        m.f2 = m_I0.sq_dist(m.p);
+        m.side = grow_exact::side(m.f2, m_cp);
+        m.contact = label_v(v) == 1 && m_I0.on_touching_part(m.p);
+    }
+    return m;
+}
+
+bool Growth2d::beyond(const size_t v)
+{
+    return f_at(v).side == grow_exact::Side::Beyond;
+}
+
+bool Growth2d::fixed_input_vertex(const size_t v)
+{
+    return m_I0.has_forbidden() && label_v(v) == 1 && beyond(v);
+}
+
+bool Growth2d::off_level_set(const size_t v)
+{
+    if (!inO_v(v) || f_at(v).side == grow_exact::Side::OnLevelSet || fixed_input_vertex(v))
+        return false;
+    const std::vector<size_t> fs = fids_at(v);
+    return std::any_of(fs.begin(), fs.end(), [&](const size_t f) { return !inO_f(f); });
+}
+
 size_t Growth2d::eid_of(const E2& e)
 {
     return m_mesh.edge_id_from_simplex(simplex::Edge(e[0], e[1]));
@@ -162,44 +246,19 @@ bool Growth2d::is_live(const size_t v)
     return v < m_mesh.vert_capacity() && m_mesh.tuple_from_vertex(v).is_valid(m_mesh);
 }
 
-int Growth2d::label_f(const size_t f)
+int& Growth2d::label_f(const size_t f)
 {
     return m_mesh.m_face_extra[f].label;
 }
 
-int Growth2d::label_e(const E2& e)
+int& Growth2d::label_e(const E2& e)
 {
     return m_mesh.m_edge_extra[eid_of(e)].label;
 }
 
-int Growth2d::label_v(const size_t v)
+int& Growth2d::label_v(const size_t v)
 {
     return m_mesh.m_vertex_extra[v].label;
-}
-
-int Growth2d::label_f(const size_t f, const LabelState& s)
-{
-    const auto it = s.f.find(f);
-    return it != s.f.end() ? it->second : label_f(f);
-}
-
-int Growth2d::label_e(const E2& e, const LabelState& s)
-{
-    const auto it = s.e.find(e);
-    return it != s.e.end() ? it->second : label_e(e);
-}
-
-int Growth2d::label_v(const size_t v, const LabelState& s)
-{
-    const auto it = s.v.find(v);
-    return it != s.v.end() ? it->second : label_v(v);
-}
-
-void Growth2d::write_labels(const LabelState& s)
-{
-    for (const auto& [f, l] : s.f) m_mesh.m_face_extra[f].label = l;
-    for (const auto& [e, l] : s.e) m_mesh.m_edge_extra[eid_of(e)].label = l;
-    for (const auto& [v, l] : s.v) m_mesh.m_vertex_extra[v].label = l;
 }
 
 bool Growth2d::inO_f(const size_t f)
@@ -281,7 +340,7 @@ std::set<size_t> Growth2d::reachable_folds(const std::vector<size_t>& vs)
     std::erase_if(folds, [&](const size_t v) {
         const std::vector<size_t> fs = fids_at(v);
         return std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
-            return forbidden_in_gap(f) || (open_cell(f) && gap_kind(f) == 2);
+            return forbidden_in_gap(f) || (open_cell(f) && gap_kind(f) == GapKind::Forbidden);
         });
     });
     return folds;
@@ -322,40 +381,46 @@ bool Growth2d::claimed_forbidden(const size_t f)
     return label_f(f) == 2 && (!allowed_f(f) || has_forbidden_face(f));
 }
 
-bool Growth2d::low_e(const E2& e)
+bool Growth2d::in_lower_input_e(const E2& e)
 {
     if (label_e(e) != 1) return false;
     const std::vector<size_t> fs = fids_at(e);
     return std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return label_f(f) == 1; });
 }
 
-bool Growth2d::low_v(const size_t v)
+bool Growth2d::in_lower_input_v(const size_t v)
 {
     if (label_v(v) != 1) return false;
     const std::vector<size_t> ys = link(v);
-    return std::any_of(ys.begin(), ys.end(), [&](const size_t y) { return low_e({{v, y}}); });
+    return std::any_of(ys.begin(), ys.end(), [&](const size_t y) {
+        return in_lower_input_e({{v, y}});
+    });
 }
 
-bool Growth2d::links_ok(const size_t v, const LabelState& s)
+bool Growth2d::links_ok(const std::vector<size_t>& T)
 {
-    return low_v(v) ||
-           utils::vertex_is_manifold(m_mesh, m_mesh.tuple_from_vertex(v), [&](const size_t f) {
-               return label_f(f, s) != 0;
-           });
+    const auto in_O = [&](const size_t f) { return inO_f(f); };
+    std::set<size_t> vs;
+    for (const size_t f : T)
+        for (const size_t v : m_mesh.oriented_tri_vids(f)) vs.insert(v);
+    return std::all_of(vs.begin(), vs.end(), [&](const size_t v) {
+        return in_lower_input_v(v) ||
+               utils::vertex_is_manifold(m_mesh, m_mesh.tuple_from_vertex(v), in_O);
+    });
 }
 
-// No triangle of T is in O in the state s, so the set is a graph: contractible iff it is connected
-// and V - E = 1.
-bool Growth2d::meeting_set_ok(const std::vector<size_t>& T, const LabelState& s)
+// The set is a graph: contractible iff it is connected and V - E = 1.
+bool Growth2d::meeting_set_ok(const std::vector<size_t>& T)
 {
+    if (m_self_touch) return true;
     std::map<size_t, size_t> vs; // each vertex's number
     std::set<E2> es;
     for (const size_t f : T) {
         const F3 q = sorted_tri(f);
         for (const size_t v : q)
-            if (label_v(v, s) != 0) vs.emplace(v, vs.size());
+            if (inO_v(v)) vs.emplace(v, vs.size());
         for (const E2& e : edges_of(q))
-            if (label_e(e, s) != 0) es.insert(e);
+            if (inO_e(e)) es.insert(e);
     }
     if (vs.size() != es.size() + 1) return false;
     label_change::detail::UnionFind parts(vs.size());
@@ -365,52 +430,31 @@ bool Growth2d::meeting_set_ok(const std::vector<size_t>& T, const LabelState& s)
     return true;
 }
 
-Growth2d::LabelState Growth2d::state_after_claim(const std::vector<size_t>& T)
+// O stays pure: an edge or a vertex of a triangle given up that is not in I goes when no triangle
+// of O is left at it. The meeting set is read while T is off O.
+bool Growth2d::relabel(const std::vector<size_t>& T, const bool claim)
 {
-    LabelState s;
-    for (const size_t f : T) {
-        const F3 q = sorted_tri(f);
-        s.f[f] = 2;
-        for (const E2& e : edges_of(q))
-            if (label_e(e, s) == 0) s.e[e] = 2;
-        for (const size_t v : q)
-            if (label_v(v, s) == 0) s.v[v] = 2;
-    }
-    return s;
-}
-
-// O stays pure: an edge or a vertex of T that is not in I goes when no triangle of O is left at it.
-Growth2d::LabelState Growth2d::state_after_give_up(const std::vector<size_t>& T)
-{
-    LabelState s;
-    for (const size_t f : T) s.f[f] = 0;
-    const auto none = [&](const std::vector<size_t>& fs) {
-        return std::all_of(fs.begin(), fs.end(), [&](const size_t f) {
-            return label_f(f, s) == 0;
-        });
+    if (claim && !meeting_set_ok(T)) return false;
+    const int from = claim ? 0 : 2, to = claim ? 2 : 0;
+    std::vector<int*> changed;
+    const auto change = [&](int& label) {
+        label = to;
+        changed.push_back(&label);
     };
+    const auto none_in_O = [&](const std::vector<size_t>& fs) {
+        return std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return inO_f(f); });
+    };
+    for (const size_t f : T) change(label_f(f));
     for (const size_t f : T) {
         const F3 q = sorted_tri(f);
         for (const E2& e : edges_of(q))
-            if (label_e(e, s) == 2 && none(fids_at(e))) s.e[e] = 0;
+            if (int& x = label_e(e); x == from && (claim || none_in_O(fids_at(e)))) change(x);
         for (const size_t v : q)
-            if (label_v(v, s) == 2 && none(fids_at(v))) s.v[v] = 0;
+            if (int& x = label_v(v); x == from && (claim || none_in_O(fids_at(v)))) change(x);
     }
-    return s;
-}
-
-Growth2d::PreConditionResult Growth2d::pre_condition(const std::vector<size_t>& T, const bool claim)
-{
-    PreConditionResult r;
-    r.after = claim ? state_after_claim(T) : state_after_give_up(T);
-    std::set<size_t> vs;
-    for (const size_t f : T)
-        for (const size_t v : m_mesh.oriented_tri_vids(f)) vs.insert(v);
-    for (const size_t v : vs)
-        if (!links_ok(v, r.after)) return r;
-    // the meeting set, in the smaller of the two states
-    r.holds = m_self_touch || meeting_set_ok(T, claim ? LabelState{} : r.after);
-    return r;
+    if (links_ok(T) && (claim || meeting_set_ok(T))) return true;
+    for (int* label : changed) *label = from;
+    return false;
 }
 
 } // namespace wmtk::components::topological_offset

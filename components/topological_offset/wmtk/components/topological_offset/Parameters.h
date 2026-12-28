@@ -125,15 +125,12 @@ struct Parameters : public wmtk::OptimizerParameters
     /// grown band is the result. On by default since 2026-11-25 (Uday).
     bool label_growth = true;
     /// Growth (EXPERIMENTAL_t_ops_grow, see the spec) in place of the march, label growth and the
-    /// optimization. init() refuses a run that sets t_ops_grow, t_ops_loop or t_ops_no_march and
-    /// not the others.
+    /// optimization.
     bool t_ops_grow = false;
-    bool t_ops_loop = false;
+    bool t_ops_no_march = false; // the same, as the construction reads it
     /// Pairs of names, each with its type: what Growth may touch (EXPERIMENTAL_t_ops_allow_contact,
     /// see the spec).
     std::vector<std::array<std::string, 3>> t_ops_allow_contact;
-    bool t_ops_vertex_take = false;
-    bool t_ops_no_march = false;
     /// The smallest target length of Growth, absolute, > 0: nothing below it is refined.
     double t_ops_growth_termination_len = 0;
     /// The tolerances of Growth, absolute: tau at the front vertices, max_tol on the front between
@@ -433,7 +430,6 @@ struct Parameters : public wmtk::OptimizerParameters
         throw_on_unreachable_level_set = json_params["throw_on_unreachable_level_set"];
         optimize_offset = json_params["optimize_offset"];
         label_growth = json_params["label_growth"];
-        t_ops_loop = json_params["EXPERIMENTAL_t_ops_loop"];
         t_ops_allow_contact.clear();
         for (const auto& pair : json_params["EXPERIMENTAL_t_ops_allow_contact"]) {
             if (pair.size() != 2 && pair.size() != 3) {
@@ -452,38 +448,12 @@ struct Parameters : public wmtk::OptimizerParameters
             t_ops_allow_contact.push_back(
                 {{pair[0].get<std::string>(), pair[1].get<std::string>(), type}});
         }
-        t_ops_vertex_take = json_params["EXPERIMENTAL_t_ops_vertex_take"];
-        t_ops_no_march = json_params["EXPERIMENTAL_t_ops_no_march"];
-        if (t_ops_no_march && !(t_ops_loop && t_ops_vertex_take)) {
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_no_march needs EXPERIMENTAL_t_ops_loop and "
-                "EXPERIMENTAL_t_ops_vertex_take");
-        }
-        // The offset starts on its selection, so every output tag may touch it: a "weld" pair for
-        // each that the config does not list itself.
-        if (t_ops_no_march) {
-            for (const Offset& entry : offsets) {
-                for (const std::string& tag : entry.output_tags) {
-                    bool listed = false;
-                    for (const auto& [n1, n2, type] : t_ops_allow_contact) {
-                        listed = listed || (n1 == tag && n2 == entry.selection) ||
-                                 (n2 == tag && n1 == entry.selection);
-                    }
-                    if (!listed) t_ops_allow_contact.push_back({{tag, entry.selection, "weld"}});
-                }
-            }
-        }
         t_ops_grow = json_params["EXPERIMENTAL_t_ops_grow"];
+        t_ops_no_march = t_ops_grow;
         t_ops_growth_termination_len = json_params["EXPERIMENTAL_t_ops_growth_termination_len"];
         t_ops_grow_tau = json_params["EXPERIMENTAL_t_ops_grow_tau"];
         t_ops_grow_max_tol = json_params["EXPERIMENTAL_t_ops_grow_max_tol"];
         t_ops_grow_tau_prime = json_params["EXPERIMENTAL_t_ops_grow_tau_prime"];
-        if (t_ops_grow && !t_ops_no_march) {
-            log_and_throw_error("EXPERIMENTAL_t_ops_grow needs EXPERIMENTAL_t_ops_no_march");
-        }
-        if (t_ops_loop && !t_ops_grow) {
-            log_and_throw_error("EXPERIMENTAL_t_ops_loop needs EXPERIMENTAL_t_ops_grow");
-        }
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
         per_input_envelopes = json_params["per_input_envelopes"];
@@ -529,6 +499,16 @@ struct Parameters : public wmtk::OptimizerParameters
                 "\"face\", not \"{}\"",
                 settle_mark);
         }
+        // Old scene files set these too.
+        std::string ignored;
+        for (const char* key :
+             {"EXPERIMENTAL_t_ops_loop",
+              "EXPERIMENTAL_t_ops_vertex_take",
+              "EXPERIMENTAL_t_ops_no_march"})
+            if (json_params[key].get<bool>()) ignored += fmt::format(" {}", key);
+        if (t_ops_grow && settle_mark != "vertex_edge") ignored += " settle_mark";
+        if (!ignored.empty())
+            logger().warn("Ignored, EXPERIMENTAL_t_ops_grow alone turns Growth on:{}", ignored);
         // The offset loop knows neither.
         if ((settle_mark == "edge" || settle_mark == "face") && !t_ops_grow) {
             log_and_throw_error("settle_mark \"{}\" needs EXPERIMENTAL_t_ops_grow", settle_mark);
@@ -675,11 +655,6 @@ struct Parameters : public wmtk::OptimizerParameters
         // env, the largest distance a tracked surface, curve or point may move, must stay below
         // target_distance - tau.
         if (t_ops_grow) {
-            if (settle_mark != "vertex" && settle_mark != "edge" && settle_mark != "face")
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: settle_mark is \"vertex\", \"edge\" or \"face\" in "
-                    "the growth loop, not \"{}\"",
-                    settle_mark);
             if (offsets.size() != 1)
                 log_and_throw_error(
                     "EXPERIMENTAL_t_ops_grow: the growth loop takes one entry only");
@@ -707,15 +682,13 @@ struct Parameters : public wmtk::OptimizerParameters
                     "EXPERIMENTAL_t_ops_grow: needs the guard l > 0 "
                     "(EXPERIMENTAL_t_ops_growth_termination_len {})",
                     t_ops_growth_termination_len);
-            for (const Offset& o : offsets) {
-                if (!(env >= zero && env < Rational(o.target_distance) - tau))
-                    log_and_throw_error(
-                        "EXPERIMENTAL_t_ops_grow: needs 0 <= env < delta - tau (env {}, "
-                        "target_distance {}, EXPERIMENTAL_t_ops_grow_tau {})",
-                        held,
-                        o.target_distance,
-                        t_ops_grow_tau);
-            }
+            if (!(env >= zero && env < Rational(offsets[0].target_distance) - tau))
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: needs 0 <= env < delta - tau (env {}, "
+                    "target_distance {}, EXPERIMENTAL_t_ops_grow_tau {})",
+                    held,
+                    offsets[0].target_distance,
+                    t_ops_grow_tau);
         }
 
         // The convergence epsilon, absolute or relative; relative to target_distance (resolved

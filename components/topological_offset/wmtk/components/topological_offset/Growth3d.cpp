@@ -9,11 +9,10 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <tuple>
 
 namespace {
-// Two members private to wmtk::TetMesh, which trial_end() writes back; an explicit instantiation
-// may name them.
+// A way round `private`: trial_end() writes back two private members of wmtk::TetMesh, which only
+// an explicit instantiation may name from outside.
 auto connectivity_3d();
 template <auto V, auto T>
 struct Connectivity3d
@@ -79,6 +78,11 @@ void Growth3d::add_forbidden_level_set()
         [&](const size_t v) { return label_v(v) == 1; },
         m_l,
         m_cp);
+    logger().info(
+        "\t[grow] a forbidden set: the front keeps the distance l from it, and its max_tol there "
+        "is {:.3g}",
+        m_I0.between_tol(m_cp).to_double());
+    // a copy: the result's .vtu reads the field when this object is gone
     m_mesh.m_t_ops_grow_toward_forbidden = [i = m_I0](const Vector3d& x, Vector3d& g) {
         i.toward_forbidden(x, g);
     };
@@ -124,7 +128,7 @@ void Growth3d::add_input_envelope()
     if (open.empty()) return;
     for (const size_t fid : open) m_mesh.m_face_attribute[fid].labels_mut().insert(l_I);
     std::vector<Vector3d> V(m_mesh.vert_capacity());
-    for (size_t v = 0; v < V.size(); ++v) V[v] = P(v);
+    for (size_t v = 0; v < V.size(); ++v) V[v] = position(v);
     std::vector<std::shared_ptr<Envelope>> members;
     for (size_t l = 0; l < l_I; ++l) members.push_back(m_mesh.m_input_envelopes.member(l));
     members.push_back(std::make_shared<Envelope>(/*exact=*/true));
@@ -135,24 +139,24 @@ void Growth3d::add_input_envelope()
 void Growth3d::check_input()
 {
     for (const size_t v : all_vids())
-        if (m_mesh.vertex_is_on_domain_boundary(v) && low_v(v))
+        if (m_mesh.vertex_is_on_domain_boundary(v) && in_lower_input_v(v))
             log_and_throw_error(
                 "EXPERIMENTAL_t_ops_grow: vertex {} at ({:.6g}, {:.6g}, {:.6g}), of an edge or a "
                 "triangle of the input complex that is in none of its tetrahedra, lies on the "
                 "boundary of the domain; the outside of the domain is forbidden, and the rules are "
                 "not stated there",
                 v,
-                P(v)[0],
-                P(v)[1],
-                P(v)[2]);
+                position(v)[0],
+                position(v)[1],
+                position(v)[2]);
 }
 
 void Growth3d::init_sizing()
 {
     for (const E2& e : all_edges()) {
-        const double x =
-            not_split_margin *
-            std::sqrt((P(e[0]) - P(e[1])).squaredNorm() / m_mesh.m_params.splitting_l2);
+        const double x = not_split_margin * std::sqrt(
+                                                (position(e[0]) - position(e[1])).squaredNorm() /
+                                                m_mesh.m_params.splitting_l2);
         for (const size_t v : e) {
             double& s = m_mesh.m_vertex_attribute[v].m_sizing_scalar;
             s = std::max(s, x);
@@ -180,54 +184,52 @@ void Growth3d::run()
 
     igl::Timer total, timer;
     total.start();
-    const char* status = "not converged";
+    size_t folds = 0;
     for (m_round = 1; m_round <= params.max_rounds; ++m_round) {
+        RoundLog log;
         const bool from_input = m_redo_first;
         timer.start();
         grow();
-        const double t_grow = timer.getElapsedTimeInSec();
+        log.t_grow = timer.getElapsedTimeInSec();
+        if (from_input) log.first_pass = m_redo_first ? "undone, " + m_redo_why : "kept";
         timer.start();
-        bool done = !m_stopped && exit_test();
-        FrontCounts front;
-        if (!m_stopped) front = refine_sizing();
-        done = done && !front.refined;
-        const double t_exit = timer.getElapsedTimeInSec();
-        const size_t folds = m_mesh.count_folds(nullptr, true).folds;
+        if (!m_stopped) {
+            const bool passed = exit_test();
+            log.done = !refine_sizing() && passed;
+            log.front = m_front;
+        }
+        log.t_exit = timer.getElapsedTimeInSec();
+        log.folds = folds = m_mesh.count_folds(nullptr, true).folds; // for the log, here and below
         if (params.debug_output) m_mesh.write_debug_frame(fmt::format("r{}_growth", m_round));
-        const bool remeshed = !m_stopped && !done;
-        timer.start();
-        if (remeshed) remesh();
-        const double t_remesh = timer.getElapsedTimeInSec();
-        if (params.debug_output && remeshed)
-            m_mesh.write_debug_frame(fmt::format("r{}_remeshing", m_round));
-        logger().info(
-            "\t[grow] round {}: front vertices {}, off the level set {}, front edges and "
-            "triangles past max_tol {}, fold edges after Growth {}, after remeshing {}, first "
-            "pass {}, exit {}, seconds Growth {:.3f}, exit test {:.3f}, remeshing {:.3f}",
-            m_round,
-            front.vertices,
-            front.off,
-            front.past,
-            folds,
-            remeshed ? m_mesh.count_folds(nullptr, true).folds : folds,
-            !from_input    ? "-"
-            : m_redo_first ? "undone"
-                           : "kept",
-            done ? "yes" : "no",
-            t_grow,
-            t_exit,
-            t_remesh);
-        if (m_stopped) status = "stopped";
-        if (done) status = "converged";
-        if (m_stopped || done) break;
+        if (!m_stopped && !log.done) {
+            timer.start();
+            remesh();
+            log.t_remesh = timer.getElapsedTimeInSec();
+            if (params.debug_output)
+                m_mesh.write_debug_frame(fmt::format("r{}_remeshing", m_round));
+            folds = m_mesh.count_folds(nullptr, true).folds;
+        }
+        log.folds_after = folds;
+        log_round(m_round, log, 3);
+        m_mesh.m_converged = log.done;
+        if (m_stopped || log.done) break;
     }
-    logger().info(
+    logger().log(
+        m_mesh.m_converged ? spdlog::level::info : spdlog::level::warn,
         "\t[grow] run summary: {} after {} rounds; total {:.3f} s",
-        status,
+        m_mesh.m_converged ? "converged"
+        : m_stopped        ? "stopped"
+                           : "not converged",
         std::min(m_round, params.max_rounds),
         total.getElapsedTimeInSec());
     if (params.debug_output) write_frame(params.output_path + "_grow_mesh_end.vtu");
-    tag_output();
+    if (!m_mesh.m_converged) places_off(); // the front as the last remeshing left it
+    warn_of_faults(m_front, folds, tag_output(), 3);
+    m_mesh.warn_if_offset_reaches_domain_boundary();
+    if (!m_mesh.m_converged && params.throw_on_nonconvergence)
+        log_and_throw_error(
+            "EXPERIMENTAL_t_ops_grow did not converge and throw_on_nonconvergence is set; see the "
+            "warnings above");
     m_mesh.m_edge_split_mode = EdgeSplitMode::Midpoint;
     m_mesh.consolidate_mesh();
 }
@@ -244,15 +246,12 @@ void Growth3d::grow()
     std::erase_if(m_edge_cut_memo, gone);
     std::erase_if(m_triangle_rule_memo, gone);
     m_farthest_memo.clear();
-    m_past_on_edge_memo.clear();
     m_undone_cuts.clear();
-    m_q1_pops = 0;
+    m_queue1_taken = 0;
     m_redo_vs.clear();
     m_before = MeshCopy();
     copy_all();
     if (m_redo_first) {
-        for (const size_t v : all_vids())
-            if (on_front(v)) m_queue1.insert(key(v));
         if (m_I0.has_forbidden()) {
             start_cut_beside_forbidden();
             cut_level_set_crossings();
@@ -260,18 +259,17 @@ void Growth3d::grow()
         start_cut();
         first_pass();
     }
+    // Not in round 1, also if it keeps the pass from I.
     if (m_redo_vs.empty() && m_round > 1) trials();
     max_tol_cuts();
-    m_queue1.clear();
-    m_queue2.clear();
 }
 
 Key Growth3d::key(const size_t v)
 {
-    return Key{vf(v).f2, v};
+    return Key{f_at(v).f2, v};
 }
 
-void Growth3d::note_star(const size_t s)
+void Growth3d::keep_star(const size_t s)
 {
     m_star = link(s);
     m_star.push_back(s);
@@ -297,15 +295,15 @@ void Growth3d::after_operation(const size_t s, const bool relabelled)
 
 bool Growth3d::may_take(const size_t s)
 {
-    const VertexF& f = vf(s);
+    const VertexF& f = f_at(s);
     const bool on_level_set = f.side == grow_exact::Side::OnLevelSet;
     const bool others =
-        m_trial.on && s < m_trial.first_vertex && !m_trial.zone.count(s); // not the trial's own
+        m_trial.on && s < m_trial.first_vertex && !m_trial.around.count(s); // not the trial's own
     if (others && (!m_trial.takes_all || on_level_set)) return false;
     if (f.contact) return true; // it grows as every vertex of I
     if (fixed_input_vertex(s)) return false;
     if (!on_level_set) {
-        if (m_trial.on && m_trial.takes_all && s < m_trial.first_vertex) m_trial.took.insert(s);
+        if (m_trial.on && m_trial.takes_all && s < m_trial.first_vertex) m_trial.taken.insert(s);
         return true;
     }
     // The pass from I brings the front to the level set first: a vertex on it taken for a dip would
@@ -319,18 +317,18 @@ bool Growth3d::may_take(const size_t s)
     return false;
 }
 
-void Growth3d::drain_q1()
+void Growth3d::empty_queue1()
 {
     while (!m_queue1.empty() && !m_stopped) {
-        if (++m_q1_pops > max_pops_per_vertex * m_mesh.vert_capacity())
+        if (++m_queue1_taken > max_taken_per_vertex * m_mesh.vert_capacity())
             log_and_throw_error(
                 "EXPERIMENTAL_t_ops_grow: round {} does not end: {} vertices taken from queue 1",
                 m_round,
-                m_q1_pops);
+                m_queue1_taken);
         const size_t s = m_queue1.begin()->second;
         m_queue1.erase(m_queue1.begin());
         if (!on_front(s) || !may_take(s)) continue;
-        note_star(s);
+        keep_star(s);
         if (gap_cut_due(s).n > 0)
             m_queue2.insert(key(s));
         else
@@ -339,18 +337,18 @@ void Growth3d::drain_q1()
 }
 
 // A vertex may be taken from queue 2 more than once: after a gap cut it goes to queue 1, and back
-// while a simplex at it fails the pre-condition, so at most 1 + log2(longest edge at it / l) times.
-void Growth3d::swp_passes()
+// while one is due there, so at most 1 + log2(longest edge at it / l) times.
+void Growth3d::grow_front()
 {
-    drain_q1();
+    empty_queue1();
     while (!m_stopped && !m_queue2.empty()) {
         const size_t s = m_queue2.begin()->second;
         m_queue2.erase(m_queue2.begin());
         if (!on_front(s) || !may_take(s)) continue;
-        note_star(s);
-        gap_cut(s);
-        after_operation(s, gap_cut_due(s).n == 0 && operate(s));
-        drain_q1();
+        keep_star(s);
+        const bool due = gap_cut(s) && gap_cut_due(s).n > 0; // another one
+        after_operation(s, !due && operate(s));
+        empty_queue1();
     }
 }
 
@@ -358,20 +356,33 @@ void Growth3d::first_pass()
 {
     trial_begin(all_tids(), inf);
     m_trial.on = false; // every front vertex may be taken
+    for (const size_t v : all_vids())
+        if (on_front(v)) m_queue1.insert(key(v));
     m_from_input = true;
-    swp_passes();
+    grow_front();
     m_from_input = false;
     m_gap_memo.clear();
     std::vector<Vector3d> folds; // the midpoints of the fold edges it made
     if (!m_stopped) {
         const std::vector<size_t> vs = all_vids();
+        // A vertex that the pass made does not count: the undo removes it, and with it the place to
+        // refine.
         for (const size_t v : vs)
             if (v < m_trial.first_vertex && off_level_set(v) && !unreachable(v))
                 m_redo_vs.push_back(v);
         for (const E2& e : reachable_folds(front_edges_at(vs)))
-            if (!m_folds_before.count(e)) folds.push_back(0.5 * (P(e[0]) + P(e[1])));
+            if (!m_folds_before.count(e)) folds.push_back(0.5 * (position(e[0]) + position(e[1])));
     }
-    if ((m_redo_vs.empty() && folds.empty()) || m_redo_n >= max_undone_passes) {
+    m_redo_why =
+        fmt::format("{} vertices off the level set, {} folds", m_redo_vs.size(), folds.size());
+    const bool ok = m_redo_vs.empty() && folds.empty();
+    if (ok || m_redo_n >= max_undone_passes) {
+        if (!ok)
+            logger().warn(
+                "\t[grow] round {}: the pass from the input is kept with {}, after {} undone ones",
+                m_round,
+                m_redo_why,
+                m_redo_n);
         m_redo_vs.clear();
         m_redo_first = false;
         copy_all();
@@ -392,8 +403,8 @@ Growth3d::T4 Growth3d::tet_at(const Vector3d& x)
     for (const size_t t : all_tids()) {
         const T4 q = m_mesh.oriented_tet_vids(t);
         Eigen::Matrix3d M;
-        for (int i = 0; i < 3; ++i) M.col(i) = P(q[size_t(i) + 1]) - P(q[0]);
-        const Vector3d b = M.inverse() * (x - P(q[0]));
+        for (int i = 0; i < 3; ++i) M.col(i) = position(q[size_t(i) + 1]) - position(q[0]);
+        const Vector3d b = M.inverse() * (x - position(q[0]));
         const double m = std::min(b.minCoeff(), 1 - b.sum());
         if (m > best) {
             best = m;
@@ -447,16 +458,16 @@ void Growth3d::copy_all()
     m_folds_before = reachable_folds(front_edges_at(vs));
 }
 
-void Growth3d::trial_begin(const std::vector<size_t>& ts, const double past)
+void Growth3d::trial_begin(const std::vector<size_t>& ts, const double distance_off)
 {
     m_trial = Trial();
     m_trial.on = true;
-    m_trial.past = past;
+    m_trial.distance_off = distance_off;
     m_trial.first_vertex = m_mesh.vert_capacity();
     m_trial.first_cell = m_mesh.tet_capacity();
     for (const size_t t : ts)
-        for (const size_t v : m_mesh.oriented_tet_vids(t)) m_trial.zone.insert(v);
-    m_trial.changed = m_trial.zone;
+        for (const size_t v : m_mesh.oriented_tet_vids(t)) m_trial.around.insert(v);
+    m_trial.changed = m_trial.around;
 }
 
 template <size_t N>
@@ -483,7 +494,8 @@ bool Growth3d::trial_ok()
     const auto left = [&](const size_t v) { return off_level_set(v) && !unreachable(v); };
     for (const size_t v : vs) {
         if (m_off_before.count(v) || !left(v)) continue;
-        if (m_trial.vertex < 0 || std::abs(dist(v) - m_delta) > m_trial.vertex_off - m_tau)
+        if (m_trial.vertex < 0 ||
+            std::abs(dist(v) - m_delta) > m_trial.vertex_off - min_trial_gain * m_tau)
             return false;
         m_trial.left_off.push_back(v);
     }
@@ -496,13 +508,13 @@ bool Growth3d::trial_ok()
     // A cut of max_tol makes no front simplex as far past max_tol as the one cut, and no edge from
     // a front vertex it had shorter than l: so only finitely many are kept, as f is 1-Lipschitz.
     for (const E2& e : es) {
-        if (past_on_edge(e) >= m_trial.past && !was_on_front(e)) return false;
+        if (distance_off_e(e) >= m_trial.distance_off && !was_on_front(e)) return false;
         if (m_trial.vertex < 0 && e[0] < m_trial.first_vertex && e[1] >= m_trial.first_vertex &&
-            (P(e[0]) - P(e[1])).norm() < m_l)
+            (position(e[0]) - position(e[1])).norm() < m_l)
             return false;
     }
     for (const F3& f : fs)
-        if (past_on_triangle(f) >= m_trial.past && !was_on_front(f)) return false;
+        if (distance_off_f(f) >= m_trial.distance_off && !was_on_front(f)) return false;
     const std::set<E2> folds = reachable_folds(es);
     if (!set_includes(m_folds_before, folds)) return false;
     for (const E2& e : es) m_folds_before.erase(e);
@@ -566,8 +578,6 @@ bool Growth3d::trial_end(const TrialEnd how)
         cell_connectivity()[t].m_is_removed = true;
         copy_cell(t, false);
     }
-    m_queue1.clear();
-    m_queue2.clear();
     return false;
 }
 
@@ -579,11 +589,11 @@ bool Growth3d::try_vertex(const size_t v, const bool all)
     m_trial.vertex = long(v);
     m_trial.vertex_off = std::abs(dist(v) - m_delta);
     m_trial.takes_all = all;
-    m_trial.took = {v};
+    m_trial.taken = {v};
     m_queue1.insert(key(v));
-    swp_passes();
+    grow_front();
     if (trial_end()) return true;
-    for (const size_t w : m_trial.took) m_undone_cuts[id(w)] = cells_around(id(w));
+    for (const size_t w : m_trial.taken) m_undone_cuts[id(w)] = cells_around(id(w));
     return false;
 }
 
@@ -595,21 +605,21 @@ void Growth3d::trials()
         for (const size_t v : m_off_before)
             farthest_first.emplace_back(-std::abs(dist(v) - m_delta), v);
         std::sort(farthest_first.begin(), farthest_first.end());
-        m_gap_memo.clear();
         for (const auto& [d, v] : farthest_first) {
             if (m_stopped) return;
             const bool reach = !unreachable(v);
             if (!m_off_before.count(v) || (!reach && gap_cut_due(v).n == 0)) continue;
             bool kept = false;
-            for (const bool all : {false, true})
+            for (const bool all : {false, true}) // it alone, then with the others off
                 kept = kept || (reach && !m_stopped && try_vertex(v, all));
             if (kept) {
                 again = true;
                 continue;
             }
-            // A gap cut is kept in any case: it changes neither O nor the front.
+            // The gap cut is kept in any case: it changes no label. It can put a vertex on a front
+            // edge.
             trial_begin(tids_at(v), inf);
-            note_star(v);
+            keep_star(v);
             again = gap_cut(v) || again;
             trial_end(TrialEnd::Keep);
         }
@@ -631,26 +641,26 @@ std::vector<size_t> Growth3d::cells_around(const std::vector<size_t>& x)
     return cells;
 }
 
-double Growth3d::past_on_edge(const E2& e)
+double Growth3d::distance_off_e(const E2& e)
 {
-    const auto [it, unread] = m_past_on_edge_memo.try_emplace(e, 0.);
-    if (!unread) return it->second;
-    if (rise_or_dip(e, true)) it->second = farthest_point(e).first;
+    if (!past_max_tol(edge_rule(e))) return 0.;
+    double d = rise_or_dip(e, true) ? farthest_point(e).first : 0.;
     if (const OptionalCut& dip = rise_or_dip(e, false))
-        it->second = std::max(it->second, std::abs(dist_at(to_double(dip->point)) - m_delta));
-    return it->second;
+        d = std::max(d, std::abs(dist_at(to_double(dip->point)) - m_delta));
+    return d;
 }
 
-double Growth3d::past_on_triangle(const F3& f)
+double Growth3d::distance_off_f(const F3& f)
 {
     const TriangleRule k = triangle_rule(f);
     if (k.rule == CutRule::None) return 0.;
     double d = std::abs(dist_at(to_double(k.point)) - m_delta);
-    // and on a grid of the triangle: it orders the cuts only
-    const int n = 8;
+    const int n = triangle_grid;
     for (int i = 0; i <= n; ++i)
         for (int j = 0; i + j <= n; ++j) {
-            const Vector3d x = (i * P(f[0]) + j * P(f[1]) + (n - i - j) * P(f[2])) / double(n);
+            const Vector3d x =
+                (i * position(f[0]) + j * position(f[1]) + (n - i - j) * position(f[2])) /
+                double(n);
             d = std::max(d, std::abs(dist_at(x) - m_delta));
         }
     return d;
@@ -669,12 +679,12 @@ bool Growth3d::max_tol_cut(const std::vector<size_t>& x)
         });
     });
     if (!due || was_undone(x)) return false;
-    trial_begin(ts, edge ? past_on_edge({{x[0], x[1]}}) : past_on_triangle({{x[0], x[1], x[2]}}));
+    trial_begin(ts, edge ? distance_off_e({{x[0], x[1]}}) : distance_off_f({{x[0], x[1], x[2]}}));
     const size_t m = edge ? cut_edge({{x[0], x[1]}}) : cut_triangle({{x[0], x[1], x[2]}});
     m_stopped = !positively_oriented();
     if (!m_stopped) {
         if (on_front(m)) m_queue1.insert(key(m));
-        swp_passes();
+        grow_front();
     }
     if (trial_end()) return true;
     m_undone_cuts[x] = cells_around(x);
@@ -688,7 +698,6 @@ bool Growth3d::max_tol_sweep()
     for (const size_t v : all_vids()) {
         if (!on_front(v) || !may_take(v)) continue;
         for (const size_t t : tids_at(v)) {
-            if (!cut_at_cell(t)) continue;
             for (const F3& f : faces_of(sorted_tet(t))) {
                 if (!front_face(f)) continue;
                 if (past_max_tol(triangle_rule(f).rule)) fs.push_back(f);
@@ -700,11 +709,11 @@ bool Growth3d::max_tol_sweep()
     vector_unique(es);
     vector_unique(fs);
     const auto farther = [&](const E2& x, const E2& y) {
-        const double a = past_on_edge(x), b = past_on_edge(y);
+        const double a = distance_off_e(x), b = distance_off_e(y);
         return a != b ? a > b : x < y;
     };
     std::sort(es.begin(), es.end(), farther);
-    // An edge waits for a farther one of a front triangle at it.
+    // An edge waits for a farther one of a front triangle at it; the front in 2D has no triangles.
     const auto waits = [&](const E2& e) {
         for (const F3& f : faces_at_edge(e[0], e[1])) {
             if (!front_face(f)) continue;
@@ -733,7 +742,7 @@ void Growth3d::max_tol_cuts()
         front_simplices(es, fs);
         size_t past = 0;
         for (const F3& f : fs) past += past_max_tol(triangle_rule(f).rule);
-        for (const E2& e : es) past += past_on_edge(e) > 0;
+        for (const E2& e : es) past += distance_off_e(e) > 0;
         if (past >= std::exchange(past_before, past) || !kept) break;
         if (sweep >= max_sweeps) {
             logger().warn("\t[grow] round {}: {} sweeps of max_tol cuts, no more", m_round, sweep);
@@ -763,7 +772,7 @@ bool Growth3d::forbidden_in_gap(const size_t t)
 
 // O's topology is kept iff the homology of the gap relative to O is 0. V - E + F - T is not enough:
 // it is 0 too where two classes cancel.
-char Growth3d::gap_kind(const size_t t0)
+GapKind Growth3d::gap_kind(const size_t t0)
 {
     if (const auto it = m_gap_memo.find(t0); it != m_gap_memo.end()) return it->second;
     std::vector<size_t> q{t0};
@@ -778,10 +787,11 @@ char Growth3d::gap_kind(const size_t t0)
                 q.push_back(t);
             }
     };
-    char kind = 0;
-    for (size_t i = 0; i < q.size() && kind != 2; ++i) {
+    GapKind kind = GapKind::Fillable;
+    for (size_t i = 0; i < q.size() && kind != GapKind::Forbidden; ++i) {
         const auto it = m_gap_memo.find(q[i]);
-        if ((it != m_gap_memo.end() && it->second == 2) || forbidden_in_gap(q[i])) kind = 2;
+        if ((it != m_gap_memo.end() && it->second == GapKind::Forbidden) || forbidden_in_gap(q[i]))
+            kind = GapKind::Forbidden;
         const T4 x = sorted_tet(q[i]);
         for (const size_t v : x)
             if (!inO_v(v) && nv.emplace(v, nv.size()).second) add(tids_at(v));
@@ -791,7 +801,7 @@ char Growth3d::gap_kind(const size_t t0)
         for (const F3& f : faces_of(x))
             if (!inO_f(f) && nf.emplace(f, nf.size()).second) add(tids_at_face(f));
     }
-    if (kind == 0 && !acyclic(nv, ne, nf, q)) kind = 1;
+    if (kind == GapKind::Fillable && !acyclic(nv, ne, nf, q)) kind = GapKind::ChangesTopology;
     for (const size_t t : T) m_gap_memo[t] = kind;
     return kind;
 }
@@ -800,7 +810,7 @@ bool Growth3d::unreachable(const size_t v)
 {
     const std::vector<size_t>& ts = m_mesh.get_one_ring_tids_for_vertex(v);
     if (std::none_of(ts.begin(), ts.end(), [&](const size_t t) {
-            return open_cell(t) && gap_kind(t) != 0;
+            return open_cell(t) && gap_kind(t) != GapKind::Fillable;
         }))
         return false;
     // An edge with a point beyond the level set: the mesh is too coarse to show it, and a finer one
@@ -808,14 +818,18 @@ bool Growth3d::unreachable(const size_t v)
     for (const size_t t : ts)
         if (open_cell(t) && !forbidden_in_gap(t))
             for (const E2& e : edges_of_tet(sorted_tet(t)))
-                if (grow_exact::edge_reaches(m_I0, vf(e[0]).p, vf(e[1]).p, m_cp.delta + m_cp.tau))
+                if (grow_exact::edge_reaches(
+                        m_I0,
+                        f_at(e[0]).p,
+                        f_at(e[1]).p,
+                        m_cp.delta + m_cp.tau))
                     return false;
     return true;
 }
 
 bool Growth3d::exit_test()
 {
-    double worst = 0;
+    double worst = 0; // the engine's energy of a tet is AMIPS cubed
     for (const size_t t : all_tids())
         worst = std::max(worst, std::cbrt(m_mesh.get_quality(m_mesh.oriented_tet_vids(t))));
     if (worst > m_mesh.m_params.stop_energy) {
@@ -832,50 +846,56 @@ bool Growth3d::exit_test()
     }
     const std::vector<size_t> vs = all_vids();
     return std::none_of(vs.begin(), vs.end(), [&](const size_t v) {
-        return vf(v).side != grow_exact::Side::OnLevelSet && !fixed_input_vertex(v) &&
+        return f_at(v).side != grow_exact::Side::OnLevelSet && !fixed_input_vertex(v) &&
                on_front(v) && gap_cut_due(v).n > 0;
     });
 }
 
-Growth3d::FrontCounts Growth3d::refine_sizing()
+std::vector<std::vector<size_t>> Growth3d::places_off()
 {
     m_gap_memo.clear();
     std::set<E2> es;
     std::set<F3> fs;
     front_simplices(es, fs);
-    std::vector<std::vector<size_t>> places; // the tets at each place where the front is off
+    std::vector<std::vector<size_t>> places;
     for (const E2& e : es)
-        if (rise_or_dip(e, true) || rise_or_dip(e, false))
-            places.push_back(tids_at_edge(e[0], e[1]));
+        if (past_max_tol(edge_rule(e))) places.push_back(tids_at_edge(e[0], e[1]));
     for (const F3& f : fs)
         if (past_max_tol(triangle_rule(f).rule)) places.push_back(tids_at_face(f));
-    FrontCounts n;
-    n.past = places.size();
+    m_front = FrontCounts();
+    m_front.past = places.size();
+    size_t off = 0;
     for (const size_t v : all_vids()) {
-        n.vertices += on_front(v);
+        if (!on_front(v)) continue;
+        ++m_front.vertices;
+        off += f_at(v).side != grow_exact::Side::OnLevelSet;
         if (off_level_set(v) && (!unreachable(v) || gap_cut_due(v).n > 0))
             places.push_back(tids_at(v));
     }
-    n.off = places.size() - n.past;
+    m_front.off = places.size() - m_front.past;
+    m_front.left_out = off - m_front.off;
+    return places;
+}
+
+bool Growth3d::refine_sizing()
+{
+    std::vector<std::vector<size_t>> places = places_off();
     if (!m_redo_vs.empty()) {
         places.clear();
         for (const size_t v : m_redo_vs) places.push_back(tids_at(v));
-        n.refined = true;
     }
-    const double floor =
-        std::max(m_mesh.m_offset_params.min_sizing_scalar, m_l / m_mesh.m_params.l);
+    const double floor = smallest_sizing(m_mesh.m_offset_params, m_l, m_mesh.m_params.l);
     std::set<size_t> lower;
     for (const auto& ts : places)
         for (const size_t t : ts)
             for (const size_t v : m_mesh.oriented_tet_vids(t))
                 if (m_mesh.m_vertex_attribute[v].m_sizing_scalar > floor) lower.insert(v);
-    n.refined = n.refined || !lower.empty();
     for (const size_t v : lower) {
         double& s = m_mesh.m_vertex_attribute[v].m_sizing_scalar;
-        s = std::max(0.5 * s, floor);
+        s = std::max(sizing_factor * s, floor);
     }
     grade_sizing(lower);
-    return n;
+    return !m_redo_vs.empty() || !lower.empty();
 }
 
 // utils::gradation_smooth_sizing() without its stop at 1: init_sizing() sets larger scalars.
@@ -895,10 +915,12 @@ void Growth3d::grade_sizing(const std::set<size_t>& from)
     }
 }
 
-void Growth3d::tag_output()
+size_t Growth3d::tag_output()
 {
+    size_t n = 0;
     for (const size_t t : all_tids()) {
         if (label_t(t) != 2) continue;
+        ++n;
         CellTag tag = m_mesh.m_tet_attribute[t].tag;
         tag.insert(m_out_ids.begin(), m_out_ids.end());
         if (m_mesh.has_body(tag))
@@ -907,9 +929,9 @@ void Growth3d::tag_output()
             tag.insert(0);
         m_mesh.m_tet_attribute[t].tag = tag;
     }
+    return n;
 }
 
-// Every tet, and the faces, edges and vertices that are forbidden, or of O and on no tet of O.
 void Growth3d::write_frame(const std::string& path)
 {
     const std::vector<size_t> vs = all_vids();
@@ -918,7 +940,7 @@ void Growth3d::write_frame(const std::string& path)
     Eigen::VectorXd f(vs.size());
     for (size_t i = 0; i < vs.size(); ++i) {
         row[vs[i]] = int(i);
-        V.row(i) = P(vs[i]);
+        V.row(i) = position(vs[i]);
         f[i] = dist(vs[i]);
     }
     std::vector<FrameCell> cells;

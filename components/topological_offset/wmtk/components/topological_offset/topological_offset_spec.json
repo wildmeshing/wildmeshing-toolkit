@@ -207,7 +207,7 @@
     "pointer": "/EXPERIMENTAL_t_ops_loop",
     "type": "bool",
     "default": false,
-    "doc": "Set together with EXPERIMENTAL_t_ops_grow, EXPERIMENTAL_t_ops_vertex_take and EXPERIMENTAL_t_ops_no_march. No effect of its own."
+    "doc": "Ignored, with a warning if true: EXPERIMENTAL_t_ops_grow alone turns Growth on."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_allow_contact",
@@ -229,13 +229,13 @@
     "pointer": "/EXPERIMENTAL_t_ops_no_march",
     "type": "bool",
     "default": false,
-    "doc": "Set together with EXPERIMENTAL_t_ops_grow, EXPERIMENTAL_t_ops_loop and EXPERIMENTAL_t_ops_vertex_take. The construction makes no march and no repulsion pass: the offset starts as the input alone."
+    "doc": "Ignored, with a warning if true: EXPERIMENTAL_t_ops_grow alone turns Growth on."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_grow",
     "type": "bool",
     "default": false,
-    "doc": "2D and 3D, one outward entry only, num_threads 0, and with EXPERIMENTAL_t_ops_loop, EXPERIMENTAL_t_ops_vertex_take and EXPERIMENTAL_t_ops_no_march: Growth in place of the march, label growth and the optimization. The offset starts as the input. In each round it claims the cells around each front vertex up to the level set, or gives up those past it, each time only if the topology does not change; then the engine's split, collapse, swap and smoothing passes remesh around it. It stops when every front vertex is within EXPERIMENTAL_t_ops_grow_tau of the level set where the level set can be reached, the front between them is within EXPERIMENTAL_t_ops_grow_max_tol, and no cell is above stop_energy; or after max_rounds. The entry's selection may name tracked features, as the log lists them, joined by ' ; '. DEBUG_output: the mesh with the offset and the forbidden features at the start and at the end."
+    "doc": "2D and 3D, one outward entry only and num_threads 0: Growth in place of the march, label growth and the optimization. The offset starts as the input. In each round it claims the cells around each front vertex up to the level set, or gives up those past it, each time only if the topology does not change; then the engine's split, collapse, swap and smoothing passes remesh around it. It stops when every front vertex is within EXPERIMENTAL_t_ops_grow_tau of the level set where the level set can be reached, the front between them is within EXPERIMENTAL_t_ops_grow_max_tol, or the mesh there is at its smallest size, and no cell is above stop_energy; or after max_rounds. At the end it warns of front vertices off the level set, front edges and triangles past max_tol, folds, an offset cut off by the domain, and no offset at all; the report says whether it converged, and throw_on_nonconvergence applies. The entry's selection may name tracked features, as the log lists them, joined by ' ; '. DEBUG_output: the mesh with the offset and the forbidden features at the start and at the end."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_growth_termination_len",
@@ -253,7 +253,7 @@
     "pointer": "/EXPERIMENTAL_t_ops_grow_max_tol",
     "type": "float",
     "default": 0,
-    "doc": "With EXPERIMENTAL_t_ops_grow: max_tol, larger than tau, the tolerance on the front between its vertices, absolute: a front edge or triangle with a point farther than this from the level set is cut there."
+    "doc": "With EXPERIMENTAL_t_ops_grow: max_tol, larger than tau, the tolerance on the front between its vertices, absolute: a front edge or triangle with a point farther than this from the level set is cut there. Beside a forbidden feature it is at most max(tau, EXPERIMENTAL_t_ops_growth_termination_len)."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_grow_tau_prime",
@@ -265,7 +265,7 @@
     "pointer": "/EXPERIMENTAL_t_ops_vertex_take",
     "type": "bool",
     "default": false,
-    "doc": "Set together with EXPERIMENTAL_t_ops_grow, EXPERIMENTAL_t_ops_loop and EXPERIMENTAL_t_ops_no_march. No effect of its own."
+    "doc": "Ignored, with a warning if true: EXPERIMENTAL_t_ops_grow alone turns Growth on."
   },
   {
     "pointer": "/label_growth",
@@ -401,7 +401,7 @@
       "face"
     ],
     "default": "vertex_edge",
-    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. In every mode, a turn that passes the exit test but is held by a fold (EXPERIMENTAL_exit_no_folds) also halves the corners of every front face turned from the field; this refines only and does not hold the exit. With EXPERIMENTAL_t_ops_grow the config must set it to vertex, edge or face; Growth does not read which."
+    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. In every mode, a turn that passes the exit test but is held by a fold (EXPERIMENTAL_exit_no_folds) also halves the corners of every front face turned from the field; this refines only and does not hold the exit. Growth (EXPERIMENTAL_t_ops_grow) ignores it, with a warning unless it is the default; edge and face are accepted only there."
   },
   {
     "pointer": "/remesh_pass_after_growth",

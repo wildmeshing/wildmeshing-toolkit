@@ -23,6 +23,14 @@ using namespace wmtk::components::simwild;
 
 namespace wmtk::components::topological_offset {
 
+/// Whether a selection names tracked features (read by label_input_complex()), not tags: only with
+/// EXPERIMENTAL_t_ops_grow. 2D has no surfaces.
+static bool names_features(const std::string& selection, const int dim)
+{
+    return selection.starts_with("region ") || selection.starts_with("curve ") ||
+           selection.starts_with("point ") || (dim == 3 && selection.starts_with("surface "));
+}
+
 static void run(nlohmann::json json_params, io::ComponentIO& component_io)
 {
     component_io.prepare(json_params, "topological_offset");
@@ -205,13 +213,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // the band grows through, and a tube built afterwards would pin the junction where a
         // region meets the offset. See TopoOffsetTriMesh::init_surfaces_and_boundaries().
 
-        // label input complex. Under Growth a selection may name tracked features instead of a tag
-        // expression; label_input_complex() reads them.
+        // label input complex
         for (Parameters::Offset& o : mesh.m_offset_params.offsets) {
-            o.feature_selection =
-                mesh.m_offset_params.t_ops_grow &&
-                (o.selection.rfind("region ", 0) == 0 || o.selection.rfind("curve ", 0) == 0 ||
-                 o.selection.rfind("point ", 0) == 0);
+            o.feature_selection = mesh.m_offset_params.t_ops_grow && names_features(o.selection, 2);
             if (!o.feature_selection)
                 o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
         }
@@ -449,6 +453,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
                 report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
             }
+            if (t_ops) report["converged"] = mesh.m_converged;
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
             component_io.result.second = report;
@@ -534,13 +539,9 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 input_data.reference_point_labels);
         }
 
-        // label input complex. EXPERIMENTAL_t_ops_grow: a selection may name a tracked feature
-        // instead of a tag expression, as in 2D; label_input_complex() reads it.
+        // label input complex, as in 2D
         for (Parameters::Offset& o : mesh.m_offset_params.offsets) {
-            o.feature_selection =
-                mesh.m_offset_params.t_ops_grow &&
-                (o.selection.rfind("region ", 0) == 0 || o.selection.rfind("surface ", 0) == 0 ||
-                 o.selection.rfind("curve ", 0) == 0 || o.selection.rfind("point ", 0) == 0);
+            o.feature_selection = mesh.m_offset_params.t_ops_grow && names_features(o.selection, 3);
             if (!o.feature_selection)
                 o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
         }
@@ -782,6 +783,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
                 report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
             }
+            if (t_ops) report["converged"] = mesh.m_converged;
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
             component_io.result.second = report;

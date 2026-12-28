@@ -39,12 +39,10 @@ void read_allow_contact(
             if (output) forbid_names.insert(n2);
             continue;
         }
-        const bool both = output && i2 != tag_name_to_id.end() && out_ids.count(i2->second) > 0;
-        // The pair (output tag, input tag) that EXPERIMENTAL_t_ops_no_march adds, as "weld", says
-        // only that I is in O from the start, also if the output tag is the input's.
-        const bool input = output && i2 != tag_name_to_id.end() && n2 == p.offsets[0].selection;
-        if (both && !(input && type == "weld")) self_touch = true;
-        if (!both && !input) unread += fmt::format(" [{}, {}, {}]", n1, n2, type);
+        if (output && i2 != tag_name_to_id.end() && out_ids.count(i2->second) > 0)
+            self_touch = true;
+        else
+            unread += fmt::format(" [{}, {}, {}]", n1, n2, type);
     }
     if (!unread.empty())
         logger().warn(
@@ -52,6 +50,50 @@ void read_allow_contact(
             "feature, \"forbid\"] forbids it; [output tag, output tag] lets the offset touch "
             "itself):{}",
             unread);
+}
+
+void log_round(const int round, const RoundLog& r, const int dim)
+{
+    logger().info(
+        "\t[grow] round {}: front vertices {}, off the level set {}, left out {}, front edges{} "
+        "past max_tol {}, fold {} after Growth {}, after remeshing {}, first pass {}, exit {}, "
+        "seconds Growth {:.3f}, exit test {:.3f}, remeshing {:.3f}",
+        round,
+        r.front.vertices,
+        r.front.off,
+        r.front.left_out,
+        dim == 3 ? " and triangles" : "",
+        r.front.past,
+        dim == 3 ? "edges" : "vertices",
+        r.folds,
+        r.folds_after,
+        r.first_pass,
+        r.done ? "yes" : "no",
+        r.t_grow,
+        r.t_exit,
+        r.t_remesh);
+}
+
+void warn_of_faults(
+    const FrontCounts& front,
+    const size_t folds,
+    const size_t claimed,
+    const int dim)
+{
+    if (claimed == 0) logger().warn("\t[grow] no offset was made: no cell was claimed");
+    if (front.off + front.left_out > 0)
+        logger().warn(
+            "\t[grow] {} of {} front vertices are off the level set; {} of them are left out of "
+            "the exit test, as the level set cannot be reached there on this mesh",
+            front.off + front.left_out,
+            front.vertices,
+            front.left_out);
+    if (front.past > 0)
+        logger().warn(
+            "\t[grow] {} front edges{} have a point past max_tol",
+            front.past,
+            dim == 3 ? " and triangles" : "");
+    if (folds > 0) logger().warn("\t[grow] {} folds are left on the front", folds);
 }
 
 std::set<std::string> names_in_selection(const std::string& selection)

@@ -1,6 +1,6 @@
-// The framework of the growth loop on tet meshes: the simplices and their labels, the tracked
-// features and their permission, the link conditions and the pre-condition. The 2D twin is
-// GrowthScaffold2d.cpp.
+// The framework of the growth loop on tet meshes: the tracked features and their permission, f and
+// the input complex, the simplices and their labels, and the test that O keeps its topology. The 2D
+// twin is GrowthScaffold2d.cpp.
 #include "Growth3d.hpp"
 
 #include <wmtk/utils/VectorUtils.h>
@@ -265,6 +265,91 @@ int TopoOffsetTetMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
            });
 }
 
+const Vector3d& Growth3d::position(const size_t v)
+{
+    return m_mesh.m_vertex_attribute[v].m_posf;
+}
+
+double Growth3d::dist(const size_t v)
+{
+    return dist_at(position(v));
+}
+
+double Growth3d::dist_at(const Vector3d& x)
+{
+    return m_I0.has_forbidden() ? m_I0.value(x) : m_exact_distance->distance(x);
+}
+
+grow_exact::InputComplex Growth3d::input_complex()
+{
+    std::vector<Vector3r> V;
+    std::vector<int64_t> at(m_mesh.vert_capacity(), -1);
+    std::vector<std::vector<int64_t>> S;
+    const auto add = [&](const auto& vs) {
+        S.emplace_back();
+        for (const size_t v : vs) {
+            if (at[v] < 0) {
+                at[v] = int64_t(V.size());
+                V.push_back(m_mesh.m_vertex_attribute[v].pos());
+            }
+            S.back().push_back(at[v]);
+        }
+    };
+    for (const Tuple& t : m_mesh.get_tets())
+        if (label_t(t.tid(m_mesh)) == 1) add(m_mesh.oriented_tet_vids(t));
+    for (const Tuple& t : m_mesh.get_faces())
+        if (m_mesh.m_face_extra[t.fid(m_mesh)].label == 1) add(m_mesh.get_face_vids(t));
+    for (const Tuple& t : m_mesh.get_edges())
+        if (m_mesh.m_edge_attribute[t.eid(m_mesh)].label == 1)
+            add(E2{{t.vid(m_mesh), t.switch_vertex(m_mesh).vid(m_mesh)}});
+    for (const size_t v : all_vids())
+        if (label_v(v) == 1) add(std::array<size_t, 1>{{v}});
+    return grow_exact::InputComplex(std::move(V), S);
+}
+
+const Growth3d::VertexF& Growth3d::f_at(const size_t v)
+{
+    if (v >= m_f_memo.size()) m_f_memo.resize(v + 1);
+    VertexF& m = m_f_memo[v];
+    const VertexAttributes& at = m_mesh.m_vertex_attribute[v];
+    // Two positions stored as doubles are equal exactly when their doubles are; comparing those
+    // makes no rationals.
+    const bool in_d = !at.m_exact.stored();
+    bool same = m.id != 0;
+    if (same && in_d && m.in_d)
+        same = at.m_posf == m.pd;
+    else
+        for (int i = 0; i < 3 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
+    m.in_d = in_d;
+    if (in_d) m.pd = at.m_posf;
+    if (!same) {
+        m.id = ++m_f_ids;
+        m.p = at.pos();
+        m.f2 = m_I0.sq_dist(m.p);
+        m.side = grow_exact::side(m.f2, m_cp);
+        m.contact = label_v(v) == 1 && m_I0.on_touching_part(m.p);
+    }
+    return m;
+}
+
+bool Growth3d::beyond(const size_t v)
+{
+    return f_at(v).side == grow_exact::Side::Beyond;
+}
+
+bool Growth3d::fixed_input_vertex(const size_t v)
+{
+    return m_I0.has_forbidden() && label_v(v) == 1 && beyond(v);
+}
+
+bool Growth3d::off_level_set(const size_t v)
+{
+    if (!inO_v(v) || f_at(v).side == grow_exact::Side::OnLevelSet || fixed_input_vertex(v))
+        return false;
+    const std::vector<size_t>& ts = m_mesh.get_one_ring_tids_for_vertex(v);
+    return std::any_of(ts.begin(), ts.end(), [&](const size_t t) { return !inO_t(t); });
+}
+
 // TetMesh::Tuple::eid(), the lowest tet at both ends times 6 plus the edge's local index there,
 // read by merging the ends' sorted tet lists: tuple_from_edge() builds the whole list first.
 size_t Growth3d::eid_of(const size_t a, const size_t b)
@@ -396,59 +481,24 @@ bool Growth3d::is_live(const size_t v)
     return v < m_mesh.vert_capacity() && m_mesh.tuple_from_vertex(v).is_valid(m_mesh);
 }
 
-int Growth3d::label_t(const size_t t)
+int& Growth3d::label_t(const size_t t)
 {
     return m_mesh.m_tet_attribute[t].label;
 }
 
-int Growth3d::label_f(const F3& f)
+int& Growth3d::label_f(const F3& f)
 {
     return m_mesh.m_face_extra[fid_of(f)].label;
 }
 
-int Growth3d::label_e(const E2& e)
+int& Growth3d::label_e(const E2& e)
 {
     return m_mesh.m_edge_attribute[eid_of(e[0], e[1])].label;
 }
 
-int Growth3d::label_v(const size_t v)
+int& Growth3d::label_v(const size_t v)
 {
     return m_mesh.m_vertex_extra[v].label;
-}
-
-int Growth3d::label_t(const size_t t, const LabelState& s)
-{
-    const auto it = s.t.find(t);
-    return it != s.t.end() ? it->second : label_t(t);
-}
-
-int Growth3d::label_f(const F3& f, const LabelState& s)
-{
-    const auto it = s.f.find(f);
-    return it != s.f.end() ? it->second : label_f(f);
-}
-
-int Growth3d::label_e(const E2& e, const LabelState& s)
-{
-    const auto it = s.e.find(e);
-    return it != s.e.end() ? it->second : label_e(e);
-}
-
-int Growth3d::label_v(const size_t v, const LabelState& s)
-{
-    const auto it = s.v.find(v);
-    return it != s.v.end() ? it->second : label_v(v);
-}
-
-void Growth3d::write_labels(const LabelState& s)
-{
-    for (const auto& [t, l] : s.t) m_mesh.m_tet_attribute[t].label = l;
-    for (const auto& [f, l] : s.f) m_mesh.m_face_extra[fid_of(f)].label = l;
-    for (const auto& [e, l] : s.e) m_mesh.m_edge_attribute[eid_of(e[0], e[1])].label = l;
-    for (const auto& [v, l] : s.v) {
-        m_mesh.m_vertex_extra[v].label = l;
-        if (l == 2) m_mesh.m_vertex_extra[v].m_is_on_input = false; // true iff on I
-    }
 }
 
 bool Growth3d::inO_t(const size_t t)
@@ -548,7 +598,8 @@ std::set<Growth3d::E2> Growth3d::reachable_folds(const std::vector<E2>& es)
         bool out = false;
         for (const size_t v : *it)
             for (const size_t t : m_mesh.get_one_ring_tids_for_vertex(v))
-                out = out || forbidden_in_gap(t) || (open_cell(t) && gap_kind(t) == 2);
+                out = out || forbidden_in_gap(t) ||
+                      (open_cell(t) && gap_kind(t) == GapKind::Forbidden);
         it = out ? folds.erase(it) : std::next(it);
     }
     return folds;
@@ -596,7 +647,7 @@ bool Growth3d::claimed_forbidden(const size_t t)
     return label_t(t) == 2 && (!allowed_t(t) || has_forbidden_face(t));
 }
 
-bool Growth3d::low_f(const F3& f)
+bool Growth3d::in_lower_input_f(const F3& f)
 {
     if (label_f(f) != 1) return false;
     for (const size_t t : tids_at_face(f))
@@ -604,7 +655,7 @@ bool Growth3d::low_f(const F3& f)
     return true;
 }
 
-bool Growth3d::low_e(const E2& e)
+bool Growth3d::in_lower_input_e(const E2& e)
 {
     if (label_e(e) != 1) return false;
     const std::vector<size_t> ts = tids_at_edge(e[0], e[1]);
@@ -612,24 +663,37 @@ bool Growth3d::low_e(const E2& e)
         return true;
     // an edge of a tet of I that is also on a triangle of I_{<k}
     const std::vector<F3> fs = faces_at_edge(e[0], e[1]);
-    return std::any_of(fs.begin(), fs.end(), [&](const F3& f) { return low_f(f); });
+    return std::any_of(fs.begin(), fs.end(), [&](const F3& f) { return in_lower_input_f(f); });
 }
 
-bool Growth3d::low_v(const size_t v)
+bool Growth3d::in_lower_input_v(const size_t v)
 {
     if (label_v(v) != 1) return false;
     const std::vector<size_t> ys = link(v);
     return std::any_of(ys.begin(), ys.end(), [&](const size_t y) {
-        return low_e(sorted<2>({{v, y}}));
+        return in_lower_input_e(sorted<2>({{v, y}}));
     });
 }
 
-bool Growth3d::links_ok(const size_t v, const LabelState& s)
+// At an edge between two vertices of I_{<k} O's link is an arc, a circle or empty: else O could
+// touch itself along that edge.
+bool Growth3d::links_ok(const std::vector<size_t>& T)
 {
-    return low_v(v) ||
-           utils::vertex_is_manifold(m_mesh, m_mesh.tuple_from_vertex(v), [&](const size_t t) {
-               return label_t(t, s) != 0;
-           });
+    const auto in_O = [&](const size_t t) { return inO_t(t); };
+    std::set<size_t> vs, lower;
+    for (const size_t t : T)
+        for (const size_t v : m_mesh.oriented_tet_vids(t)) vs.insert(v);
+    for (const size_t v : vs)
+        if (in_lower_input_v(v))
+            lower.insert(v);
+        else if (!utils::vertex_is_manifold(m_mesh, m_mesh.tuple_from_vertex(v), in_O))
+            return false;
+    for (const size_t t : T)
+        for (const E2& e : edges_of_tet(sorted_tet(t)))
+            if (lower.count(e[0]) && lower.count(e[1]) && !in_lower_input_e(e) &&
+                !utils::edge_is_manifold(m_mesh, m_mesh.tuple_from_edge(e), in_O))
+                return false;
+    return true;
 }
 
 bool Growth3d::acyclic(
@@ -655,9 +719,10 @@ bool Growth3d::acyclic(
 }
 
 // A subcomplex of R^3 is contractible iff it has the homology of a point, that is homology 0
-// relative to one of its vertices. No tet of T is in O in the state s.
-bool Growth3d::meeting_set_ok(const std::vector<size_t>& T, const LabelState& s)
+// relative to one of its vertices.
+bool Growth3d::meeting_set_ok(const std::vector<size_t>& T)
 {
+    if (m_self_touch) return true;
     size_t v0 = size_t(-1);
     std::map<size_t, size_t> nv;
     std::map<E2, size_t> ne;
@@ -665,79 +730,46 @@ bool Growth3d::meeting_set_ok(const std::vector<size_t>& T, const LabelState& s)
     for (const size_t t : T) {
         const T4 q = sorted_tet(t);
         for (const size_t v : q) {
-            if (label_v(v, s) == 0) continue;
+            if (!inO_v(v)) continue;
             if (v0 == size_t(-1)) v0 = v;
             if (v != v0) nv.emplace(v, nv.size());
         }
         for (const E2& e : edges_of_tet(q))
-            if (label_e(e, s) != 0) ne.emplace(e, ne.size());
+            if (inO_e(e[0], e[1])) ne.emplace(e, ne.size());
         for (const F3& f : faces_of(q))
-            if (label_f(f, s) != 0) nf.emplace(f, nf.size());
+            if (inO_f(f)) nf.emplace(f, nf.size());
     }
     return v0 != size_t(-1) && acyclic(nv, ne, nf, {});
 }
 
-Growth3d::LabelState Growth3d::state_after_claim(const std::vector<size_t>& T)
+// O stays pure: a face, an edge or a vertex of a tet given up that is not in I goes when no tet of
+// O is left at it. The meeting set is read while T is off O.
+bool Growth3d::relabel(const std::vector<size_t>& T, const bool claim)
 {
-    LabelState s;
-    for (const size_t t : T) {
-        const T4 q = sorted_tet(t);
-        s.t[t] = 2;
-        for (const F3& f : faces_of(q))
-            if (label_f(f, s) == 0) s.f[f] = 2;
-        for (const E2& e : edges_of_tet(q))
-            if (label_e(e, s) == 0) s.e[e] = 2;
-        for (const size_t v : q)
-            if (label_v(v, s) == 0) s.v[v] = 2;
-    }
-    return s;
-}
-
-// O stays pure: a face, an edge or a vertex of T that is not in I goes when no tet of O is left at
-// it.
-Growth3d::LabelState Growth3d::state_after_give_up(const std::vector<size_t>& T)
-{
-    LabelState s;
-    for (const size_t t : T) s.t[t] = 0;
-    const auto none = [&](const std::vector<size_t>& ts) {
-        return std::all_of(ts.begin(), ts.end(), [&](const size_t t) {
-            return label_t(t, s) == 0;
-        });
+    if (claim && !meeting_set_ok(T)) return false;
+    const int from = claim ? 0 : 2, to = claim ? 2 : 0;
+    std::vector<int*> changed;
+    const auto change = [&](int& label) {
+        label = to;
+        changed.push_back(&label);
     };
+    const auto none_in_O = [&](const std::vector<size_t>& ts) {
+        return std::none_of(ts.begin(), ts.end(), [&](const size_t t) { return inO_t(t); });
+    };
+    for (const size_t t : T) change(label_t(t));
     for (const size_t t : T) {
         const T4 q = sorted_tet(t);
         for (const F3& f : faces_of(q))
-            if (label_f(f, s) == 2 && none(tids_at_face(f))) s.f[f] = 0;
+            if (int& x = label_f(f); x == from && (claim || none_in_O(tids_at_face(f)))) change(x);
         for (const E2& e : edges_of_tet(q))
-            if (label_e(e, s) == 2 && none(tids_at_edge(e[0], e[1]))) s.e[e] = 0;
+            if (int& x = label_e(e); x == from && (claim || none_in_O(tids_at_edge(e[0], e[1]))))
+                change(x);
         for (const size_t v : q)
-            if (label_v(v, s) == 2 && none(tids_at(v))) s.v[v] = 0;
+            if (int& x = label_v(v); x == from && (claim || none_in_O(tids_at(v)))) change(x);
     }
-    return s;
-}
-
-Growth3d::PreConditionResult Growth3d::pre_condition(const std::vector<size_t>& T, const bool claim)
-{
-    PreConditionResult r;
-    r.after = claim ? state_after_claim(T) : state_after_give_up(T);
-    std::set<size_t> vs, low;
-    for (const size_t t : T)
-        for (const size_t v : m_mesh.oriented_tet_vids(t)) vs.insert(v);
-    for (const size_t v : vs) {
-        if (!links_ok(v, r.after)) return r;
-        if (low_v(v)) low.insert(v);
-    }
-    // The manifold rule at an edge between two vertices of I_{<k} that is not in it: O's link there
-    // is an arc, a circle or empty. Else O could touch itself along that edge.
-    const auto in_O = [&](const size_t t) { return label_t(t, r.after) != 0; };
-    for (const size_t t : T)
-        for (const E2& e : edges_of_tet(sorted_tet(t)))
-            if (low.count(e[0]) && low.count(e[1]) && !low_e(e) &&
-                !utils::edge_is_manifold(m_mesh, m_mesh.tuple_from_edge(e), in_O))
-                return r;
-    // the meeting set, in the smaller of the two states
-    r.holds = m_self_touch || meeting_set_ok(T, claim ? LabelState{} : r.after);
-    return r;
+    if (links_ok(T) && (claim || meeting_set_ok(T))) return true;
+    for (int* label : changed) *label = from;
+    return false;
 }
 
 } // namespace wmtk::components::topological_offset

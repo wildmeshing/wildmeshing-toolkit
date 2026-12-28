@@ -267,7 +267,7 @@ void Growth3d::remesh_begin()
     m_folds_now = folds_among(edges_of_cells(all));
     std::vector<FrontTri> front;
     for (const F3& f : all_faces())
-        if (front_face(f)) front.push_back(front_tri(f, f[0], P(f[0])));
+        if (front_face(f)) front.push_back(front_tri(f, f[0], position(f[0])));
     m_front_F = front_envelope(front, m_l);
 
     // The engine calls this after every operation and rolls it back on false: no claimed tet has a
@@ -410,7 +410,7 @@ bool Growth3d::rules_link(const bool of_i, const size_t a, const size_t b, Kept2
 Growth3d::FrontTri Growth3d::front_tri(const F3& f, const size_t x, const Vector3d& px)
 {
     FrontTri g;
-    for (size_t j = 0; j < 3; ++j) g[j] = f[j] == x ? px : P(f[j]);
+    for (size_t j = 0; j < 3; ++j) g[j] = f[j] == x ? px : position(f[j]);
     return g;
 }
 
@@ -458,8 +458,9 @@ bool Growth3d::front_collapse_ok(const size_t a, const size_t b)
     if (!along || !rules_sub(false, a, b)) return false;
     std::vector<FrontTri> made, before;
     for (const F3& f : fa) {
-        before.push_back(front_tri(f, a, P(a)));
-        if (std::find(f.begin(), f.end(), b) == f.end()) made.push_back(front_tri(f, a, P(b)));
+        before.push_back(front_tri(f, a, position(a)));
+        if (std::find(f.begin(), f.end(), b) == f.end())
+            made.push_back(front_tri(f, a, position(b)));
     }
     return made.empty() || front_within(made, before);
 }
@@ -507,12 +508,12 @@ void Growth3d::smooth_vertices()
     std::vector<Rational> f2_was(nv); // f^2 before the pass, at a vertex of O
     std::vector<Vector3d> was(nv);
     for (const size_t v : all_vids()) {
-        was[v] = P(v);
+        was[v] = position(v);
         const bool wall = !m_mesh.m_vertex_attribute[v].on_bbox_faces.empty();
         if (!wall) {
             role[v] = 1;
             side[v] = on_front(v) ? 2 : inO_v(v) ? 1 : 0;
-            if (side[v]) f2_was[v] = vf(v).f2;
+            if (side[v]) f2_was[v] = f_at(v).f2;
         }
     }
     m_mesh.m_t_ops_grow_smooth_role = [&](const size_t v) {

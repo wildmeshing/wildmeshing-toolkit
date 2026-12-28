@@ -168,7 +168,7 @@ void Growth2d::remesh_begin()
 {
     m_folds_now = folds_among(all_vids());
     std::vector<FrontSeg> front;
-    for (const auto& [a, b] : front_edges()) front.push_back({{P(a), P(b)}});
+    for (const auto& [a, b] : front_edges()) front.push_back({{position(a), position(b)}});
     m_front_F = front_envelope(front, m_l);
 
     // The engine calls this after every operation and rolls it back on false: no claimed triangle
@@ -255,7 +255,7 @@ std::vector<Growth2d::FrontSeg> Growth2d::front_at(const size_t v, const Vector2
 {
     std::vector<FrontSeg> g;
     for (const size_t y : link(v))
-        if (front_edge({{v, y}})) g.push_back({{p, P(y)}});
+        if (front_edge({{v, y}})) g.push_back({{p, position(y)}});
     return g;
 }
 
@@ -294,8 +294,8 @@ bool Growth2d::front_collapse_ok(const size_t a, const size_t b)
     if (!front_edge({{a, b}}) || !rules_sub(false, a, b)) return false;
     std::vector<FrontSeg> made;
     for (const size_t y : link(a))
-        if (y != b && front_edge({{a, y}})) made.push_back({{P(b), P(y)}});
-    return made.empty() || front_within(made, front_at(a, P(a)));
+        if (y != b && front_edge({{a, y}})) made.push_back({{position(b), position(y)}});
+    return made.empty() || front_within(made, front_at(a, position(a)));
 }
 
 void Growth2d::collapse_fixup(const size_t a, const size_t b)
@@ -369,12 +369,12 @@ void Growth2d::smooth_vertices()
     std::vector<Rational> f2_was(nv); // f^2 before the pass, at a vertex of O
     std::vector<Vector2d> was(nv);
     for (const size_t v : all_vids()) {
-        was[v] = P(v);
+        was[v] = position(v);
         const bool wall = !m_mesh.m_vertex_attribute[v].on_bbox_faces.empty();
         if (!wall) {
             role[v] = 1;
             side[v] = on_front(v) ? 2 : inO_v(v) ? 1 : 0;
-            if (side[v]) f2_was[v] = vf(v).f2;
+            if (side[v]) f2_was[v] = f_at(v).f2;
         }
     }
     m_mesh.m_t_ops_grow_smooth_role = [&](const size_t v) {
