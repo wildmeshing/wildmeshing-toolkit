@@ -1,8 +1,8 @@
 // The 3D twin is Growth3d.hpp, whose class comment describes the method.
 #pragma once
 
+#include "GrowthExact.hpp"
 #include "GrowthShared.hpp"
-#include "TOpsGrowExact.hpp"
 #include "TopoOffsetTriMesh.h"
 
 #include <array>

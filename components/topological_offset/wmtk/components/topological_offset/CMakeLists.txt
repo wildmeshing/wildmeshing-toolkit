@@ -43,8 +43,8 @@ set(SRC_FILES
 	ExactBandIntegral.cpp
 	ExactBandIntegral2D.hpp
 	ExactBandIntegral2D.cpp
-	TOpsGrowExact.hpp
-	TOpsGrowExact.cpp
+	GrowthExact.hpp
+	GrowthExact.cpp
 
 	topological_offset.hpp
 	topological_offset.cpp

@@ -1,7 +1,7 @@
-// TOpsGrowExact on cases worked out by hand (coding_plan.md, stages 3, 4, 5, 7 and 13).
+// GrowthExact on cases worked out by hand (coding_plan.md, stages 3, 4, 5, 7 and 13).
 #include <catch2/catch_test_macros.hpp>
 
-#include <wmtk/components/topological_offset/TOpsGrowExact.hpp>
+#include <wmtk/components/topological_offset/GrowthExact.hpp>
 
 #include <array>
 #include <cmath>

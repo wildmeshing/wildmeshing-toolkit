@@ -1,8 +1,8 @@
 // The 2D twin is Growth2d.hpp.
 #pragma once
 
+#include "GrowthExact.hpp"
 #include "GrowthShared.hpp"
-#include "TOpsGrowExact.hpp"
 #include "TopoOffsetTetMesh.h"
 
 #include <array>

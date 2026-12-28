@@ -1,9 +1,9 @@
 // What the growth loops on triangle meshes (Growth2d.hpp) and tet meshes (Growth3d.hpp) share.
 #pragma once
 
+#include "GrowthExact.hpp"
 #include "LabelChangeTest.hpp"
 #include "Parameters.h"
-#include "TOpsGrowExact.hpp"
 #include "TrackedFeatures.hpp"
 
 #include <algorithm>

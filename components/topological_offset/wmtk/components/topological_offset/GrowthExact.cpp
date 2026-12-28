@@ -1,4 +1,4 @@
-#include "TOpsGrowExact.hpp"
+#include "GrowthExact.hpp"
 
 #include <Eigen/Geometry>
 #include <SimpleBVH/BVH.hpp>
