@@ -307,29 +307,56 @@ grow_exact::InputComplex Growth3d::input_complex()
     return grow_exact::InputComplex(std::move(V), S);
 }
 
-const Growth3d::VertexF& Growth3d::f_at(const size_t v)
+// Two positions stored as doubles are equal exactly when their doubles are; comparing those makes
+// no rationals.
+bool Growth3d::f_is_read(const size_t v)
 {
+    if (v >= m_f_memo.size() || m_f_memo[v].id == 0) return false;
+    const VertexF& m = m_f_memo[v];
+    const VertexAttributes& at = m_mesh.m_vertex_attribute[v];
+    if (m.in_d && !at.m_exact.stored()) return at.m_posf == m.pd;
+    for (int i = 0; i < 3; ++i)
+        if (!at.pos_coord_equals(i, m.p[i])) return false;
+    return true;
+}
+
+const Growth3d::VertexF& Growth3d::f_at(const size_t v, const Rational* const f2)
+{
+    if (f_is_read(v)) return m_f_memo[v];
     if (v >= m_f_memo.size()) m_f_memo.resize(v + 1);
     VertexF& m = m_f_memo[v];
     const VertexAttributes& at = m_mesh.m_vertex_attribute[v];
-    // Two positions stored as doubles are equal exactly when their doubles are; comparing those
-    // makes no rationals.
-    const bool in_d = !at.m_exact.stored();
-    bool same = m.id != 0;
-    if (same && in_d && m.in_d)
-        same = at.m_posf == m.pd;
-    else
-        for (int i = 0; i < 3 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
-    m.in_d = in_d;
-    if (in_d) m.pd = at.m_posf;
-    if (!same) {
-        m.id = ++m_f_ids;
-        m.p = at.pos();
-        m.f2 = m_I0.sq_dist(m.p);
-        m.side = grow_exact::side(m.f2, m_cp);
-        m.contact = label_v(v) == 1 && m_I0.on_touching_part(m.p);
-    }
+    const Vector3r p = at.pos();
+    const bool contact = label_v(v) == 1 && m_I0.on_touching_part(p);
+    m.in_d = !at.m_exact.stored();
+    m.pd = at.m_posf;
+    VertexF* const kept = m.in_d ? &m_position_memo[{{m.pd[0], m.pd[1], m.pd[2]}}] : nullptr;
+    if (kept && kept->id != 0 && kept->contact == contact) return m = *kept;
+    m.id = ++m_f_ids;
+    m.p = p;
+    m.f2 = f2 ? *f2 : m_I0.sq_dist(p);
+    m.side = grow_exact::side(m.f2, m_cp);
+    m.contact = contact;
+    if (kept) *kept = m;
     return m;
+}
+
+void Growth3d::read_f(const std::vector<size_t>& vs)
+{
+    std::vector<std::pair<size_t, Rational>> unread; // with its f^2
+    for (const size_t v : vs) {
+        if (f_is_read(v)) continue;
+        const Vector3d& x = position(v);
+        if (m_position_memo.count({{x[0], x[1], x[2]}}))
+            f_at(v);
+        else
+            unread.push_back({v, Rational()});
+    }
+    m_mesh.diagnostic_parallel_for(unread.size(), 1, [&](const size_t begin, const size_t end) {
+        for (size_t i = begin; i < end; ++i)
+            unread[i].second = m_I0.sq_dist(m_mesh.m_vertex_attribute[unread[i].first].pos());
+    });
+    for (const auto& [v, f2] : unread) f_at(v, &f2);
 }
 
 bool Growth3d::beyond(const size_t v)
@@ -379,14 +406,22 @@ size_t Growth3d::fid_of(const F3& f)
     return std::get<1>(m_mesh.tuple_from_face(f));
 }
 
-size_t Growth3d::tid_of(const T4& t)
-{
-    return m_mesh.tuple_from_vids(t[0], t[1], t[2], t[3]).tid(m_mesh);
-}
-
 Growth3d::T4 Growth3d::sorted_tet(const size_t tid)
 {
     return sorted<4>(m_mesh.oriented_tet_vids(tid));
+}
+
+Growth3d::T4 Growth3d::ids_of(const T4& t)
+{
+    return {{f_at(t[0]).id, f_at(t[1]).id, f_at(t[2]).id, f_at(t[3]).id}};
+}
+
+Growth3d::F3 Growth3d::face_opposite(const size_t v, const size_t t)
+{
+    const T4 q = sorted_tet(t);
+    F3 f;
+    std::copy_if(q.begin(), q.end(), f.begin(), [&](const size_t x) { return x != v; });
+    return f;
 }
 
 std::array<Growth3d::F3, 4> Growth3d::faces_of(const T4& t)
@@ -558,11 +593,25 @@ std::pair<std::vector<E2>, std::vector<Growth3d::F3>> Growth3d::front_simplices(
     return {es, fs};
 }
 
+std::pair<std::vector<E2>, std::vector<Growth3d::F3>> Growth3d::front()
+{
+    auto x = front_simplices(all_vids());
+    read_ahead(x.first, x.second, true);
+    return x;
+}
+
 std::set<E2> Growth3d::folds_among(const std::vector<E2>& es)
 {
+    std::vector<char> fold(es.size());
+    m_mesh.diagnostic_parallel_for(
+        es.size(),
+        TopoOffsetTetMesh::kDiagnosticChunk,
+        [&](const size_t begin, const size_t end) {
+            for (size_t i = begin; i < end; ++i) fold[i] = m_mesh.edge_is_fold(es[i][0], es[i][1]);
+        });
     std::set<E2> folds;
-    for (const E2& e : es)
-        if (m_mesh.edge_is_fold(e[0], e[1])) folds.insert(e);
+    for (size_t i = 0; i < es.size(); ++i)
+        if (fold[i]) folds.insert(es[i]);
     return folds;
 }
 
@@ -609,12 +658,14 @@ bool Growth3d::allowed_v(const size_t v)
 
 bool Growth3d::has_forbidden_face(const size_t t)
 {
+    if (m_forbid_names.empty()) return false;
     const T4 q = sorted_tet(t);
-    for (const F3& f : faces_of(q))
-        if (!allowed_f(f)) return true;
-    for (const E2& e : edges_of_tet(q))
-        if (!allowed_e(e)) return true;
-    return std::any_of(q.begin(), q.end(), [&](const size_t v) { return !allowed_v(v); });
+    const auto [it, unread] = m_forbidden_face_memo.try_emplace(q);
+    if (!unread) return it->second;
+    for (const F3& f : faces_of(q)) it->second = it->second || !allowed_f(f);
+    for (const E2& e : edges_of_tet(q)) it->second = it->second || !allowed_e(e);
+    for (const size_t v : q) it->second = it->second || !allowed_v(v);
+    return it->second;
 }
 
 bool Growth3d::in_lower_input_f(const F3& f)
@@ -654,7 +705,7 @@ bool Growth3d::links_ok(const std::vector<size_t>& T)
     for (const size_t t : T)
         for (const size_t v : m_mesh.oriented_tet_vids(t)) vs.insert(v);
     for (const size_t v : vs)
-        if (in_lower_input_v(v))
+        if (std::optional<bool>& x = m_taken[v].lower; x ? *x : *(x = in_lower_input_v(v)))
             lower.insert(v);
         else if (!utils::vertex_is_manifold(m_mesh, m_mesh.tuple_from_vertex(v), in_O))
             return false;
@@ -718,28 +769,44 @@ bool Growth3d::relabel(const std::vector<size_t>& T, const bool claim)
 {
     if (claim && !meeting_set_ok(T)) return false;
     const int from = claim ? 0 : 2, to = claim ? 2 : 0;
-    std::vector<int*> changed;
-    const auto change = [&](int& label) {
+    std::vector<std::pair<int*, T4>> changed; // with the simplex, its last vertex repeated
+    const auto change = [&](int& label, const T4& x) {
         label = to;
-        changed.push_back(&label);
+        changed.push_back({&label, x});
     };
     const auto none_in_O = [&](const std::vector<size_t>& ts) {
         return std::none_of(ts.begin(), ts.end(), [&](const size_t t) { return inO_t(t); });
     };
-    for (const size_t t : T) change(label_t(t));
+    for (const size_t t : T) change(label_t(t), sorted_tet(t));
     for (const size_t t : T) {
         const T4 q = sorted_tet(t);
         for (const F3& f : faces_of(q))
-            if (int& x = label_f(f); x == from && (claim || none_in_O(tids_at_face(f)))) change(x);
+            if (int& x = label_f(f); x == from && (claim || none_in_O(tids_at_face(f))))
+                change(x, {{f[0], f[1], f[2], f[2]}});
         for (const E2& e : edges_of_tet(q))
             if (int& x = label_e(e); x == from && (claim || none_in_O(tids_at_edge(e[0], e[1]))))
-                change(x);
+                change(x, {{e[0], e[1], e[1], e[1]}});
         for (const size_t v : q)
-            if (int& x = label_v(v); x == from && (claim || none_in_O(tids_at(v)))) change(x);
+            if (int& x = label_v(v); x == from && (claim || none_in_O(tids_at(v))))
+                change(x, {{v, v, v, v}});
     }
-    if (links_ok(T) && (claim || meeting_set_ok(T))) return true;
-    for (int* label : changed) *label = from;
-    return false;
+    if (!links_ok(T) || !(claim || meeting_set_ok(T))) {
+        for (const auto& [label, x] : changed) *label = from;
+        return false;
+    }
+    for (const size_t t : T) {
+        const T4 q = sorted_tet(t);
+        changed_at({q.begin(), q.end()});
+    }
+    // a changed simplex is in Cl St(v) for every vertex v of a tet at it
+    for (const auto& [label, x] : changed)
+        for (const size_t t : m_mesh.get_one_ring_tids_for_vertex(x[0]))
+            if (const T4 q = m_mesh.oriented_tet_vids(t);
+                std::all_of(x.begin(), x.end(), [&](const size_t v) {
+                    return std::find(q.begin(), q.end(), v) != q.end();
+                }))
+                for (const size_t v : q) m_taken[v].star_changed = m_changes;
+    return true;
 }
 
 } // namespace wmtk::components::topological_offset

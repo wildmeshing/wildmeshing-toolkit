@@ -72,6 +72,7 @@ void Growth3d::release_front()
     m_tfs.of_e.clear();
     m_tfs.of_f.clear();
     m_tfs.of_t.clear();
+    m_forbidden_face_memo.clear();
 }
 
 bool Growth3d::move_allowed(const size_t v, const Vector3d& from, const Vector3d& to)

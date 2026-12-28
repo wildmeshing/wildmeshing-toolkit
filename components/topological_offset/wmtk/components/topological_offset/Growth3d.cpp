@@ -234,17 +234,8 @@ void Growth3d::run()
 
 void Growth3d::grow()
 {
-    // The answers of the cut rules are kept from round to round, but for vertices that are gone:
-    // the remeshing leaves most front vertices in place.
-    const auto gone = [&](const auto& kept) {
-        return std::any_of(kept.first.begin(), kept.first.end(), [&](const size_t v) {
-            return !is_live(v);
-        });
-    };
-    std::erase_if(m_edge_cut_memo, gone);
-    std::erase_if(m_triangle_cut_memo, gone);
-    m_farthest_memo.clear();
-    m_not_cut_memo.clear();
+    if (!m_redo_first) forget_gone();
+    m_taken.assign(m_mesh.vert_capacity(), Taken());
     m_undone_cuts.clear();
     m_queue1_taken = 0;
     m_redo_vs.clear();
@@ -262,6 +253,28 @@ void Growth3d::grow()
     max_tol_cuts();
 }
 
+void Growth3d::forget_gone()
+{
+    std::vector<char> kept(m_f_ids + 1, 0); // by the id of f_at()
+    for (const size_t v : all_vids())
+        if (v < m_f_memo.size()) kept[m_f_memo[v].id] = 1;
+    const auto gone = [&](const auto& ids) {
+        return std::any_of(ids.begin(), ids.end(), [&](const size_t i) { return !kept[i]; });
+    };
+    std::erase_if(m_position_memo, [&](const auto& x) { return !kept[x.second.id]; });
+    std::erase_if(m_edge_cut_memo, [&](const auto& x) { return gone(x.first); });
+    std::erase_if(m_triangle_cut_memo, [&](const auto& x) { return gone(x.first); });
+    std::erase_if(m_not_cut_memo, gone);
+    std::erase_if(m_large_memo, [&](const auto& x) { return gone(x.first); });
+}
+
+void Growth3d::changed_at(const std::vector<size_t>& vs)
+{
+    ++m_changes;
+    m_taken.resize(m_mesh.vert_capacity());
+    for (const size_t v : vs) m_taken[v].tets_changed = m_taken[v].star_changed = m_changes;
+}
+
 Key Growth3d::key(const size_t v)
 {
     return Key{f_at(v).f2, v};
@@ -275,7 +288,7 @@ void Growth3d::keep_star(const size_t s)
     if (m_trial.on) m_trial.changed.insert(m_star.begin(), m_star.end());
 }
 
-void Growth3d::after_operation(const size_t s, const bool relabelled)
+void Growth3d::after_operation(const bool relabelled)
 {
     m_stopped = !positively_oriented();
     if (!relabelled && m_mesh.vert_capacity() == m_star_vcap) return;
@@ -288,7 +301,12 @@ void Growth3d::after_operation(const size_t s, const bool relabelled)
     }
     vector_unique(vs);
     for (const size_t v : vs)
-        if (on_front(v)) m_queue1.insert(key(v));
+        if (!m_taken[v].queued && on_front(v)) queue1(v);
+}
+
+void Growth3d::queue1(const size_t v)
+{
+    if (!std::exchange(m_taken[v].queued, true)) m_queue1.insert(key(v));
 }
 
 bool Growth3d::may_take(const size_t s)
@@ -325,12 +343,23 @@ void Growth3d::empty_queue1()
                 m_queue1_taken);
         const size_t s = m_queue1.begin()->second;
         m_queue1.erase(m_queue1.begin());
+        m_taken[s].queued = false;
         if (!on_front(s) || !may_take(s)) continue;
         keep_star(s);
-        if (gap_cut_due(s).n > 0)
+        const Taken last = m_taken[s];
+        const bool same = last.at > 0 && last.at >= last.star_changed;
+        if (same && !last.due &&
+            (!last.claims || std::all_of(m_star.begin(), m_star.end(), [&](const size_t v) {
+                return last.at >= m_taken[v].tets_changed;
+            })))
+            continue; // it changes nothing again
+        if (same ? last.due : gap_cut_due(s).n > 0) {
+            m_taken[s].at = m_changes;
+            m_taken[s].due = true;
             m_queue2.insert(key(s));
-        else
-            after_operation(s, operate(s));
+        } else {
+            after_operation(operate(s));
+        }
     }
 }
 
@@ -345,7 +374,7 @@ void Growth3d::grow_front()
         if (!on_front(s) || !may_take(s)) continue;
         keep_star(s);
         const bool due = gap_cut(s) && gap_cut_due(s).n > 0; // another one
-        after_operation(s, !due && operate(s));
+        after_operation(!due && operate(s));
         empty_queue1();
     }
 }
@@ -354,8 +383,17 @@ void Growth3d::first_pass()
 {
     trial_begin(all_tids(), inf);
     m_trial.on = false; // every front vertex may be taken
+    std::vector<size_t> ahead; // the tets that O may claim
+    for (const size_t t : all_tids()) {
+        const T4 q = m_mesh.oriented_tet_vids(t);
+        if (allowed_t(t) && std::any_of(q.begin(), q.end(), [&](const size_t v) {
+                return f_is_read(v) && f_at(v).side == grow_exact::Side::Inside;
+            }))
+            ahead.push_back(t);
+    }
+    read_ahead(ahead);
     for (const size_t v : all_vids())
-        if (on_front(v)) m_queue1.insert(key(v));
+        if (on_front(v)) queue1(v);
     m_from_input = true;
     grow_front();
     m_from_input = false;
@@ -447,13 +485,24 @@ void Growth3d::copy_vertex(const size_t v, const bool back)
 
 void Growth3d::copy_all()
 {
-    const std::vector<size_t> vs = all_vids();
+    const std::vector<size_t> vs = all_vids(), ts = all_tids();
+    std::vector<size_t> in_O;
+    std::copy_if(vs.begin(), vs.end(), std::back_inserter(in_O), [&](const size_t v) {
+        return inO_v(v);
+    });
+    read_f(in_O);
     m_off_before.clear();
-    for (const size_t v : vs) {
-        copy_vertex(v, false);
+    for (const size_t v : in_O)
         if (off_level_set(v)) m_off_before.insert(v);
-    }
-    for (const size_t t : all_tids()) copy_cell(t, false);
+    copy_vertex(vs.back(), false); // makes room for all
+    copy_cell(ts.back(), false);
+    const size_t chunk = TopoOffsetTetMesh::kDiagnosticChunk;
+    m_mesh.diagnostic_parallel_for(vs.size(), chunk, [&](const size_t begin, const size_t end) {
+        for (size_t i = begin; i < end; ++i) copy_vertex(vs[i], false);
+    });
+    m_mesh.diagnostic_parallel_for(ts.size(), chunk, [&](const size_t begin, const size_t end) {
+        for (size_t i = begin; i < end; ++i) copy_cell(ts[i], false);
+    });
     m_gap_memo.clear();
     m_folds_before = reachable_folds(front_simplices(vs).first);
 }
@@ -502,6 +551,7 @@ bool Growth3d::trial_ok()
     if (m_trial.vertex >= 0 && is_live(size_t(m_trial.vertex)) && left(size_t(m_trial.vertex)))
         return false;
     const auto [es, fs] = front_simplices(vs);
+    read_ahead(es, fs, true);
     // A cut of max_tol makes no front simplex as far past max_tol as the one cut, and no edge from
     // a front vertex it had shorter than l: so only finitely many are kept, as f is 1-Lipschitz.
     for (const E2& e : es) {
@@ -519,16 +569,17 @@ bool Growth3d::trial_ok()
     return true;
 }
 
-std::set<size_t> Growth3d::trial_tets(const std::set<size_t>& vs)
+std::vector<size_t> Growth3d::trial_tets(const std::vector<size_t>& vs)
 {
-    std::set<size_t> ts;
+    std::vector<size_t> ts;
     for (const size_t v : vs) {
         const auto& now = vertex_connectivity()[v].m_conn_tets;
-        ts.insert(now.begin(), now.end());
+        ts.insert(ts.end(), now.begin(), now.end());
         if (v >= m_trial.first_vertex) continue;
         const auto& before = m_before.v[v].m_conn_tets;
-        ts.insert(before.begin(), before.end());
+        ts.insert(ts.end(), before.begin(), before.end());
     }
+    vector_unique(ts);
     return ts;
 }
 
@@ -541,13 +592,14 @@ bool Growth3d::trial_end(const TrialEnd how)
     const bool keep = how == TrialEnd::Keep || (how == TrialEnd::Test && trial_ok());
     // The tets at the vertices of the tets at the changed vertices, before and after: the record of
     // an edge and of a face is at its lowest tet, which may be one ring further out.
-    std::set<size_t> vs = m_trial.changed;
-    for (const size_t t : trial_tets(m_trial.changed)) {
-        for (size_t i = 0; i < 4; ++i) vs.insert(cell_connectivity()[t][i]);
+    std::vector<size_t> vs(m_trial.changed.begin(), m_trial.changed.end());
+    for (const size_t t : trial_tets(vs)) {
+        for (size_t i = 0; i < 4; ++i) vs.push_back(cell_connectivity()[t][i]);
         if (t < m_trial.first_cell)
-            for (size_t i = 0; i < 4; ++i) vs.insert(m_before.t[t][i]);
+            for (size_t i = 0; i < 4; ++i) vs.push_back(m_before.t[t][i]);
     }
-    const std::set<size_t> ts = trial_tets(vs);
+    vector_unique(vs);
+    const std::vector<size_t> ts = trial_tets(vs);
     if (keep) {
         for (const size_t v : vs) {
             copy_vertex(v, false);
@@ -560,6 +612,7 @@ bool Growth3d::trial_end(const TrialEnd how)
         return true;
     }
     m_gap_memo.clear();
+    changed_at(vs);
     for (const size_t v : vs)
         if (v < m_trial.first_vertex) copy_vertex(v, true);
     for (const size_t t : ts)
@@ -582,7 +635,7 @@ bool Growth3d::try_vertex(const size_t v, const bool all)
     m_trial.vertex_off = std::abs(dist(v) - m_delta);
     m_trial.takes_all = all;
     m_trial.taken = {v};
-    m_queue1.insert(key(v));
+    queue1(v);
     grow_front();
     if (trial_end()) return true;
     for (const size_t w : m_trial.taken) m_undone_cuts[id(w)] = cells_around(id(w));
@@ -679,7 +732,7 @@ bool Growth3d::max_tol_cut(const std::vector<size_t>& x)
     const size_t m = edge ? cut_edge({{x[0], x[1]}}) : cut_triangle({{x[0], x[1], x[2]}});
     m_stopped = !positively_oriented();
     if (!m_stopped) {
-        if (on_front(m)) m_queue1.insert(key(m));
+        if (on_front(m)) queue1(m);
         grow_front();
     }
     if (trial_end()) return true;
@@ -691,7 +744,7 @@ bool Growth3d::max_tol_sweep()
 {
     std::vector<E2> es;
     std::vector<F3> fs;
-    for (const F3& f : front_simplices(all_vids()).second) {
+    for (const F3& f : front().second) {
         const size_t n = es.size();
         for (const E2& e : edges_of_face(f))
             if (past_max_tol(edge_rule(e))) es.push_back(e);
@@ -731,7 +784,7 @@ void Growth3d::max_tol_cuts()
     size_t past_before = std::numeric_limits<size_t>::max();
     for (int sweep = 1; !m_stopped && m_redo_vs.empty(); ++sweep) {
         const bool kept = max_tol_sweep();
-        const auto [es, fs] = front_simplices(all_vids());
+        const auto [es, fs] = front();
         size_t past = 0;
         for (const F3& f : fs) past += triangle_cut(f).has_value();
         for (const E2& e : es) past += past_max_tol(edge_rule(e));
@@ -822,11 +875,17 @@ bool Growth3d::unreachable(const size_t v)
 bool Growth3d::exit_test()
 {
     double worst = 0; // the engine's energy of a tet is AMIPS cubed
-    for (const size_t t : all_tids()) {
-        double& q = m_mesh.m_tet_attribute[t].m_quality;
-        q = m_mesh.get_quality(m_mesh.oriented_tet_vids(t));
-        worst = std::max(worst, std::cbrt(q));
-    }
+    const std::vector<size_t> ts = all_tids();
+    m_mesh.diagnostic_parallel_for(
+        ts.size(),
+        TopoOffsetTetMesh::kDiagnosticChunk,
+        [&](const size_t begin, const size_t end) {
+            for (size_t i = begin; i < end; ++i)
+                m_mesh.m_tet_attribute[ts[i]].m_quality =
+                    m_mesh.get_quality(m_mesh.oriented_tet_vids(ts[i]));
+        });
+    for (const size_t t : ts)
+        worst = std::max(worst, std::cbrt(m_mesh.m_tet_attribute[t].m_quality));
     if (worst > m_mesh.m_params.stop_energy) {
         // the engine's stall refinement: a finer sizing around the worst tets
         if (m_stall_cooldown > 0) {
@@ -848,7 +907,7 @@ bool Growth3d::exit_test()
 std::vector<std::vector<size_t>> Growth3d::places_off()
 {
     m_gap_memo.clear();
-    const auto [es, fs] = front_simplices(all_vids());
+    const auto [es, fs] = front();
     std::vector<std::vector<size_t>> places;
     for (const E2& e : es)
         if (past_max_tol(edge_rule(e))) places.push_back(tids_at_edge(e[0], e[1]));
