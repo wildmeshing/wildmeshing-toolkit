@@ -130,7 +130,7 @@ void warn_of_faults(
         logger().warn(
             "\t[grow] {} of {} front vertices are off the level set. The exit test accepts that "
             "only where the mesh is at its smallest size: to refine further there, lower "
-            "EXPERIMENTAL_t_ops_growth_termination_len (or min_sizing_scalar, if that limits it)",
+            "EXPERIMENTAL_t_ops_growth_termination_len",
             front.off,
             front.vertices);
     if (front.past > 0)

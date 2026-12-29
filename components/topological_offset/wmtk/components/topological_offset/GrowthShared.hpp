@@ -61,11 +61,6 @@ constexpr double not_split_margin = 1.000001;
 /// The sizing is halved at a place where the front is off, as the offset without Growth and the
 /// engine do.
 constexpr double sizing_factor = .5;
-/// The smallest sizing scalar: l, or min_sizing_scalar (0.001 by default) if that is larger.
-inline double smallest_sizing(const Parameters& p, const double l, const double target_length)
-{
-    return std::max(p.min_sizing_scalar, l / target_length);
-}
 
 /// The cut rules: at the level set, at a point farther than delta + max_tol, at one nearer than
 /// delta - max_tol.

@@ -684,6 +684,9 @@ struct Parameters : public wmtk::OptimizerParameters
                     "EXPERIMENTAL_t_ops_grow: needs the guard l > 0 "
                     "(EXPERIMENTAL_t_ops_growth_termination_len {})",
                     t_ops_growth_termination_len);
+            // The engine's l_min, not min_edge_length below: the stall refinement reaches l too,
+            // however long the target length is (stuck_refine_floor()).
+            l_min = t_ops_growth_termination_len;
             if (!(env >= zero && env < Rational(offsets[0].target_distance) - tau))
                 log_and_throw_error(
                     "EXPERIMENTAL_t_ops_grow: needs 0 <= env < delta - tau (env {}, "

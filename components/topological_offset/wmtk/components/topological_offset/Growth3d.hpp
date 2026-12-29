@@ -28,7 +28,7 @@ namespace wmtk::components::topological_offset {
 /// if f > delta + tau, inside it if f < delta - tau. The front: the boundary of O; a front vertex
 /// has a tet off O at it or lies on the boundary of the domain, whose outside is forbidden. l: the
 /// smallest target length that the front asks for; the engine's stall refinement at a bad tet
-/// (exit_test()) can go below it.
+/// (exit_test()) can go below it, to 0.001 of the target length (stuck_refine_floor()).
 ///
 /// A round of run():
 /// 1. grow(). A round starts from I until a pass from I is kept: the start cuts give the mesh
@@ -255,7 +255,7 @@ private:
     /// cut due.
     std::vector<std::vector<size_t>> places_off();
     /// The last part of the exit test. Halves the sizing at places_off(), or, after an undone pass
-    /// from I, at the vertices it left, down to smallest_sizing(). Whether there was one to halve;
+    /// from I, at the vertices it left, down to l. Whether there was one to halve;
     /// after an undone pass true in any case, as the run must not end there. Without
     /// remeshing_during_optim it halves after an undone pass only, and any place off counts.
     bool refine_sizing();

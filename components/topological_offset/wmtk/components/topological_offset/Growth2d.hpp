@@ -176,7 +176,7 @@ private:
     /// a gap cut due.
     std::vector<std::vector<size_t>> places_off();
     /// The last part of the exit test. Halves the sizing at places_off(), or, after an undone pass
-    /// from I, at the vertices it left, down to smallest_sizing(). Whether there was one to halve;
+    /// from I, at the vertices it left, down to l. Whether there was one to halve;
     /// after an undone pass true in any case, as the run must not end there. Without
     /// remeshing_during_optim it halves after an undone pass only, and any place off counts.
     bool refine_sizing();

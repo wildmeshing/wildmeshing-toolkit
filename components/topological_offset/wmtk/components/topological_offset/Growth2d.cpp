@@ -854,7 +854,7 @@ bool Growth2d::refine_sizing()
         // Without the remeshing nothing reads the sizing: no place off is excused by it.
         if (!m_mesh.m_offset_params.remeshing_during_optim) return !places.empty();
     }
-    const double floor = smallest_sizing(m_mesh.m_offset_params, m_l, m_mesh.m_params.l);
+    const double floor = m_l / m_mesh.m_params.l; // the target length l
     std::set<size_t> lower;
     for (const auto& fs : places)
         for (const size_t f : fs)

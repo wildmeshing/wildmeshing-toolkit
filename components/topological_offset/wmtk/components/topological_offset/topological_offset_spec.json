@@ -537,8 +537,8 @@
   {
     "pointer": "/stuck_refine_min_scalar",
     "type": "float",
-    "default": 0.001,
-    "doc": "Remesh passes: floor of the sizing a stall refinement can set."
+    "default": -1,
+    "doc": "Remesh passes: floor of the sizing a stall refinement can set. Negative: 0.001; with EXPERIMENTAL_t_ops_grow min(0.001, EXPERIMENTAL_t_ops_growth_termination_len / target length), so that it can reach that length."
   },
   {
     "pointer": "/stuck_refine_gradation",
@@ -574,7 +574,7 @@
     "pointer": "/min_sizing_scalar",
     "type": "float",
     "default": 0.001,
-    "doc": "Lower bound of the per-vertex sizing field, as a fraction of the base edge length."
+    "doc": "Lower bound of the per-vertex sizing field, as a fraction of the base edge length. Not read with EXPERIMENTAL_t_ops_grow, where EXPERIMENTAL_t_ops_growth_termination_len is the bound."
   },
   {
     "pointer": "/max_sizing_scalar",

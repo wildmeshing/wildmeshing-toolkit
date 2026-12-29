@@ -9786,6 +9786,30 @@ void check_growth_settings(const MeshData& mesh, const Cells& cells)
 }
 } // namespace
 
+TEST_CASE("growth-smallest-size", "[offset][growth]")
+{
+    // The stall refinement reaches Growth's smallest target length l, however long the target
+    // length of the mesh is: 0.001 of that one was above l here, and the sizing stopped there.
+    const double l = 1e-5;
+    const Eigen::MatrixXd V{{0., 0., 0.}, {1., 1., 1.}};
+    const auto params = [&](nlohmann::json j) {
+        j["offsets"] = nlohmann::json::array(
+            {{{"selection", "tag_0"}, {"output_tags", {"offset"}}, {"target_distance", 0.1}}});
+        j["EXPERIMENTAL_t_ops_grow_tau"] = 1e-3;
+        j["EXPERIMENTAL_t_ops_grow_tau_prime"] = 5e-4;
+        j["EXPERIMENTAL_t_ops_growth_termination_len"] = l;
+        return construction_params(j, V);
+    };
+    const Parameters growth = params({{"EXPERIMENTAL_t_ops_grow", true}});
+    REQUIRE(l < 1e-3 * growth.l);
+    CHECK(growth.stuck_refine_floor() == l / growth.l);
+    // not without Growth, nor where the config gives the floor
+    CHECK(params({{"EXPERIMENTAL_t_ops_grow", false}}).stuck_refine_floor() == 1e-3);
+    CHECK(
+        params({{"EXPERIMENTAL_t_ops_grow", true}, {"stuck_refine_min_scalar", 0.01}})
+            .stuck_refine_floor() == 0.01);
+}
+
 TEST_CASE("growth-settings", "[offset][3d][growth]" + release_only)
 {
     check_growth_settings(box_grid({{"a", {{2, 4, 2, 4, 2, 4}}}}), cells_tagged);
