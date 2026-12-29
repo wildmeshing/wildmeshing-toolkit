@@ -233,7 +233,7 @@
     "pointer": "/EXPERIMENTAL_t_ops_grow_tau",
     "type": "float",
     "default": 0,
-    "doc": "With EXPERIMENTAL_t_ops_grow: tau, the tolerance at the front vertices, absolute: a vertex is on the level set if its distance to the input is within tau of target_distance. Needs envelope_size < target_distance - tau, decided exactly."
+    "doc": "With EXPERIMENTAL_t_ops_grow: tau, the tolerance at the front vertices, absolute: a vertex is on the level set if its distance to the input is within tau of target_distance. Must be given, positive and smaller than target_distance. Needs envelope_size < target_distance - tau, decided exactly."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_grow_max_tol",

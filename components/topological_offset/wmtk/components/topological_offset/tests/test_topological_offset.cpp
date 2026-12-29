@@ -9767,6 +9767,23 @@ void check_growth_settings(const MeshData& mesh, const Cells& cells)
             {"target_distance", 0.1}};
         return cells(grow_offsets(mesh, nlohmann::json::array({a}), keys), "new");
     };
+    // tau has to be given: 0 is its default, and the distance is 0.1.
+    const double inf = std::numeric_limits<double>::infinity();
+    for (const double x : {0., -0.001, 0.1, inf, std::numeric_limits<double>::quiet_NaN()}) {
+        INFO("tau " << x);
+        CHECK_THROWS_WITH(
+            run({{"EXPERIMENTAL_t_ops_grow_tau", x}}),
+            Catch::Matchers::ContainsSubstring("needs 0 < EXPERIMENTAL_t_ops_grow_tau"));
+    }
+    for (const double x : {0., -1., 1e-300}) {
+        INFO("length_rel " << x);
+        CHECK_THROWS_WITH(
+            run({{"length_rel", x}}),
+            Catch::Matchers::ContainsSubstring("needs a target length > 0"));
+    }
+    CHECK_THROWS_WITH(
+        run({{"num_threads", -1}}),
+        Catch::Matchers::ContainsSubstring("needs num_threads >= 0"));
     // max_tol is 10 tau, a tenth of the distance here.
     const auto max_tol = [&](const double x) {
         return run({{"EXPERIMENTAL_t_ops_grow_max_tol", x}});

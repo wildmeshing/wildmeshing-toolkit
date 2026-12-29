@@ -133,7 +133,7 @@ struct Parameters : public wmtk::OptimizerParameters
     /// The smallest target length of Growth, absolute, > 0: nothing below it is refined.
     double t_ops_growth_termination_len = 0;
     /// The tolerances of Growth, absolute: tau at the front vertices, max_tol on the front between
-    /// them (<= 0: init() sets 10 tau). init() refuses the run unless max_tol > tau.
+    /// them (<= 0: init() sets 10 tau). init() refuses the run unless 0 < tau < max_tol.
     double t_ops_grow_tau = 0;
     double t_ops_grow_max_tol = -1;
     // Whether Growth remeshes after each of its rounds (see the spec).
@@ -662,6 +662,26 @@ struct Parameters : public wmtk::OptimizerParameters
                     protected_tags);
             if (!per_input_envelopes)
                 log_and_throw_error("EXPERIMENTAL_t_ops_grow needs per_input_envelopes");
+            // The sizing is relative to the target length. With 0, or with a length whose square is
+            // 0 in doubles, the first remeshing never ended.
+            if (!(this->l > 0 && splitting_l2 > 0))
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: needs a target length > 0, not {} (length, or "
+                    "length_rel times the bounding box diagonal {})",
+                    this->l,
+                    diag_l);
+            if (num_threads < 0)
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: needs num_threads >= 0, not {}",
+                    num_threads);
+            // With tau = 0, the default, almost no vertex is on the level set, and runs did not
+            // end. Refuses a NaN and an infinity too.
+            if (!(t_ops_grow_tau > 0 && t_ops_grow_tau < offsets[0].target_distance))
+                log_and_throw_error(
+                    "EXPERIMENTAL_t_ops_grow: needs 0 < EXPERIMENTAL_t_ops_grow_tau < "
+                    "target_distance ({}), not {}",
+                    offsets[0].target_distance,
+                    t_ops_grow_tau);
             // A multiple of tau, not of target_distance, so that it is above tau for every tau.
             // With tau a hundredth of the distance it is a tenth of the distance.
             if (t_ops_grow_max_tol <= 0) t_ops_grow_max_tol = 10 * t_ops_grow_tau;
