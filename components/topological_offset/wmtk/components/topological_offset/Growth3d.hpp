@@ -350,6 +350,8 @@ private:
     /// The fold edges among es, without those with an end at a tet off O that is forbidden, has a
     /// forbidden face, or is in a gap with such a tet.
     std::set<E2> reachable_folds(const std::vector<E2>& es);
+    /// The folds of the whole front; right after places_off(), as it reads the kinds of the gaps.
+    FoldCounts folds_left();
 
     /// The permission of a simplex: that of its tracked feature.
     bool allowed(int feature);

@@ -113,9 +113,30 @@ void log_round(const int round, const RoundLog& r, const int dim)
         r.t_remesh);
 }
 
+// The exit test accepts a vertex off the level set only where the mesh is at its smallest size.
+std::string faults_left(
+    const FrontCounts& front,
+    const FoldCounts& folds,
+    const double tau,
+    const bool converged)
+{
+    return fmt::format(
+        "{} of {} front vertices off the level set{} (farthest {:.3g} tol), {} left out (farthest "
+        "{:.3g} tol); folds: {} on the input, {} at a forbidden region, {} others",
+        front.off,
+        front.vertices,
+        converged && front.off > 0 ? " where the mesh is at its smallest size" : "",
+        front.farthest_off / tau,
+        front.left_out,
+        front.farthest_left_out / tau,
+        folds.on_input,
+        folds.at_forbidden,
+        folds.others);
+}
+
 void warn_of_faults(
     const FrontCounts& front,
-    const size_t folds,
+    const FoldCounts& folds,
     const size_t claimed,
     const int dim)
 {
@@ -126,19 +147,17 @@ void warn_of_faults(
             "level set on this mesh; the exit test leaves them out",
             front.left_out,
             front.vertices);
-    if (front.off > 0)
-        logger().warn(
-            "\t[grow] {} of {} front vertices are off the level set. The exit test accepts that "
-            "only where the mesh is at its smallest size: to refine further there, lower "
-            "EXPERIMENTAL_t_ops_growth_termination_len",
-            front.off,
-            front.vertices);
     if (front.past > 0)
         logger().warn(
             "\t[grow] {} front edges{} have a point past max_tol",
             front.past,
             dim == 3 ? " and triangles" : "");
-    if (folds > 0) logger().warn("\t[grow] {} folds are left on the front", folds);
+    if (folds.at_forbidden + folds.others > 0)
+        logger().warn(
+            "\t[grow] {} folds are left on the front, those on the input not counted; {} of them "
+            "are at a forbidden region",
+            folds.at_forbidden + folds.others,
+            folds.at_forbidden);
 }
 
 std::set<std::string> names_in_selection(const std::string& selection)

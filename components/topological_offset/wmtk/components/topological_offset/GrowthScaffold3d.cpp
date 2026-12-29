@@ -618,6 +618,27 @@ std::set<E2> Growth3d::reachable_folds(const std::vector<E2>& es)
     return folds;
 }
 
+FoldCounts Growth3d::folds_left()
+{
+    const auto [es, fs] = front_simplices(all_vids());
+    const std::set<E2> all = folds_among(es);
+    std::set<E2> made; // the edges of the front triangles that are on no surface of the input
+    for (const F3& f : fs)
+        if (!m_mesh.face_is_region(fid_of(f)))
+            for (const E2& e : edges_of_face(f)) made.insert(e);
+    const std::set<E2> counted = reachable_folds({all.begin(), all.end()});
+    FoldCounts n;
+    for (const E2& e : all) {
+        if (!made.count(e))
+            ++n.on_input;
+        else if (counted.count(e))
+            ++n.others;
+        else
+            ++n.at_forbidden;
+    }
+    return n;
+}
+
 bool Growth3d::allowed(const int feature)
 {
     while (m_forbidden.size() < m_tfs.names.size())

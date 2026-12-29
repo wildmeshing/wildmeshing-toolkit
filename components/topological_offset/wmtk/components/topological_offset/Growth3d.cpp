@@ -191,7 +191,6 @@ void Growth3d::run()
 
     igl::Timer total, timer;
     total.start();
-    size_t folds = 0;
     for (m_round = 1; m_round <= params.max_rounds; ++m_round) {
         RoundLog log;
         const bool from_input = m_redo_first;
@@ -206,7 +205,7 @@ void Growth3d::run()
             log.front = m_front;
         }
         log.t_exit = timer.getElapsedTimeInSec();
-        log.folds = folds = m_mesh.count_folds(nullptr, true).folds; // for the log, here and below
+        log.folds = log.folds_after = m_mesh.count_folds(nullptr, true).folds;
         if (params.debug_output) m_mesh.write_debug_frame(fmt::format("r{}_growth", m_round));
         // After an undone pass from I in any case: the pass needs a finer start, and O is I.
         const bool remeshes = params.remeshing_during_optim || !m_redo_vs.empty();
@@ -217,25 +216,26 @@ void Growth3d::run()
             log.t_remesh = timer.getElapsedTimeInSec();
             if (params.debug_output)
                 m_mesh.write_debug_frame(fmt::format("r{}_remeshing", m_round));
-            folds = m_mesh.count_folds(nullptr, true).folds;
+            log.folds_after = m_mesh.count_folds(nullptr, true).folds;
         }
-        log.folds_after = folds;
         log_round(m_round, log, 3);
         m_mesh.m_converged = log.done;
         m_mesh.m_loop_turns = m_round;
         if (m_stopped || log.done || !remeshes) break;
     }
+    if (!m_mesh.m_converged) places_off(); // the front as the last remeshing left it
+    const FoldCounts left = folds_left();
     logger().log(
-        m_mesh.m_converged ? spdlog::level::info : spdlog::level::warn,
-        "\t[grow] run summary: {} after {} rounds; total {:.3f} s",
+        m_mesh.m_converged && m_front.off == 0 ? spdlog::level::info : spdlog::level::warn,
+        "\t[grow] run summary: {} after {} rounds; total {:.3f} s; {}",
         m_mesh.m_converged ? "converged"
         : m_stopped        ? "stopped"
                            : "not converged",
         std::min(m_round, params.max_rounds),
-        total.getElapsedTimeInSec());
+        total.getElapsedTimeInSec(),
+        faults_left(m_front, left, m_tau, m_mesh.m_converged));
     if (params.debug_output) write_frame(params.output_path + "_grow_mesh_end.vtu");
-    if (!m_mesh.m_converged) places_off(); // the front as the last remeshing left it
-    warn_of_faults(m_front, folds, tag_output(), 3);
+    warn_of_faults(m_front, left, tag_output(), 3);
     m_mesh.warn_if_offset_reaches_domain_boundary();
     if (!m_mesh.m_converged && params.throw_on_nonconvergence)
         log_and_throw_error(
@@ -962,10 +962,14 @@ std::vector<std::vector<size_t>> Growth3d::places_off()
     for (const size_t v : all_vids()) {
         if (!on_front(v)) continue;
         ++m_front.vertices;
-        if (off_level_set(v) && (!unreachable(v) || gap_cut_due(v).n > 0))
+        if (off_level_set(v) && (!unreachable(v) || gap_cut_due(v).n > 0)) {
             places.push_back(tids_at(v));
-        else if (label_v(v) != 1 && f_at(v).side != grow_exact::Side::OnLevelSet)
+            m_front.farthest_off = std::max(m_front.farthest_off, std::abs(dist(v) - m_delta));
+        } else if (label_v(v) != 1 && f_at(v).side != grow_exact::Side::OnLevelSet) {
             ++m_front.left_out;
+            m_front.farthest_left_out =
+                std::max(m_front.farthest_left_out, std::abs(dist(v) - m_delta));
+        }
     }
     m_front.off = places.size() - m_front.past;
     return places;

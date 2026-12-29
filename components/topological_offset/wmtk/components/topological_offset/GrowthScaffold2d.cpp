@@ -326,6 +326,25 @@ std::set<size_t> Growth2d::reachable_folds(const std::vector<size_t>& vs)
     return folds;
 }
 
+FoldCounts Growth2d::folds_left()
+{
+    const std::set<size_t> all = folds_among(all_vids());
+    std::set<size_t> made; // the vertices of the front edges that are on no boundary of the input
+    for (const E2& e : front_edges())
+        if (!m_mesh.edge_is_region(eid_of(e))) made.insert(e.begin(), e.end());
+    const std::set<size_t> counted = reachable_folds({all.begin(), all.end()});
+    FoldCounts n;
+    for (const size_t v : all) {
+        if (!made.count(v))
+            ++n.on_input;
+        else if (counted.count(v))
+            ++n.others;
+        else
+            ++n.at_forbidden;
+    }
+    return n;
+}
+
 bool Growth2d::allowed(const int feature)
 {
     while (m_forbidden.size() < m_tfs.names.size())

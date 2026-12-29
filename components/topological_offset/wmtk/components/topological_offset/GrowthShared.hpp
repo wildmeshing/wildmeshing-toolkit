@@ -126,11 +126,22 @@ struct FrontCounts
 {
     size_t vertices = 0;
     size_t off = 0; // off the level set, those left out not counted
+    double farthest_off = 0; // the largest |f - delta| of those
     /// Off the level set too, but left out of the exit: where the level set cannot be reached
     /// (unreachable()), and vertices on the boundary of the domain with no cell off O. Those of I
     /// left out are not counted: O holds I, so they may stay, as beside a forbidden region.
     size_t left_out = 0;
+    double farthest_left_out = 0; // the largest |f - delta| of those
     size_t past = 0; // its simplices past max_tol
+};
+/// The folds left on the front at the end of a run: edges in 3D, vertices in 2D.
+struct FoldCounts
+{
+    /// All front simplices at it are surfaces of the input mesh, of I or of another body: the front
+    /// lies on them, and the fold is the input's own.
+    size_t on_input = 0;
+    size_t at_forbidden = 0; // the others that reachable_folds() leaves out
+    size_t others = 0; // those that reachable_folds() counts
 };
 /// What a round did, for its line in the log.
 struct RoundLog
@@ -142,8 +153,13 @@ struct RoundLog
     double t_grow = 0, t_exit = 0, t_remesh = 0; // seconds
 };
 void log_round(int round, const RoundLog& r, int dim);
-/// Warns of every fault left on the front, and if no cell was claimed.
-void warn_of_faults(const FrontCounts& front, size_t folds, size_t claimed, int dim);
+/// The faults of the front for the last line of a run, those that the exit test accepts too: the
+/// vertices off the level set, those left out, and the folds.
+std::string
+faults_left(const FrontCounts& front, const FoldCounts& folds, double tau, bool converged);
+/// Warns of every fault left on the front but the folds of the input and the vertices off the level
+/// set, of which the last line warns, and if no cell was claimed.
+void warn_of_faults(const FrontCounts& front, const FoldCounts& folds, size_t claimed, int dim);
 
 /// Copies entry i of the mesh's `live` to `kept`, or back.
 template <class Live, class Kept>
