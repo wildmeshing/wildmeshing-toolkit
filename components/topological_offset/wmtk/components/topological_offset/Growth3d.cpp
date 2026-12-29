@@ -251,6 +251,7 @@ void Growth3d::grow()
     m_taken.assign(m_mesh.vert_capacity(), Taken());
     m_undone_cuts.clear();
     m_queue1_taken = 0;
+    m_taken_too_many = false;
     m_redo_vs.clear();
     if (m_redo_first) {
         if (m_I0.has_forbidden()) {
@@ -349,11 +350,18 @@ bool Growth3d::may_take(const size_t s)
 void Growth3d::empty_queue1()
 {
     while (!m_queue1.empty() && !m_stopped) {
-        if (++m_queue1_taken > max_taken_per_vertex * m_mesh.vert_capacity())
-            log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: round {} does not end: {} vertices taken from queue 1",
+        if (!m_taken_too_many && ++m_queue1_taken > max_taken_per_vertex * m_mesh.vert_capacity()) {
+            m_taken_too_many = true;
+            logger().warn(
+                "\t[grow] round {}: {} vertices taken from queue 1; the round takes no more",
                 m_round,
                 m_queue1_taken);
+        }
+        if (m_taken_too_many) {
+            m_queue1.clear();
+            m_queue2.clear();
+            return;
+        }
         const size_t s = m_queue1.begin()->second;
         m_queue1.erase(m_queue1.begin());
         m_taken[s].queued = false;

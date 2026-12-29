@@ -433,6 +433,7 @@ private:
     Queue m_queue1; // the front vertices to take
     Queue m_queue2; // those where a gap cut is due
     size_t m_queue1_taken = 0; // taken from queue 1 in the round
+    bool m_taken_too_many = false; // more than max_taken_per_vertex: the round takes no more
     std::vector<size_t> m_star; // keep_star()'s s and Lk(s)
     size_t m_star_vcap = 0; // the vertex capacity then
     /// The cut rules' answers, by sorted vertices, for the vertex ids kept with them, over the

@@ -30,10 +30,12 @@ constexpr size_t max_undone_passes = 12;
 /// The sweeps of max_tol cuts in a round. They end by themselves, when one lowers the number of
 /// front simplices past max_tol no more; this only bounds the round.
 constexpr int max_sweeps = 100;
-/// A round ends, and so do the cuts at a vertex. More vertices taken from queue 1 in a round (per
-/// vertex of the mesh, those of undone trials too) or more passes of cuts at a vertex contradict
-/// that: the run throws and writes no mesh.
+/// The vertices taken from queue 1 in a round, per vertex of the mesh, those of undone trials too.
+/// A round ends by itself; past this number it takes no more, with a warning, and goes on to the
+/// exit test.
 constexpr size_t max_taken_per_vertex = 100;
+/// The passes of cuts at a vertex in one operation. They end by themselves: more contradict that,
+/// the run throws and writes no mesh.
 constexpr int max_cut_passes = 1000;
 /// The accuracy, in units of tau, of the farthest point of an edge: small against tau. The point is
 /// read in doubles; it places a rise cut, orders the max_tol cuts, and trial_ok() compares it.
