@@ -24,6 +24,8 @@
 #include <wmtk/Types.hpp>
 #include <wmtk/components/simwild/expression_parser/Parser.hpp>
 #include <wmtk/components/simwild/read_image_msh.hpp>
+#include <wmtk/components/topological_offset/Growth2d.hpp>
+#include <wmtk/components/topological_offset/Growth3d.hpp>
 #include <wmtk/components/topological_offset/SimplicialComplexBVH.hpp>
 #include <wmtk/components/topological_offset/output_conversion.hpp>
 #include <wmtk/components/topological_offset/topological_offset.hpp>
@@ -9514,12 +9516,14 @@ TEST_CASE("exact-swept-front-vertex-held-on-another-region", "[offset][3d]" + re
 }
 
 namespace {
-/// [-1, 1]^3 in 8^3 cubes of edge 0.25 (cube_grid()), the cubes (i, j, k) of each named box --
-/// i, j, k in [lo, hi] of its {i_lo, i_hi, j_lo, j_hi, k_lo, k_hi} -- tagged by its name, every
-/// other cube ambient. Boxes do not overlap.
-MeshData box_grid(const std::vector<std::pair<std::string, std::array<int, 6>>>& boxes)
+/// [-1, 1]^3 in n^3 cubes of edge 2 / n (cube_grid()), 0.25 unless n is given, the cubes (i, j, k)
+/// of each named box -- i, j, k in [lo, hi] of its {i_lo, i_hi, j_lo, j_hi, k_lo, k_hi} -- tagged by
+/// its name, every other cube ambient. Boxes do not overlap.
+MeshData box_grid(
+    const std::vector<std::pair<std::string, std::array<int, 6>>>& boxes,
+    const int n = 8)
 {
-    const CubeGrid g = cube_grid(8, 0.25);
+    const CubeGrid g = cube_grid(n, 2. / n);
     Eigen::MatrixXi Tm(int(g.T.size()), 4);
     DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(g.T.size(), boxes.size() + 1);
     std::vector<std::string> names;
@@ -12671,6 +12675,309 @@ TEST_CASE("several-offsets-optimize-distances-run-2d", "[offset][2d]" + release_
         const ComponentResult res = run(a1, b1, 0.3);
         CHECK(res.second.value("converged", false));
     }
+}
+
+namespace {
+/// The keys of a run of Growth from the boxes a and c on the mesh itself (run_offsets_2d(),
+/// run_offsets_3d(), then t_ops_grow()): tau and l as in grow_offsets(), max_tol off.
+nlohmann::json growth_keys(const double delta)
+{
+    return {
+        {"offsets",
+         nlohmann::json::array(
+             {{{"selection", "a | c"}, {"output_tags", {"new"}}, {"target_distance", delta}}})},
+        {"EXPERIMENTAL_t_ops_grow", true},
+        {"EXPERIMENTAL_t_ops_grow_tau", 0.01 * delta},
+        {"EXPERIMENTAL_t_ops_grow_max_tol", 1e6},
+        {"EXPERIMENTAL_t_ops_growth_termination_len", 0.02 * delta},
+        {"label_growth", false},
+        {"num_threads", 0}};
+}
+
+/// Puts the triangles of the square box `b` in O, with their edges and vertices.
+void claim_box(TopoOffsetTriMesh& m, const Box2d& b)
+{
+    const auto claim = [](int& label) {
+        if (label == 0) label = 2;
+    };
+    for (const auto& t : m.get_faces()) {
+        const size_t fid = t.fid(m);
+        const auto vs = m.oriented_tri_vids(fid);
+        Vector2d c = Vector2d::Zero();
+        for (const size_t v : vs) c += m.m_vertex_attribute[v].m_posf / 3.;
+        if (box_distance_2d(c, b) > 0.) continue;
+        claim(m.m_face_extra[fid].label);
+        for (int i = 0; i < 3; ++i) claim(m.m_edge_extra[m.tuple_from_edge(fid, i).eid(m)].label);
+        for (const size_t v : vs) claim(m.m_vertex_extra[v].label);
+    }
+}
+void claim_box(TopoOffsetTetMesh& m, const std::array<int, 6>& b)
+{
+    const auto claim = [](int& label) {
+        if (label == 0) label = 2;
+    };
+    for (const auto& t : m.get_tets()) {
+        const size_t tid = t.tid(m);
+        const auto vs = m.oriented_tet_vids(tid);
+        Vector3d c = Vector3d::Zero();
+        for (const size_t v : vs) c += m.m_vertex_attribute[v].m_posf / 4.;
+        if (box_distance(c, b) > 0.) continue;
+        claim(m.m_tet_attribute[tid].label);
+        for (int i = 0; i < 4; ++i) claim(m.m_face_extra[m.tuple_from_face(tid, i).fid(m)].label);
+        for (int i = 0; i < 6; ++i)
+            claim(m.m_edge_attribute[m.tuple_from_edge(tid, i).eid(m)].label);
+        for (const size_t v : vs) claim(m.m_vertex_extra[v].label);
+    }
+}
+
+/// Whether x lies on the segment from p to q, off its ends.
+bool strictly_between(const Vector3d& x, const Vector3d& p, const Vector3d& q)
+{
+    const double t = (x - p).dot(q - p) / (q - p).squaredNorm();
+    return 0.01 < t && t < 0.99 && (x - p - t * (q - p)).norm() < 1e-6;
+}
+
+/// Whether a vertex lies strictly between p and q: the edge between them was cut.
+bool vertex_between(const MeshData& m, const Vector3d& p, const Vector3d& q)
+{
+    for (Eigen::Index r = 0; r < m.V.rows(); ++r)
+        if (strictly_between(m.V.row(r), p, q)) return true;
+    return false;
+}
+template <class Mesh>
+bool vertex_between(const Mesh& m, const Vector3d& p, const Vector3d& q)
+{
+    for (const auto& t : m.get_vertices()) {
+        const auto& y = m.m_vertex_attribute[t.vid(m)].m_posf;
+        Vector3d x = Vector3d::Zero(); // z = 0 in 2D
+        x.head(y.size()) = y;
+        if (strictly_between(x, p, q)) return true;
+    }
+    return false;
+}
+
+/// Runs Growth on `mesh` from the box `o`, put in O by hand, and the input, two boxes with the edge
+/// from p to q over the gap between them: neither end is beyond the level set, its middle is.
+template <class Growth, class Mesh, class Box>
+void check_growth_give_up_cuts(Mesh& mesh, const Box& o, const Vector3d& p, const Vector3d& q)
+{
+    Growth growth(mesh);
+    claim_box(mesh, o);
+    REQUIRE(!vertex_between(mesh, p, q));
+    growth.run();
+    CHECK(mesh.m_converged);
+    CHECK(vertex_between(mesh, p, q));
+}
+nlohmann::json give_up_keys()
+{
+    nlohmann::json j = growth_keys(0.4);
+    j["EXPERIMENTAL_t_ops_allow_contact"] =
+        nlohmann::json::array({nlohmann::json::array({"new", "new"})});
+    j["remeshing_during_optim"] = false;
+    return j;
+}
+} // namespace
+
+TEST_CASE("growth-give-up-cuts", "[offset][3d][growth]")
+{
+    // At a front vertex beyond the level set O gives up its cells. The cuts at the level set before
+    // it leave cells of O without a vertex beyond, which O keeps. An edge of them that runs beyond
+    // the level set between its ends is cut there. In a run the front gets vertices beyond from the
+    // remeshing; here O is made with them, over the gap between the boxes.
+    const std::array<int, 6> a = {{1, 1, 2, 2, 3, 4}}, c = {{5, 5, 2, 2, 3, 4}};
+    const auto mesh = run_offsets_3d(box_grid({{"a", a}, {"c", c}}), give_up_keys(), false);
+    const std::array<int, 6> o = {{2, 4, 3, 4, 3, 4}};
+    // From (0, 0, 0), inside the level set, to the root cut of the edge from (-0.25, 0, 0) to
+    // (0, 0.25, 0), which is s from (-0.25, 0, 0) in x and y, and 0.25 + s in both from a.
+    const double s = 0.4 / std::sqrt(2.) - 0.25;
+    check_growth_give_up_cuts<Growth3d>(*mesh, o, Vector3d(0., 0., 0.), Vector3d(s - 0.25, s, 0.));
+}
+
+TEST_CASE("growth-give-up-cuts-2d", "[offset][2d][growth]")
+{
+    // The 2D twin of growth-give-up-cuts.
+    const Box2d a = {{1, 1, 2, 2}}, c = {{5, 5, 2, 2}};
+    const auto mesh = run_offsets_2d(box_grid_2d({{"a", a}, {"c", c}}), give_up_keys(), false);
+    const Box2d o = {{2, 4, 3, 4}};
+    check_growth_give_up_cuts<Growth2d>(*mesh, o, Vector3d(-0.25, 0., 0.), Vector3d(0., 0., 0.));
+}
+
+namespace {
+/// The start cuts of Growth on a grid of cubes or squares of edge h, across a gap of 2 h in x
+/// between the boxes a and c, both input, where the box b under a is forbidden: from `contact`, a
+/// vertex of a on b, and from `free`, one off it. `side`: what the boundary of b is.
+void check_growth_start_cuts(MeshData mesh, const std::string& side, const double h)
+{
+    const double tau = 0.01, l = 0.02;
+    // The grid has one plane in the gap. Moved off the middle, its vertices are nearer than h to
+    // the input, and the edges to them from a run over the middle, which is h from it.
+    for (Eigen::Index r = 0; r < mesh.V.rows(); ++r)
+        if (mesh.V(r, 0) == 0.) mesh.V(r, 0) = 0.5 * h;
+    const Vector3d contact(-h, -h, 0.), free(-h, 0., 0.), over(1.5 * h, 0., 0.);
+    for (const double past : {0.03, 0.015}) { // of the middle, off the level set
+        INFO("past the level set by " << past);
+        const MeshData out = grow_offsets(
+            mesh,
+            nlohmann::json::array(
+                {{{"selection", "a | c"},
+                  {"output_tags", {"new"}},
+                  {"target_distance", h - past}}}),
+            {{"EXPERIMENTAL_t_ops_grow_tau", tau},
+             {"EXPERIMENTAL_t_ops_growth_termination_len", l},
+             {"EXPERIMENTAL_t_ops_allow_contact",
+              nlohmann::json::array(
+                  {nlohmann::json::array({"new", "region b", "forbid"}),
+                   nlohmann::json::array({"new", side + " ambient | b", "forbid"}),
+                   nlohmann::json::array({"new", "new"})})},
+             {"remeshing_during_optim", false},
+             {"max_rounds", 1}});
+        CHECK(vertex_between(out, free, free + over));
+        CHECK(vertex_between(out, contact, contact + over) == (past > l));
+    }
+}
+} // namespace
+
+TEST_CASE("growth-start-cuts-at-a-contact", "[offset][3d][growth]")
+{
+    // An edge with no end beyond the level set is cut before the pass from the input where it runs
+    // beyond the level set by more than tau; from a contact of the input with the forbidden set by
+    // more than l, as the front may be that far off there: a cut nearer only made cells smaller
+    // than l, and folds. b is under a, and touches it along the lower edge of the gap.
+    check_growth_start_cuts(
+        box_grid(
+            {{"a", {{0, 0, 1, 1, 1, 2}}}, {"c", {{3, 3, 1, 1, 1, 2}}}, {"b", {{0, 0, 0, 0, 1, 2}}}},
+            4),
+        "surface",
+        0.5);
+}
+
+TEST_CASE("growth-start-cuts-at-a-contact-2d", "[offset][2d][growth]")
+{
+    // The 2D twin of growth-start-cuts-at-a-contact.
+    check_growth_start_cuts(
+        box_mesh_2d({{"a", {{2, 2, 3, 3}}}, {"c", {{5, 5, 3, 3}}}, {"b", {{2, 2, 2, 2}}}}),
+        "curve",
+        0.25);
+}
+
+namespace {
+/// A round of Growth as the log lists it: whether it undid its pass from the input, the engine's
+/// passes in their order (the swaps of 3D, several in a row, as one), and how often the stall
+/// refinement made the sizing finer.
+struct GrowthRound
+{
+    bool undone = false;
+    std::string passes;
+    int refined = 0;
+};
+template <class Mesh>
+std::vector<GrowthRound> growth_rounds(Mesh& mesh)
+{
+    LogCapture2d capture;
+    mesh.t_ops_grow();
+    std::istringstream log(capture.log.str());
+    std::vector<GrowthRound> rounds;
+    GrowthRound r;
+    for (std::string line; std::getline(log, line);) {
+        const auto has = [&](const std::string& x) { return line.find(x) != std::string::npos; };
+        for (const std::string pass : {"split", "collapse", "swap", "smoothing"})
+            if (has(pass) && has(" prepare time") && !r.passes.ends_with(pass))
+                r.passes += " " + pass;
+        if (has("[stuck-refine A]")) ++r.refined;
+        if (!has("[grow] round") || !has(": front ")) continue;
+        r.undone = has("first pass undone");
+        rounds.push_back(r);
+        r = GrowthRound();
+    }
+    return rounds;
+}
+
+/// Two squares (cubes) whose offset cannot be grown from the input before the mesh is finer: the
+/// pass from the input is undone more than once. No cell is as good as this stop energy asks, so
+/// every round ends with a remeshing.
+std::vector<GrowthRound> undone_growth_rounds_2d()
+{
+    nlohmann::json j = growth_keys(0.2);
+    j["stop_energy"] = 1;
+    j["max_rounds"] = 6;
+    const auto mesh =
+        run_offsets_2d(box_grid_2d({{"a", {{2, 2, 2, 2}}}, {"c", {{4, 4, 3, 3}}}}), j, false);
+    return growth_rounds(*mesh);
+}
+std::vector<GrowthRound> undone_growth_rounds()
+{
+    nlohmann::json j = growth_keys(0.5);
+    j["EXPERIMENTAL_t_ops_grow_tau"] = 0.05; // coarser than in 2D, to be fast
+    j["EXPERIMENTAL_t_ops_growth_termination_len"] = 0.1;
+    j["length_rel"] = 2;
+    j["stop_energy"] = 1;
+    j["max_rounds"] = 6;
+    const auto mesh = run_offsets_3d(
+        box_grid({{"a", {{0, 0, 0, 0, 0, 0}}}, {"c", {{2, 2, 1, 1, 0, 0}}}}, 4),
+        j,
+        false);
+    return growth_rounds(*mesh);
+}
+
+void check_remeshing_order(const std::vector<GrowthRound>& rounds)
+{
+    size_t kept = 0;
+    for (const GrowthRound& r : rounds) {
+        if (r.undone)
+            CHECK(r.passes == " split swap");
+        else if (++kept == 1)
+            CHECK(r.passes == " collapse swap split smoothing collapse smoothing swap smoothing");
+        else
+            CHECK(r.passes == " split smoothing collapse smoothing swap smoothing");
+    }
+    CHECK(kept >= 2);
+    CHECK(kept < rounds.size());
+}
+
+void check_stall_rounds(const std::vector<GrowthRound>& rounds)
+{
+    size_t undone = 0, kept = 0;
+    int refined = 0;
+    for (const GrowthRound& r : rounds) {
+        ++(r.undone ? undone : kept);
+        if (kept < 2)
+            CHECK(r.refined == 0);
+        else
+            refined += r.refined;
+    }
+    CHECK(undone >= 2); // so many readings that they would make a stall
+    CHECK(refined > 0);
+}
+} // namespace
+
+TEST_CASE("growth-remeshing-order", "[offset][3d][growth]")
+{
+    // The remeshing of a round makes the engine's passes in the order of mesh_improvement() with
+    // interleaved_smoothing: splits, collapses and swaps, a smoothing pass after each; the first
+    // time, collapses and swaps before them. After an undone pass from the input only the mesh gets
+    // finer: splits and swaps.
+    check_remeshing_order(undone_growth_rounds());
+}
+
+TEST_CASE("growth-remeshing-order-2d", "[offset][2d][growth]")
+{
+    // The 2D twin of growth-remeshing-order.
+    check_remeshing_order(undone_growth_rounds_2d());
+}
+
+TEST_CASE("growth-stall-of-undone-rounds", "[offset][3d][growth]")
+{
+    // Where the worst energy does not fall from one round to the next, the sizing around the worst
+    // cells is made finer. A round whose pass from the input is undone does not count, as the
+    // offset is the input alone then and nothing can improve: the first refinement comes in the
+    // second round that is kept, or later.
+    check_stall_rounds(undone_growth_rounds());
+}
+
+TEST_CASE("growth-stall-of-undone-rounds-2d", "[offset][2d][growth]")
+{
+    // The 2D twin of growth-stall-of-undone-rounds.
+    check_stall_rounds(undone_growth_rounds_2d());
 }
 
 TEST_CASE("several-offsets-solid-and-curve-run-2d", "[offset][2d]")
