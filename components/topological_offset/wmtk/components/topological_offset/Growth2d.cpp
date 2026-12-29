@@ -120,7 +120,7 @@ void Growth2d::add_input_envelope()
             if (!m_mesh.m_edge_attribute[eid].m_is_surface_fs || m_mesh.edge_is_offset(eid) ||
                 (label_e(e) == 1) != in_I)
                 continue;
-            const LabelIds& ls = m_mesh.m_edge_attribute[eid].labels();
+            const LabelIds ls = m_mesh.held_labels(m_mesh.m_edge_attribute[eid]);
             if (!in_I) {
                 for (const LabelId l : ls) off_I[l] = 1;
                 continue;
@@ -134,7 +134,7 @@ void Growth2d::add_input_envelope()
     }
     if (open.empty()) return;
     for (const E2& e : open) {
-        LabelIds ls = m_mesh.m_edge_attribute[eid_of(e)].labels();
+        LabelIds ls = m_mesh.held_labels(m_mesh.m_edge_attribute[eid_of(e)]);
         ls.insert(l_I);
         m_mesh.set_held_labels(m_mesh.m_edge_attribute[eid_of(e)], ls);
         for (const size_t v : e) m_mesh.m_vertex_extra[v].m_boundary_labels.insert(l_I);

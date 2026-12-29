@@ -12493,6 +12493,48 @@ TEST_CASE("growth-several-offsets-2d", "[offset][2d][growth]")
         });
 }
 
+TEST_CASE("growth-input-envelope-with-a-tagged-curve-2d", "[offset][2d][growth]")
+{
+    // The input is a without b, two overlapping regions. A part of its boundary has only the label
+    // of b, which edges off the input have too, so it gets an envelope of its own
+    // (add_input_envelope()). A tagged curve far away changes no cell of the input. An edge stores
+    // the curves' names before its envelopes' labels: read as they are stored, the labels gave
+    // these edges the envelopes of other tags, and one label was past the last envelope.
+    const auto name = [](const Vector2d& c) -> std::string {
+        if (std::abs(c[0]) > 0.75 || std::abs(c[1]) > 0.5) return "";
+        return c[0] > 0.25 ? "b" : c[0] < -0.25 ? "a" : "both";
+    };
+    // The input's cells after a remeshing.
+    const auto input = [&](const std::vector<std::pair<std::string, GridPolyline2d>>& curves) {
+        MeshData m = grid_2d({}, {}, name, curves);
+        auto& x = m.cells.at(CellType::Triangle).attributes.at("tags");
+        const auto of = x.integers();
+        const auto column = [&](const std::string& n) {
+            return std::find(x.labels.begin(), x.labels.end(), n) - x.labels.begin();
+        };
+        DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(of.rows(), 3);
+        for (Eigen::Index f = 0; f < of.rows(); ++f) {
+            const bool both = of(f, column("both")) != 0;
+            tags(f, 0) = of(f, column("ambient")) != 0;
+            tags(f, 1) = both || of(f, column("a")) != 0;
+            tags(f, 2) = both || of(f, column("b")) != 0;
+        }
+        x = {tags, std::vector<std::string>{"ambient", "a", "b"}};
+        const nlohmann::json offset = {
+            {"selection", "a & !b"},
+            {"output_tags", {"new"}},
+            {"target_distance", 0.1}};
+        const MeshData out =
+            grow_offsets(m, nlohmann::json::array({offset}), {{"stop_energy", 0.1}});
+        std::set<FaceCorners2d> cells = result_faces_tagged_2d(out, "a");
+        for (const FaceCorners2d& c : result_faces_tagged_2d(out, "b")) cells.erase(c);
+        return cells;
+    };
+    const auto alone = input({});
+    CHECK(!alone.empty());
+    CHECK(alone == input({{"curve", {{{5, 7}}, {{7, 7}}}}}));
+}
+
 TEST_CASE("several-offsets-touch-run-2d", "[offset][2d]")
 {
     // The 2D twin of several-offsets-touch, through the driver: entries that share faces are
