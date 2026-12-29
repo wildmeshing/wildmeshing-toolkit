@@ -1254,12 +1254,6 @@ void TopoOffsetTetMesh::label_input_complex()
         for (const Tuple& v : verts) m_vertex_extra[v.vid(*this)].label = 0;
         if (offsets[k].feature_selection) {
             // Growth: the input is the tracked features the selection names, with their faces.
-            if (m_offset_params.direction(k) != Direction::Out) {
-                log_and_throw_error(
-                    "offsets[{}]: a tracked feature as the selection takes direction 'out' (the "
-                    "forbidden features decide the side)",
-                    k);
-            }
             const std::set<std::string> names = names_in_selection(offsets[k].selection);
             TrackedFeatures tf;
             const auto named = [&](const int id) { return names.count(tf.names[size_t(id)]) > 0; };
@@ -2889,10 +2883,9 @@ void TopoOffsetTetMesh::construct_offset(const std::filesystem::path& output_fil
 
     // Growth starts from the input alone: no march, and no repulsion pass, which pushes the marched
     // edges' outer ends out. As in 2D.
-    if (m_offset_params.t_ops_no_march) {
+    if (m_offset_params.t_ops_grow) {
         logger().info(
-            "\t[construction] EXPERIMENTAL_t_ops_no_march: no march; O starts empty on the input "
-            "complex's boundary");
+            "\t[construction] EXPERIMENTAL_t_ops_grow: no march; O starts as the input complex");
     } else {
         // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
         repulsion_smoothing();

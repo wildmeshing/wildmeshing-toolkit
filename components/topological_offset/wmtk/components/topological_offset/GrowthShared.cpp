@@ -58,7 +58,7 @@ std::set<std::string> read_forbidden(
             for (size_t k = 0; k < offsets.size(); ++k)
                 if (offsets[k].output_tags.count(n1)) names[k].insert(n2);
         } else if (!output(n1) || !output(n2)) {
-            unread += fmt::format(" [{}, {}, {}]", n1, n2, type);
+            unread += fmt::format(" [{}, {}]", n1, n2);
         }
     }
     if (!unread.empty())

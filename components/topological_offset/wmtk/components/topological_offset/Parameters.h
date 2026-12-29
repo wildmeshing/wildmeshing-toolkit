@@ -127,9 +127,8 @@ struct Parameters : public wmtk::OptimizerParameters
     /// Growth (EXPERIMENTAL_t_ops_grow, see the spec) in place of the march, label growth and the
     /// optimization.
     bool t_ops_grow = false;
-    bool t_ops_no_march = false; // the same, as the construction reads it
-    /// Pairs of names, each with its type: what Growth may touch (EXPERIMENTAL_t_ops_allow_contact,
-    /// see the spec).
+    /// Pairs of names, each with "forbid" or an empty string: what Growth may touch
+    /// (EXPERIMENTAL_t_ops_allow_contact, see the spec).
     std::vector<std::array<std::string, 3>> t_ops_allow_contact;
     /// The smallest target length of Growth, absolute, > 0: nothing below it is refined.
     double t_ops_growth_termination_len = 0;
@@ -341,7 +340,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// front_conv^2 area(f) / (2 delta), i.e. the mean over f of (d - delta)^2 cos(theta) exceeds
     /// front_conv^2 (theta between the face's normal, out of the band, and grad d; signed), by the
     /// 3-edge-midpoint rule. See the spec doc.
-    /// Growth wants "vertex", "edge" or "face" and does not read which.
     std::string settle_mark = "vertex_edge";
     /// What the exit test settle_mark applies holds within front_conv, for the log lines that name
     /// it. `element`: "face" (3D) or "chord" (2D). "vertex_edge"'s edge marks refine only.
@@ -436,22 +434,19 @@ struct Parameters : public wmtk::OptimizerParameters
         for (const auto& pair : json_params["EXPERIMENTAL_t_ops_allow_contact"]) {
             if (pair.size() != 2 && pair.size() != 3) {
                 log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_allow_contact: each entry is two tag names and, "
-                    "optionally, a contact type");
+                    "EXPERIMENTAL_t_ops_allow_contact: each entry is two names and, optionally, "
+                    "\"forbid\"");
             }
-            const std::string type = pair.size() == 3 ? pair[2].get<std::string>() : "through";
-            // "forbid": [output tag, tracked feature name, "forbid"], read by Growth.
-            if (type != "through" && type != "weld" && type != "forbid") {
+            const std::string type = pair.size() == 3 ? pair[2].get<std::string>() : "";
+            if (pair.size() == 3 && type != "forbid") {
                 log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_allow_contact: contact type '{}' is not 'through', "
-                    "'weld' or 'forbid'",
+                    "EXPERIMENTAL_t_ops_allow_contact: the third name '{}' is not 'forbid'",
                     type);
             }
             t_ops_allow_contact.push_back(
                 {{pair[0].get<std::string>(), pair[1].get<std::string>(), type}});
         }
         t_ops_grow = json_params["EXPERIMENTAL_t_ops_grow"];
-        t_ops_no_march = t_ops_grow;
         t_ops_growth_termination_len = json_params["EXPERIMENTAL_t_ops_growth_termination_len"];
         t_ops_grow_tau = json_params["EXPERIMENTAL_t_ops_grow_tau"];
         t_ops_grow_max_tol = json_params["EXPERIMENTAL_t_ops_grow_max_tol"];
@@ -499,25 +494,10 @@ struct Parameters : public wmtk::OptimizerParameters
         foldover_angle = json_params["foldover_angle"];
         settle_mark = json_params["settle_mark"];
         if (settle_mark != "max" && settle_mark != "rms" && settle_mark != "vertex" &&
-            settle_mark != "vertex_edge" && settle_mark != "edge" && settle_mark != "face") {
+            settle_mark != "vertex_edge") {
             log_and_throw_error(
-                "settle_mark is \"max\", \"rms\", \"vertex\", \"vertex_edge\", \"edge\" or "
-                "\"face\", not \"{}\"",
+                "settle_mark is \"max\", \"rms\", \"vertex\" or \"vertex_edge\", not \"{}\"",
                 settle_mark);
-        }
-        // Old scene files set these too.
-        std::string ignored;
-        for (const char* key :
-             {"EXPERIMENTAL_t_ops_loop",
-              "EXPERIMENTAL_t_ops_vertex_take",
-              "EXPERIMENTAL_t_ops_no_march"})
-            if (json_params[key].get<bool>()) ignored += fmt::format(" {}", key);
-        if (t_ops_grow && settle_mark != "vertex_edge") ignored += " settle_mark";
-        if (!ignored.empty())
-            logger().warn("Ignored, EXPERIMENTAL_t_ops_grow alone turns Growth on:{}", ignored);
-        // The offset loop knows neither.
-        if ((settle_mark == "edge" || settle_mark == "face") && !t_ops_grow) {
-            log_and_throw_error("settle_mark \"{}\" needs EXPERIMENTAL_t_ops_grow", settle_mark);
         }
         output_path = json_params["output"];
         save_vtu = json_params["save_vtu"];

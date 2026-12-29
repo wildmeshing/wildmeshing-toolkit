@@ -16,10 +16,7 @@
       "throw_on_unreachable_level_set",
       "optimize_offset",
       "label_growth",
-      "EXPERIMENTAL_t_ops_loop",
       "EXPERIMENTAL_t_ops_allow_contact",
-      "EXPERIMENTAL_t_ops_vertex_take",
-      "EXPERIMENTAL_t_ops_no_march",
       "EXPERIMENTAL_t_ops_grow",
       "EXPERIMENTAL_t_ops_growth_termination_len",
       "EXPERIMENTAL_t_ops_grow_tau",
@@ -206,32 +203,20 @@
     "doc": "Optimize after the band is built: the loop that places the front at the target distance. false: write the band as built (by the march and label growth); where the march could not trace to the target, the front's distance is then set by the mesh resolution."
   },
   {
-    "pointer": "/EXPERIMENTAL_t_ops_loop",
-    "type": "bool",
-    "default": false,
-    "doc": "Ignored, with a warning if true: EXPERIMENTAL_t_ops_grow alone turns Growth on."
-  },
-  {
     "pointer": "/EXPERIMENTAL_t_ops_allow_contact",
     "type": "list",
     "default": [],
-    "doc": "With EXPERIMENTAL_t_ops_grow: what the offset may touch, as [name, name, type]. [output tag, tracked feature, \"forbid\"] forbids the feature to the offset; everything not forbidden is allowed. The forbidden features hold for every entry of offsets, so entries with different output tags must each list the same ones. The features are named as the log lists them, e.g. \"region tag_1\". [output tag, output tag] lets two parts of the offsets meet, for every entry and every two or for none; without it they stay apart. Other entries are not read, with a warning."
+    "doc": "With EXPERIMENTAL_t_ops_grow: what the offset may touch, as [name, name] or [name, name, \"forbid\"]. [output tag, tracked feature, \"forbid\"] forbids the feature to the offset; everything not forbidden is allowed. The forbidden features hold for every entry of offsets, so entries with different output tags must each list the same ones. The features are named as the log lists them, e.g. \"region tag_1\". [output tag, output tag] lets two parts of the offsets meet, for every entry and every two or for none; without it they stay apart. Other entries are not read, with a warning."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_allow_contact/*",
     "type": "list",
-    "doc": "Two names, then optionally the type, \"through\" (the default), \"weld\" or \"forbid\"."
+    "doc": "Two names, then optionally \"forbid\"."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_allow_contact/*/*",
     "type": "string",
-    "doc": "A tag name, the name of a tracked feature, or the type."
-  },
-  {
-    "pointer": "/EXPERIMENTAL_t_ops_no_march",
-    "type": "bool",
-    "default": false,
-    "doc": "Ignored, with a warning if true: EXPERIMENTAL_t_ops_grow alone turns Growth on."
+    "doc": "A tag name, the name of a tracked feature, or \"forbid\"."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_grow",
@@ -268,12 +253,6 @@
     "type": "bool",
     "default": true,
     "doc": "With EXPERIMENTAL_t_ops_grow: remesh around the offset after each of its rounds. false: the offset grows once from the input and nothing is remeshed around it. Only where that growth is undone, splits and swaps make the mesh finer before it is made again. The run then does not ask for stop_energy, and it converges only if the front is within EXPERIMENTAL_t_ops_grow_tau and EXPERIMENTAL_t_ops_grow_max_tol wherever it can reach the level set, whatever the smallest size."
-  },
-  {
-    "pointer": "/EXPERIMENTAL_t_ops_vertex_take",
-    "type": "bool",
-    "default": false,
-    "doc": "Ignored, with a warning if true: EXPERIMENTAL_t_ops_grow alone turns Growth on."
   },
   {
     "pointer": "/label_growth",
@@ -410,12 +389,10 @@
       "max",
       "rms",
       "vertex",
-      "vertex_edge",
-      "edge",
-      "face"
+      "vertex_edge"
     ],
     "default": "vertex_edge",
-    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. In every mode, a turn that passes the exit test but is held by a fold (EXPERIMENTAL_exit_no_folds) also halves the corners of every front face turned from the field; this refines only and does not hold the exit. Growth (EXPERIMENTAL_t_ops_grow) ignores it, with a warning unless it is the default; edge and face are accepted only there."
+    "doc": "What the loop refines once a turn has settled (the front's energy fell by less than a bar set by front_conv). Marked corners have their sizing halved; the loop exits on a settled turn with nothing marked. vertex: a front vertex more than front_conv off. vertex_edge (default): vertex, and also both ends of a front edge whose midpoint is off while its ends are not (refines only, does not hold the exit). max: a face whose largest error exceeds front_conv. rms: a face whose share of the energy excess exceeds its area's bar. In every mode, a turn that passes the exit test but is held by a fold (EXPERIMENTAL_exit_no_folds) also halves the corners of every front face turned from the field; this refines only and does not hold the exit."
   },
   {
     "pointer": "/remesh_pass_after_growth",
