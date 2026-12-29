@@ -314,8 +314,9 @@ private:
 
     /// The engine's split, collapse, swap and smoothing passes, once each, on num_threads threads
     /// (the rest of Growth runs on one). The rules are TriWild's and two of ours: no operation folds
-    /// the front (TopoOffsetTriMesh::front_folds_after()), and move_allowed(). The boundary of the
-    /// domain counts for the topology (TopoOffsetTriMesh::edge_is_on_surface()).
+    /// the front (TopoOffsetTriMesh::front_folds_after()), and move_allowed(). After the splits
+    /// place_split_vertices() moves the vertices they made on the front. The boundary of the domain
+    /// counts for the topology (TopoOffsetTriMesh::edge_is_on_surface()).
     void remesh();
     /// The settings of the passes, for remesh() alone: TriWild's rules, no collapse of an edge that
     /// is long enough, the front in an envelope of width l; one thread but for `all`.
@@ -324,6 +325,12 @@ private:
     void hold_front();
     /// The front untracked again. The passes changed what the kept features were read from: they go.
     void release_front();
+    /// place_on_level_set() for the front vertices made by the splits, whose ids start at `first`,
+    /// in the order of their ids; then the envelope of the front is built around where they are.
+    void place_split_vertices(size_t first);
+    /// Moves v, off the level set, onto it, and returns whether it did; it stays as in 3D, for a
+    /// triangle at v that is inverted, a fold vertex and an edge past max_tol.
+    bool place_on_level_set(size_t v);
 
     // ---- the mesh, a friend, and the constants
 

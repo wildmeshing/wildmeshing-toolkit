@@ -448,7 +448,8 @@ private:
     /// The rest of Growth uses those only to read (read_ahead(), read_f()), and what it does is the
     /// same on any number of them. The rules are TetWild's and three of ours: no operation folds the
     /// front (TopoOffsetTetMesh::tracked_surface_after()), no swap changes it
-    /// (swap_before_surface()), and move_allowed(). The boundary of the domain counts for the
+    /// (swap_before_surface()), and move_allowed(). After the splits place_split_vertices() moves
+    /// the vertices they made on the front. The boundary of the domain counts for the
     /// topology (TopoOffsetTetMesh::face_is_on_surface()).
     void remesh();
     /// The settings of the passes, for remesh() alone: TetWild's rules, no collapse of an edge that
@@ -459,6 +460,19 @@ private:
     void hold_front();
     /// The front untracked again. The passes changed what the kept features were read from: they go.
     void release_front();
+    /// place_on_level_set() for the front vertices made by the splits, whose ids start at `first`,
+    /// in the order of their ids; then the envelope of the front is built around where they are.
+    void place_split_vertices(size_t first);
+    /// Moves v, off the level set, onto it: by delta - f along the gradient of f. It stays, and
+    /// Growth cuts there in the next round, if
+    /// - v is on I, on the boundary of a region or on the boundary of the domain,
+    /// - the point is not on the level set: another part of I is nearer there, or f is not the
+    ///   distance to I, beside the forbidden set,
+    /// - a tet at v is inverted there,
+    /// - the front gets a fold edge at v or at its neighbours, or
+    /// - an edge or a triangle of the front at v is past max_tol there.
+    /// Returns whether v moved.
+    bool place_on_level_set(size_t v);
 
     // ---- the mesh, a friend, and the constants
 

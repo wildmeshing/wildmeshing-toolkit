@@ -151,6 +151,8 @@ public:
     double forbidden_term(const Vector3d& x) const;
     /// Where W's part is the larger one at x, sets dir to minus the direction in which it grows.
     void toward_forbidden(const Vector3d& x, Vector3d& dir) const;
+    /// The direction in which f grows at x, in doubles, not normalized; 0 on I.
+    Vector3d gradient(const Vector3d& x) const;
     /// f changes by at most lipschitz() times the distance; 1 without W.
     double lipschitz() const;
     /// The fraction t of a point of the edge (a, b) where W's part is at least bound.

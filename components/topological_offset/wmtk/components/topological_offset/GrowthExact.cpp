@@ -633,6 +633,13 @@ void InputComplex::toward_forbidden(const Vector3d& x, Vector3d& dir) const
     }
 }
 
+Vector3d InputComplex::gradient(const Vector3d& x) const
+{
+    Vector3d g = x - nearest(x);
+    toward_forbidden(x, g);
+    return g;
+}
+
 bool InputComplex::on_crossing(const Vector3d& x, const double delta, const double eps) const
 {
     return has_forbidden() && std::abs(dist(x) - delta) <= eps &&
