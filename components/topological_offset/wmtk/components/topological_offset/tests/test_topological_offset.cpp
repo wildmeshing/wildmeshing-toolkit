@@ -9804,7 +9804,138 @@ void check_growth_settings(const MeshData& mesh, const Cells& cells)
     CHECK(remeshed(false) == run({{"stop_energy", 1e30}}));
     CHECK(remeshed(false) != remeshed(true));
 }
+
+/// A body with a well, open upwards, that is narrower above its lowest layer. Two rows of vertices
+/// around its axis, 0.5 apart, are 1 from the walls and the floor in the lower part and 0.65 from the
+/// walls above it. `axis_p` gets such a vertex of the upper part.
+MeshData body_with_well(const int dim, Eigen::VectorXd& axis_p)
+{
+    // The coordinates across the well, in the lower and in the upper part, and along it.
+    const std::vector<double> low = {-9, -1, 0, 1, 1.5, 2.5, 3.5, 11.5},
+                              up = {-9, -1, 0.35, 1, 1.5, 2.15, 3.5, 11.5},
+                              along = {-9, -2, -1, 0, 0.5, 1, 1.5, 9};
+    const int n = int(low.size());
+    const auto number = [&](const std::vector<int>& at) {
+        int v = 0;
+        for (const int i : at) v = n * v + i;
+        return v;
+    };
+    // The grid points; the last coordinate is along the well.
+    std::vector<std::vector<int>> grid{{}};
+    for (int k = 0; k < dim; ++k) {
+        std::vector<std::vector<int>> next;
+        for (const auto& at : grid)
+            for (int i = 0; i < n; ++i) {
+                next.push_back(at);
+                next.back().push_back(i);
+            }
+        grid = next;
+    }
+    Eigen::MatrixXd V(grid.size(), dim);
+    std::vector<std::vector<int>> cells;
+    std::vector<bool> in_body;
+    for (const auto& at : grid) {
+        for (int k = 0; k + 1 < dim; ++k)
+            V(number(at), k) = (at[dim - 1] < 5 ? low : up)[size_t(at[k])];
+        V(number(at), dim - 1) = along[size_t(at[dim - 1])];
+        if (std::any_of(at.begin(), at.end(), [&](const int i) { return i == n - 1; })) continue;
+        const auto between = [&](const int k, const int a, const int b) {
+            return a <= at[k] && at[k] < b;
+        };
+        bool body = between(dim - 1, 1, 6), well = !between(dim - 1, 1, 2);
+        for (int k = 0; k + 1 < dim; ++k) {
+            body = body && between(k, 1, 6);
+            well = well && between(k, 2, 5);
+        }
+        // The simplices of the grid cell: one for each order of the axes.
+        std::vector<int> order(dim);
+        std::iota(order.begin(), order.end(), 0);
+        do {
+            std::vector<int> x = at, cell{number(x)};
+            for (const int k : order) {
+                ++x[k];
+                cell.push_back(number(x));
+            }
+            cells.push_back(cell);
+            in_body.push_back(body && !well);
+        } while (std::next_permutation(order.begin(), order.end()));
+    }
+    std::vector<int> p(dim, 3);
+    p.back() = 5;
+    axis_p = V.row(number(p)).transpose();
+    Eigen::MatrixXi C(cells.size(), dim + 1);
+    DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(cells.size(), 2);
+    for (size_t i = 0; i < cells.size(); ++i) {
+        std::vector<int>& x = cells[i];
+        Eigen::MatrixXd M(dim, dim);
+        for (int k = 0; k < dim; ++k) M.col(k) = (V.row(x[k + 1]) - V.row(x[0])).transpose();
+        if (M.determinant() < 0) std::swap(x[0], x[1]);
+        for (int k = 0; k <= dim; ++k) C(i, k) = x[k];
+        tags(i, in_body[i] ? 0 : 1) = 1;
+    }
+    const CellType type = dim == 2 ? CellType::Triangle : CellType::Tetrahedron;
+    MeshData m = io::geometry_data(V, C, type);
+    m.cells.at(type).attributes["tags"] = {tags, std::vector<std::string>{"a", "ambient"}};
+    return m;
+}
+
+/// The Euler characteristic of the union of these cells, each given by its corners.
+template <class CellSet>
+int euler_characteristic(const CellSet& cells)
+{
+    std::set<std::vector<std::decay_t<decltype((*cells.begin())[0])>>> faces;
+    for (const auto& c : cells)
+        for (size_t subset = 1; subset < size_t(1) << c.size(); ++subset) {
+            typename decltype(faces)::value_type f;
+            for (size_t k = 0; k < c.size(); ++k)
+                if (subset >> k & 1) f.push_back(c[k]);
+            faces.insert(f);
+        }
+    int x = 0;
+    for (const auto& f : faces) x += f.size() % 2 ? 1 : -1;
+    return x;
+}
+
+/// The offset grows from the walls and the floor of the well up to its axis, where a gap one cell wide
+/// is left between two parts of it. Every cell of the gap touches both, and l is so large that no gap
+/// cut is due. Only at the bottom, where the two parts meet, can the offset enter the gap, and the
+/// cells there have all their vertices on the level set. Without partial_takes() the vertices above them
+/// stay off it, axis_p among them.
+template <class Cells>
+void check_growth_partial_takes(const int dim, const Cells& cells)
+{
+    Eigen::VectorXd axis_p;
+    const MeshData m = body_with_well(dim, axis_p);
+    const MeshData out = grow_offsets(
+        m,
+        nlohmann::json::array(
+            {{{"selection", "a"}, {"output_tags", {"new"}}, {"target_distance", 1.}}}),
+        {{"EXPERIMENTAL_t_ops_grow_tau", 0.25},
+         {"EXPERIMENTAL_t_ops_growth_termination_len", 100.},
+         {"remeshing_during_optim", false},
+         {"max_rounds", 20}});
+    auto all = cells(out, "a");
+    CHECK(euler_characteristic(all) == 1);
+    const auto in_new = cells(out, "new");
+    all.insert(in_new.begin(), in_new.end());
+    CHECK(euler_characteristic(all) == 1);
+    const auto with_p = [&](const auto& cs) {
+        return std::count_if(cs.begin(), cs.end(), [&](const auto& c) {
+            return std::any_of(c.begin(), c.end(), [&](const auto& x) {
+                return std::equal(x.begin(), x.end(), axis_p.data());
+            });
+        });
+    };
+    CHECK(with_p(in_new) > 0);
+    CHECK(with_p(cells(out, "ambient")) == 0);
+}
+
 } // namespace
+
+TEST_CASE("growth-partial-takes", "[offset][3d][growth]")
+{
+    check_growth_partial_takes(3, cells_tagged);
+}
 
 TEST_CASE("growth-smallest-size", "[offset][growth]")
 {
@@ -12572,6 +12703,12 @@ TEST_CASE("growth-settings-2d", "[offset][2d][growth]")
 {
     // The 2D twin of growth-settings.
     check_growth_settings(box_mesh_2d({{"a", {{2, 4, 2, 4}}}}), result_faces_tagged_2d);
+}
+
+TEST_CASE("growth-partial-takes-2d", "[offset][2d][growth]")
+{
+    // The 2D twin of growth-partial-takes.
+    check_growth_partial_takes(2, result_faces_tagged_2d);
 }
 
 TEST_CASE("growth-several-offsets-2d", "[offset][2d][growth]")

@@ -328,6 +328,43 @@ bool Growth2d::may_take(const size_t s)
     });
 }
 
+// See Growth3d::partial_takes(). A gap is a strip of triangles, each with vertices on both of its
+// sides: only the one at its closed end can be claimed, then the next one.
+bool Growth2d::partial_takes(const size_t s)
+{
+    if (!on_front(s) || beyond(s) || !off_level_set(s) || !may_take(s)) return false;
+    std::map<size_t, std::vector<size_t>> at; // the triangles of the gaps at s, by their vertices
+    for (const size_t f : fids_at(s)) {
+        const std::vector<size_t>& seen = at[s];
+        if (!open_cell(f) || std::find(seen.begin(), seen.end(), f) != seen.end()) continue;
+        std::vector<size_t> gap;
+        if (gap_kind(f, false, &gap) != GapKind::Fillable) continue;
+        for (const size_t f2 : gap)
+            for (const size_t v : sorted_tri(f2)) at[v].push_back(f2);
+    }
+    Queue vs, next; // next: those around the claims
+    for (const auto& [v, fs] : at) {
+        m_queue3.erase(key(v)); // it would find the gap as this leaves it
+        if (inO_v(v)) vs.insert(key(v));
+    }
+    bool claimed = false;
+    for (; !vs.empty(); vs = std::exchange(next, {}))
+        for (const auto& [f2, v] : vs)
+            for (const size_t f : at[v]) {
+                if (m_stopped || inO_f(f) || !claimable(v, f) || gap_cut_due(v).n > 0) continue;
+                keep_star(v);
+                const bool done = relabel({f}, true);
+                after_operation(v, done);
+                if (!done) continue;
+                claimed = true;
+                for (const size_t w : sorted_tri(f))
+                    for (const size_t f3 : fids_at(w))
+                        for (const size_t x : sorted_tri(f3))
+                            if (at.count(x) && inO_v(x)) next.insert(key(x));
+            }
+    return claimed;
+}
+
 void Growth2d::empty_queue1()
 {
     while (!m_queue1.empty() && !m_stopped) {
@@ -341,16 +378,19 @@ void Growth2d::empty_queue1()
         if (m_taken_too_many) {
             m_queue1.clear();
             m_queue2.clear();
+            m_queue3.clear();
             return;
         }
         const size_t s = m_queue1.begin()->second;
         m_queue1.erase(m_queue1.begin());
         if (!on_front(s) || !may_take(s)) continue;
         keep_star(s);
-        if (gap_cut_due(s).n > 0)
+        if (gap_cut_due(s).n > 0) {
             m_queue2.insert(key(s));
-        else
+        } else {
             after_operation(s, operate(s));
+            if (!beyond(s) && off_level_set(s)) m_queue3.insert(key(s));
+        }
     }
 }
 
@@ -359,13 +399,24 @@ void Growth2d::empty_queue1()
 void Growth2d::grow_front()
 {
     empty_queue1();
-    while (!m_stopped && !m_queue2.empty()) {
+    bool changed = true; // since m_gap_memo was read
+    while (!m_stopped && (!m_queue2.empty() || !m_queue3.empty())) {
+        if (m_queue2.empty()) {
+            const size_t s = m_queue3.begin()->second;
+            m_queue3.erase(m_queue3.begin());
+            if (changed) m_gap_memo.clear();
+            changed = partial_takes(s);
+            if (changed) empty_queue1();
+            continue;
+        }
+        changed = true;
         const size_t s = m_queue2.begin()->second;
         m_queue2.erase(m_queue2.begin());
         if (!on_front(s) || !may_take(s)) continue;
         keep_star(s);
         const bool due = gap_cut(s) && gap_cut_due(s).n > 0; // another one
         after_operation(s, !due && operate(s));
+        if (!due && !beyond(s) && off_level_set(s)) m_queue3.insert(key(s));
         empty_queue1();
     }
 }
@@ -752,10 +803,12 @@ size_t Growth2d::component(const size_t v0)
 
 // O's topology is kept iff the gap is at one component of O and V - E + F of its simplices off O is
 // 0.
-GapKind Growth2d::gap_kind(const size_t f0, const bool only_allowed)
+GapKind Growth2d::gap_kind(const size_t f0, const bool only_allowed, std::vector<size_t>* const gap)
 {
     const auto key = [&](const size_t f) { return 2 * f + size_t(only_allowed); };
-    if (const auto it = m_gap_memo.find(key(f0)); it != m_gap_memo.end()) return it->second;
+    if (const auto it = m_gap_memo.find(key(f0));
+        it != m_gap_memo.end() && (!gap || it->second != GapKind::Fillable))
+        return it->second;
     std::vector<size_t> q{f0};
     std::set<size_t> T{f0}, vs, components;
     std::set<E2> es;
@@ -783,6 +836,7 @@ GapKind Growth2d::gap_kind(const size_t f0, const bool only_allowed)
     if (kind == GapKind::Fillable && (components.size() > 1 || vs.size() + T.size() != es.size()))
         kind = GapKind::ChangesTopology;
     for (const size_t f : T) m_gap_memo[key(f)] = kind;
+    if (gap) *gap = q;
     return kind;
 }
 

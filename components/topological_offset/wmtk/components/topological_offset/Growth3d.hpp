@@ -64,6 +64,9 @@ namespace wmtk::components::topological_offset {
 ///   inside vertex to one that is not beyond (give_up_cuts()): O could not give such a tet up.
 /// - The claim: every allowed tet at s without a beyond vertex joins O. If s is beyond, O gives up
 ///   the tets at s instead. Either is made in full, and only if O keeps its topology (relabel()).
+/// - The partial takes, when no vertex is left to take and no gap cut is due: at a front vertex that
+///   is still inside, the tets of a gap that O can fill (gap_kind()) are claimed one at a time, by
+///   any vertex of O at which the pre-condition holds, the nearest to I first (partial_takes()).
 ///
 /// Forbidden relative to s are the tracked features the config names and, unless O may touch
 /// itself, the simplices of O that s does not reach. Left out of the tests are a front vertex that
@@ -179,9 +182,14 @@ private:
     /// it is a fixed input vertex. In a trial only one of the trial's own vertices or, with
     /// takes_all, one off the level set, which it adds to m_trial.taken.
     bool may_take(size_t s);
+    /// The gaps at s, a vertex that stayed inside the level set, are claimed tet by tet, if O can
+    /// fill them (gap_kind()): each tet by any of its vertices in O that may claim it and where no
+    /// gap cut is due. Whether one was. Reads m_gap_memo, which must be of the mesh and O as they
+    /// are.
+    bool partial_takes(size_t s);
     /// The operations at the vertices of queue 1; those where a gap cut is due go to queue 2.
     void empty_queue1();
-    /// The operations until both queues are empty: a vertex of queue 2, after its gap cut, only
+    /// The operations until all queues are empty: a vertex of queue 2, after its gap cut, only
     /// while queue 1 is empty, so a gap is cut only where no front vertex can claim.
     void grow_front();
     /// The pass from I: kept, or undone if it left an old vertex off the level set or made a fold.
@@ -248,8 +256,8 @@ private:
     /// with a beyond vertex only if it is forbidden itself.
     bool forbidden_in_gap(size_t t);
     /// The gap of the open tet t0: the open tets joined to it through simplices not in O; with
-    /// only_allowed the allowed ones only.
-    GapKind gap_kind(size_t t0, bool only_allowed = false);
+    /// only_allowed the allowed ones only. gap: gets them if O can fill it.
+    GapKind gap_kind(size_t t0, bool only_allowed = false, std::vector<size_t>* gap = nullptr);
     /// Whether the front can move on from its vertex s through the allowed tet t: t is in a gap of
     /// allowed tets that O can fill, or has a beyond vertex and O may claim the part of it at s that
     /// the cuts at the level set leave.
@@ -592,6 +600,7 @@ private:
 
     Queue m_queue1; // the front vertices to take
     Queue m_queue2; // those where a gap cut is due
+    Queue m_queue3; // those still off the level set after their operation, taken last
     size_t m_queue1_taken = 0; // taken from queue 1 in the round
     bool m_taken_too_many = false; // more than max_taken_per_vertex: the round takes no more
     VertexCubes m_vertex_cubes{m_l}; // of the round
