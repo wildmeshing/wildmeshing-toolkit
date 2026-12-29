@@ -110,9 +110,33 @@ size_t Growth2d::cut_edge(const E2& e)
     return split_edge(e, rise_or_dip(e, rule == CutRule::Rise)->t);
 }
 
-// In passes: each lists the edges to cut when it starts, and cuts every one still in the mesh.
+// As in 3D, for the triangles of O without a beyond vertex. No 2D run is known that needs it.
+std::vector<std::pair<E2, Rational>> Growth2d::give_up_cuts(const std::vector<size_t>& vs)
+{
+    std::vector<E2> es;
+    for (const size_t v : vs)
+        for (const size_t f : fids_at(v)) {
+            if (label_f(f) != 2) continue;
+            for (const E2& e : edges_of(sorted_tri(f))) {
+                const grow_exact::Side a = f_at(e[0]).side, b = f_at(e[1]).side;
+                if (a != grow_exact::Side::Beyond && b != grow_exact::Side::Beyond &&
+                    (a == grow_exact::Side::Inside || b == grow_exact::Side::Inside))
+                    es.push_back(e);
+            }
+        }
+    vector_unique(es);
+    std::vector<std::pair<E2, Rational>> cuts;
+    for (const E2& e : es)
+        if (const auto t = start_cut_at(e)) cuts.emplace_back(e, *t);
+    return cuts;
+}
+
+// In passes: each lists the edges to cut when it starts, and cuts every one still in the mesh. The
+// give-up cuts are looked for at the vertices of the root cuts too, as in 3D.
 bool Growth2d::cut_star(const size_t s)
 {
+    const bool give_up = beyond(s);
+    std::vector<size_t> vs{s}; // and the vertices of the root cuts
     for (int pass = 0; pass < max_cut_passes; ++pass) {
         std::vector<E2> es;
         for (const size_t f : fids_at(s)) {
@@ -120,12 +144,35 @@ bool Growth2d::cut_star(const size_t s)
             for (const E2& e : edges_of(sorted_tri(f)))
                 if (edge_rule(e, false) != CutRule::None) es.push_back(e);
         }
-        if (es.empty()) return pass > 0;
+        std::vector<std::pair<E2, Rational>> between;
+        if (give_up) between = give_up_cuts(vs);
+        if (es.empty() && between.empty()) return pass > 0;
         vector_unique(es);
-        for (const E2& e : es)
-            if (!fids_at(e).empty()) cut_edge(e);
+        for (const E2& e : es) {
+            if (fids_at(e).empty()) continue;
+            const bool root = edge_rule(e, false) == CutRule::Root;
+            const size_t m = cut_edge(e);
+            if (root) vs.push_back(m);
+        }
+        for (const auto& [e, t] : between)
+            if (!fids_at(e).empty()) split_edge(e, t);
     }
     log_and_throw_error("EXPERIMENTAL_t_ops_grow: the cuts at vertex {} do not end", s);
+}
+
+std::optional<Rational> Growth2d::start_cut_at(const E2& e)
+{
+    const double len = m_I0.lipschitz() * (position(e[0]) - position(e[1])).norm();
+    if (0.5 * (dist(e[0]) + dist(e[1]) + len) < m_delta) return {}; // f <= that on e
+    const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
+    const auto t = grow_exact::edge_reaches(m_I0, a.p, b.p, m_cp.delta + m_cp.tau);
+    if (!t) return {};
+    // the farthest point from I, or t if that one is not beyond
+    for (const Rational& x : {Rational(farthest_point(e).second), *t})
+        if (Rational(0) < x && x < Rational(1) &&
+            grow_exact::f_gt(m_I0.sq_dist(Vector3r(a.p + (b.p - a.p) * x)), m_cp.delta + m_cp.tau))
+            return x;
+    return {};
 }
 
 void Growth2d::start_cut()
@@ -144,21 +191,10 @@ void Growth2d::start_cut()
     for (const E2& e : es) {
         if (far[e[0]] || far[e[1]] || inO_e(e) || beyond(e[0]) || beyond(e[1])) continue;
         if (!m_no_start_cut.insert({e[0], e[1]}).second) continue;
-        const double len = m_I0.lipschitz() * (position(e[0]) - position(e[1])).norm();
-        if (0.5 * (dist(e[0]) + dist(e[1]) + len) < m_delta) continue; // f <= that on e
-        const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
-        const auto t = grow_exact::edge_reaches(m_I0, a.p, b.p, m_cp.delta + m_cp.tau);
-        if (!t) continue;
-        // the farthest point from I, or t if that one is not beyond
-        for (const Rational& x : {Rational(farthest_point(e).second), *t}) {
-            const Vector3r q = a.p + (b.p - a.p) * x;
-            if (!(Rational(0) < x && x < Rational(1)) ||
-                !grow_exact::f_gt(m_I0.sq_dist(q), m_cp.delta + m_cp.tau))
-                continue;
-            m_no_start_cut.erase({e[0], e[1]});
-            split_edge(e, x);
-            break;
-        }
+        const auto x = start_cut_at(e);
+        if (!x) continue;
+        m_no_start_cut.erase({e[0], e[1]});
+        split_edge(e, *x);
     }
 }
 

@@ -272,8 +272,12 @@ private:
     /// The largest f - delta on edge e, up to farthest_point_accuracy, and where.
     std::pair<double, double> farthest_point(const E2& e);
     size_t cut_edge(const E2& e);
-    /// Cuts the edges of the allowed triangles at s by the root and rise rules, until none applies;
-    /// whether it cut any.
+    /// The edges of the triangles of O at the vertices vs, those of I left out, that run beyond the
+    /// level set by more than tau from an inside vertex to one that is not beyond, and where to cut
+    /// them.
+    std::vector<std::pair<E2, Rational>> give_up_cuts(const std::vector<size_t>& vs);
+    /// Cuts the edges of the allowed triangles at s by the root and rise rules and, if s is beyond,
+    /// those of give_up_cuts(), until none applies; whether it cut any.
     bool cut_star(size_t s);
 
     /// The start cuts, before a pass from I; they stay if it is undone. An edge with a point beyond
@@ -286,6 +290,8 @@ private:
     /// a triangle through which the level sets of I and of the forbidden set cross gets a vertex at
     /// the crossing, as the front ends there.
     void cut_level_set_crossings();
+    /// Where start_cut() and give_up_cuts() cut edge e, if they do.
+    std::optional<Rational> start_cut_at(const E2& e);
 
     /// Whether the simplex is in O and s does not reach it, where O may not touch itself.
     bool touched_v(size_t s, size_t v);

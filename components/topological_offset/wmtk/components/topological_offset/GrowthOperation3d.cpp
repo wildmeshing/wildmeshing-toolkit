@@ -229,11 +229,40 @@ size_t Growth3d::cut_triangle(const F3& f)
     return split_face(f, *triangle_cut(f));
 }
 
+// O gives up only tets with a beyond vertex. One without, whose edge runs beyond the level set
+// between its ends, would stay in O as a sliver past the level set. Not between two ends on the
+// level set: such an edge can be a chord of the front, which max_tol judges. On a piece of the
+// lego-fire model 5 of 5 trials that had brought every front vertex to the level set were undone
+// for such a sliver, 14 tau past it. No unit test has one.
+std::vector<std::pair<E2, Rational>> Growth3d::give_up_cuts(const std::vector<size_t>& vs)
+{
+    std::vector<E2> es;
+    for (const size_t v : vs)
+        for (const size_t t : tids_at(v)) {
+            if (label_t(t) != 2) continue;
+            for (const E2& e : edges_of_tet(sorted_tet(t))) {
+                const grow_exact::Side a = f_at(e[0]).side, b = f_at(e[1]).side;
+                if (a != grow_exact::Side::Beyond && b != grow_exact::Side::Beyond &&
+                    (a == grow_exact::Side::Inside || b == grow_exact::Side::Inside))
+                    es.push_back(e);
+            }
+        }
+    vector_unique(es);
+    std::vector<std::pair<E2, Rational>> cuts;
+    for (const E2& e : es)
+        if (const auto t = start_cut_at(e)) cuts.emplace_back(e, *t);
+    return cuts;
+}
+
 // In passes: each lists the simplices to cut when it starts, edges first, and cuts every one still
 // in the mesh, even one that an earlier cut took away from s: else a triangle was cut smaller at
-// one point without end.
+// one point without end. The give-up cuts are looked for at the vertices of the root cuts too: such
+// a cut takes the beyond vertex away from tets that are not at s, and no later operation reads
+// them.
 bool Growth3d::cut_star(const size_t s)
 {
+    const bool give_up = beyond(s);
+    std::vector<size_t> vs{s}; // and the vertices of the root cuts
     for (int pass = 0; pass < max_cut_passes; ++pass) {
         read_ahead(tids_at(s));
         std::vector<E2> es;
@@ -248,13 +277,21 @@ bool Growth3d::cut_star(const size_t s)
                 if (rise_or_dip(f, true)) fs.push_back(f);
             if (es.size() + fs.size() == n) m_not_cut_memo.insert(ids);
         }
-        if (es.empty() && fs.empty()) return pass > 0;
+        std::vector<std::pair<E2, Rational>> between;
+        if (give_up) between = give_up_cuts(vs);
+        if (es.empty() && fs.empty() && between.empty()) return pass > 0;
         vector_unique(es);
         vector_unique(fs);
-        for (const E2& e : es)
-            if (!tids_at_edge(e[0], e[1]).empty()) cut_edge(e);
+        for (const E2& e : es) {
+            if (tids_at_edge(e[0], e[1]).empty()) continue;
+            const bool root = edge_rule(e, false) == CutRule::Root;
+            const size_t m = cut_edge(e);
+            if (root) vs.push_back(m);
+        }
         for (const F3& f : fs)
             if (!tids_at_face(f).empty()) cut_triangle(f);
+        for (const auto& [e, t] : between)
+            if (!tids_at_edge(e[0], e[1]).empty()) split_edge(e, t);
     }
     log_and_throw_error("EXPERIMENTAL_t_ops_grow: the cuts at vertex {} do not end", s);
 }

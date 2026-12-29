@@ -59,7 +59,9 @@ namespace wmtk::components::topological_offset {
 ///   triangle without a beyond vertex has a point farther than delta + max_tol. A dip cut (nearer
 ///   than delta - max_tol) is made by max_tol_cuts() only: beside an advancing front it folds it.
 ///   Only the allowed tets at s ask for cuts: the claim reads no other tet, and a split changes only
-///   the tets at its edge or triangle.
+///   the tets at its edge or triangle. If s is beyond, also cut are the edges of the tets of O at
+///   s, and at the vertices of this operation's root cuts, that run beyond the level set from an
+///   inside vertex to one that is not beyond (give_up_cuts()): O could not give such a tet up.
 /// - The claim: every allowed tet at s without a beyond vertex joins O. If s is beyond, O gives up
 ///   the tets at s instead. Either is made in full, and only if O keeps its topology (relabel()).
 ///
@@ -395,8 +397,11 @@ private:
     Rational cut_at(const E2& e);
     size_t cut_edge(const E2& e);
     size_t cut_triangle(const F3& f);
-    /// Cuts the edges and triangles of the allowed tets at s by the root and rise rules, until none
-    /// applies; whether it cut any.
+    /// The edges of the tets of O at the vertices vs, those of I left out, that run beyond the level
+    /// set by more than tau from an inside vertex to one that is not beyond, and where to cut them.
+    std::vector<std::pair<E2, Rational>> give_up_cuts(const std::vector<size_t>& vs);
+    /// Cuts the edges and triangles of the allowed tets at s by the root and rise rules and, if s is
+    /// beyond, those of give_up_cuts(), until none applies; whether it cut any.
     bool cut_star(size_t s);
 
     /// The start cuts, before a pass from I; they stay if it is undone. An edge with a point beyond
@@ -409,7 +414,7 @@ private:
     /// a triangle through which the level sets of I and of the forbidden set cross is split at the
     /// crossing, as the front ends there.
     void cut_level_set_crossings();
-    /// Where the first two cut edge e, if they do.
+    /// Where the first two cut edge e, if they do; the first one's also for give_up_cuts().
     std::optional<Rational> start_cut_at(const E2& e);
     std::optional<Rational> forbidden_start_cut_at(const E2& e);
     /// Cuts the edges es where `at` says, which it asks on the mesh's threads.
