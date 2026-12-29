@@ -127,7 +127,7 @@ std::vector<std::pair<E2, Rational>> Growth2d::give_up_cuts(const std::vector<si
     vector_unique(es);
     std::vector<std::pair<E2, Rational>> cuts;
     for (const E2& e : es)
-        if (const auto t = start_cut_at(e)) cuts.emplace_back(e, *t);
+        if (const auto t = cut_beyond(e, m_cp.tau)) cuts.emplace_back(e, *t);
     return cuts;
 }
 
@@ -160,17 +160,25 @@ bool Growth2d::cut_star(const size_t s)
     log_and_throw_error("EXPERIMENTAL_t_ops_grow: the cuts at vertex {} do not end", s);
 }
 
+// As in 3D.
 std::optional<Rational> Growth2d::start_cut_at(const E2& e)
 {
+    const bool contact = f_at(e[0]).contact || f_at(e[1]).contact;
+    return cut_beyond(e, contact ? m_I0.between_tol(m_cp) : m_cp.tau);
+}
+
+std::optional<Rational> Growth2d::cut_beyond(const E2& e, const Rational& tol)
+{
+    const Rational bound = m_cp.delta + tol;
     const double len = m_I0.lipschitz() * (position(e[0]) - position(e[1])).norm();
     if (0.5 * (dist(e[0]) + dist(e[1]) + len) < m_delta) return {}; // f <= that on e
     const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
-    const auto t = grow_exact::edge_reaches(m_I0, a.p, b.p, m_cp.delta + m_cp.tau);
+    const auto t = grow_exact::edge_reaches(m_I0, a.p, b.p, bound);
     if (!t) return {};
-    // the farthest point from I, or t if that one is not beyond
+    // the farthest point from I, or t if that one is not past the bound
     for (const Rational& x : {Rational(farthest_point(e).second), *t})
         if (Rational(0) < x && x < Rational(1) &&
-            grow_exact::f_gt(m_I0.sq_dist(Vector3r(a.p + (b.p - a.p) * x)), m_cp.delta + m_cp.tau))
+            grow_exact::f_gt(m_I0.sq_dist(Vector3r(a.p + (b.p - a.p) * x)), bound))
             return x;
     return {};
 }

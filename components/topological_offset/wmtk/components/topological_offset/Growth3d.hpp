@@ -397,6 +397,8 @@ private:
     Rational cut_at(const E2& e);
     size_t cut_edge(const E2& e);
     size_t cut_triangle(const F3& f);
+    /// The farthest point of edge e from I, as a fraction, if f > delta + tol at a point of it.
+    std::optional<Rational> cut_beyond(const E2& e, const Rational& tol);
     /// The edges of the tets of O at the vertices vs, those of I left out, that run beyond the level
     /// set by more than tau from an inside vertex to one that is not beyond, and where to cut them.
     std::vector<std::pair<E2, Rational>> give_up_cuts(const std::vector<size_t>& vs);
@@ -414,7 +416,7 @@ private:
     /// a triangle through which the level sets of I and of the forbidden set cross is split at the
     /// crossing, as the front ends there.
     void cut_level_set_crossings();
-    /// Where the first two cut edge e, if they do; the first one's also for give_up_cuts().
+    /// Where the first two cut edge e, if they do.
     std::optional<Rational> start_cut_at(const E2& e);
     std::optional<Rational> forbidden_start_cut_at(const E2& e);
     /// Cuts the edges es where `at` says, which it asks on the mesh's threads.
