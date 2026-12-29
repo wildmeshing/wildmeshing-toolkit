@@ -89,25 +89,28 @@ std::pair<double, double> Growth2d::farthest_point(const E2& e)
 // The root nearest to the inside end: from a farther one, of an edge that crosses two parts of I,
 // the next claim would jump the gap between them. The rise at the farthest point, if the rule
 // allows that point, else at the rule's own.
-size_t Growth2d::cut_edge(const E2& e)
+Rational Growth2d::cut_at(const E2& e)
 {
     const CutRule rule = edge_rule(e);
     const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
     if (rule == CutRule::Root) {
         const OptionalCut& contact = root_cut_at_contact(e);
-        return split_edge(
-            e,
-            contact ? contact->t
-                    : grow_exact::root_on_edge(m_I0, a.p, b.p, a.f2, b.f2, m_cp, true)->t);
+        return contact ? contact->t
+                       : grow_exact::root_on_edge(m_I0, a.p, b.p, a.f2, b.f2, m_cp, true)->t;
     }
     if (rule == CutRule::Rise) {
         const Rational y(farthest_point(e).second);
         const Vector3r q = a.p + (b.p - a.p) * y;
         if (Rational(0) < y && y < Rational(1) &&
             grow_exact::f_ge(m_I0.sq_dist(q), m_cp.delta + m_cp.max_tol))
-            return split_edge(e, y);
+            return y;
     }
-    return split_edge(e, rise_or_dip(e, rule == CutRule::Rise)->t);
+    return rise_or_dip(e, rule == CutRule::Rise)->t;
+}
+
+size_t Growth2d::cut_edge(const E2& e)
+{
+    return split_edge(e, cut_at(e));
 }
 
 // As in 3D, for the triangles of O without a beyond vertex. No 2D run is known that needs it.
@@ -131,33 +134,51 @@ std::vector<std::pair<E2, Rational>> Growth2d::give_up_cuts(const std::vector<si
     return cuts;
 }
 
+// As in 3D.
+bool Growth2d::has_near_vertex(const E2& e, const Rational& t)
+{
+    Vector3d x = Vector3d::Zero();
+    for (size_t v = m_vertex_cubes.size(); v < m_mesh.vert_capacity(); ++v) {
+        x.head<2>() = position(v);
+        m_vertex_cubes.push_back(x);
+    }
+    const Vector2d a = position(e[0]);
+    x.head<2>() = a + t.to_double() * (position(e[1]) - a);
+    return m_vertex_cubes.has_near(x, [&](const size_t v) { return is_live(v); });
+}
+
 // In passes: each lists the edges to cut when it starts, and cuts every one still in the mesh. The
-// give-up cuts are looked for at the vertices of the root cuts too, as in 3D.
+// give-up cuts are looked for at the vertices of the root cuts too, and the cuts end, as in 3D.
 bool Growth2d::cut_star(const size_t s)
 {
     const bool give_up = beyond(s);
     std::vector<size_t> vs{s}; // and the vertices of the root cuts
-    for (int pass = 0; pass < max_cut_passes; ++pass) {
+    for (bool cut = false;; cut = true) {
         std::vector<E2> es;
         for (const size_t f : fids_at(s)) {
             if (!allowed_f(f)) continue;
-            for (const E2& e : edges_of(sorted_tri(f)))
-                if (edge_rule(e, false) != CutRule::None) es.push_back(e);
+            for (const E2& e : edges_of(sorted_tri(f))) {
+                const CutRule rule = edge_rule(e, false);
+                if (rule == CutRule::Root ||
+                    (rule == CutRule::Rise && !has_near_vertex(e, cut_at(e))))
+                    es.push_back(e);
+            }
         }
         std::vector<std::pair<E2, Rational>> between;
         if (give_up) between = give_up_cuts(vs);
-        if (es.empty() && between.empty()) return pass > 0;
+        std::erase_if(between, [&](const auto& x) { return has_near_vertex(x.first, x.second); });
+        if (es.empty() && between.empty()) return cut;
         vector_unique(es);
-        for (const E2& e : es) {
+        for (const E2& e : es) { // a cut of this pass may be near by now
             if (fids_at(e).empty()) continue;
             const bool root = edge_rule(e, false) == CutRule::Root;
+            if (!root && has_near_vertex(e, cut_at(e))) continue;
             const size_t m = cut_edge(e);
             if (root) vs.push_back(m);
         }
         for (const auto& [e, t] : between)
-            if (!fids_at(e).empty()) split_edge(e, t);
+            if (!fids_at(e).empty() && !has_near_vertex(e, t)) split_edge(e, t);
     }
-    log_and_throw_error("EXPERIMENTAL_t_ops_grow: the cuts at vertex {} do not end", s);
 }
 
 // As in 3D.

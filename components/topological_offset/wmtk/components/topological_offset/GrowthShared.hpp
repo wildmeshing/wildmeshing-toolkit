@@ -34,9 +34,6 @@ constexpr int max_sweeps = 100;
 /// A round ends by itself; past this number it takes no more, with a warning, and goes on to the
 /// exit test.
 constexpr size_t max_taken_per_vertex = 100;
-/// The passes of cuts at a vertex in one operation. They end by themselves: more contradict that,
-/// the run throws and writes no mesh.
-constexpr int max_cut_passes = 1000;
 /// The accuracy, in units of tau, of the farthest point of an edge: small against tau. The point is
 /// read in doubles; it places a rise cut, orders the max_tol cuts, and trial_ok() compares it.
 constexpr double farthest_point_accuracy = .1;
@@ -82,6 +79,42 @@ struct QueueOrder
     }
 };
 using Queue = std::set<Key, QueueOrder>;
+
+/// The vertices 0, ..., size() - 1 of the mesh by the cubes of side l that hold them. Growth moves no
+/// vertex and uses no id twice, so a vertex is added once and passed over when it is gone.
+class VertexCubes
+{
+public:
+    explicit VertexCubes(const double l)
+        : m_l(l)
+    {}
+    size_t size() const { return m_size; }
+    void clear();
+    void push_back(const Vector3d& p);
+    /// Whether a vertex v with is_live(v) is nearer than l to x, in doubles.
+    template <class IsLive>
+    bool has_near(const Vector3d& x, const IsLive& is_live) const
+    {
+        const Cube c = cube(x);
+        for (int64_t i = c[0] - 1; i <= c[0] + 1; ++i)
+            for (int64_t j = c[1] - 1; j <= c[1] + 1; ++j)
+                for (int64_t k = c[2] - 1; k <= c[2] + 1; ++k) {
+                    const auto it = m_cubes.find(Cube{{i, j, k}});
+                    if (it == m_cubes.end()) continue;
+                    for (const auto& [v, p] : it->second)
+                        if (is_live(v) && (p - x).norm() < m_l) return true;
+                }
+        return false;
+    }
+
+private:
+    using Cube = std::array<int64_t, 3>;
+    Cube cube(const Vector3d& p) const;
+
+    double m_l;
+    size_t m_size = 0;
+    std::map<Cube, std::vector<std::pair<size_t, Vector3d>>> m_cubes;
+};
 
 /// An edge by its sorted vertices.
 using E2 = std::array<size_t, 2>;

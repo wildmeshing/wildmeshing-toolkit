@@ -4,6 +4,7 @@
 #include <paraviewo/VTUWriter.hpp>
 #include <wmtk/utils/Logger.hpp>
 
+#include <cmath>
 #include <fstream>
 #include <numeric>
 
@@ -84,6 +85,24 @@ std::set<std::string> read_forbidden(
                 fmt::join(one, " ; "));
     }
     return names[0];
+}
+
+void VertexCubes::clear()
+{
+    m_cubes.clear();
+    m_size = 0;
+}
+
+void VertexCubes::push_back(const Vector3d& p)
+{
+    m_cubes[cube(p)].emplace_back(m_size++, p);
+}
+
+VertexCubes::Cube VertexCubes::cube(const Vector3d& p) const
+{
+    Cube c;
+    for (int i = 0; i < 3; ++i) c[size_t(i)] = int64_t(std::floor(p[i] / m_l));
+    return c;
 }
 
 void log_round(const int round, const RoundLog& r, const int dim)

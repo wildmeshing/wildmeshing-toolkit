@@ -252,6 +252,7 @@ void Growth3d::grow()
     m_undone_cuts.clear();
     m_queue1_taken = 0;
     m_taken_too_many = false;
+    m_vertex_cubes.clear();
     m_redo_vs.clear();
     if (m_redo_first) {
         if (m_I0.has_forbidden()) {

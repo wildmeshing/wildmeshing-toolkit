@@ -423,6 +423,7 @@ private:
     std::pair<double, double> find_farthest_point(const E2& e);
     /// Where cut_edge() cuts edge e, to which a rule applies.
     Rational cut_at(const E2& e);
+    Rational find_cut_at(const E2& e);
     size_t cut_edge(const E2& e);
     size_t cut_triangle(const F3& f);
     /// The farthest point of edge e from I, as a fraction, if f > delta + tol at a point of it.
@@ -430,8 +431,15 @@ private:
     /// The edges of the tets of O at the vertices vs, those of I left out, that run beyond the level
     /// set by more than tau from an inside vertex to one that is not beyond, and where to cut them.
     std::vector<std::pair<E2, Rational>> give_up_cuts(const std::vector<size_t>& vs);
+    /// Whether a vertex is nearer than l to x, or to the point of edge e at the fraction t.
+    bool has_near_vertex(const Vector3d& x);
+    bool has_near_vertex(const E2& e, const Rational& t);
+    /// Whether a vertex is nearer than l to where cut_edge() cuts e, or cut_triangle() f.
+    bool near_cut(const E2& e);
+    bool near_cut(const F3& f);
     /// Cuts the edges and triangles of the allowed tets at s by the root and rise rules and, if s is
-    /// beyond, those of give_up_cuts(), until none applies; whether it cut any.
+    /// beyond, those of give_up_cuts(), until none applies; whether it cut any. Only a root cut is
+    /// made nearer than l to a vertex.
     bool cut_star(size_t s);
 
     /// The start cuts, before a pass from I; they stay if it is undone. An edge with a point beyond
@@ -586,6 +594,7 @@ private:
     Queue m_queue2; // those where a gap cut is due
     size_t m_queue1_taken = 0; // taken from queue 1 in the round
     bool m_taken_too_many = false; // more than max_taken_per_vertex: the round takes no more
+    VertexCubes m_vertex_cubes{m_l}; // of the round
     std::vector<size_t> m_star; // keep_star()'s s and Lk(s)
     size_t m_star_vcap = 0; // the vertex capacity then
     /// The cut rules' answers, by the ids of f_at() of the sorted vertices: the rules read positions

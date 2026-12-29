@@ -12490,6 +12490,64 @@ TEST_CASE("several-offsets-as-alone-run-2d", "[offset][2d]")
         result_faces_tagged_2d(construct_offsets_2d(m, nlohmann::json::array({a_at_c})), "a_band"));
 }
 
+TEST_CASE("growth-vertex-cubes", "[offset][growth]")
+{
+    // A vertex nearer than l is found in the cubes around the point's too; one that is gone, as
+    // after an undone trial, is passed over.
+    VertexCubes cubes(1);
+    for (const double x : {-.1, 5.}) cubes.push_back(Vector3d(x, 0, 0));
+    CHECK(cubes.size() == 2);
+    std::set<size_t> gone;
+    const auto is_live = [&](const size_t v) { return gone.count(v) == 0; };
+    CHECK(cubes.has_near(Vector3d(.5, 0, 0), is_live));
+    CHECK(cubes.has_near(Vector3d(-.1, .6, -.6), is_live));
+    CHECK(!cubes.has_near(Vector3d(1.5, 0, 0), is_live));
+    CHECK(!cubes.has_near(Vector3d(4, 0, 0), is_live)); // l away
+    gone.insert(0);
+    CHECK(!cubes.has_near(Vector3d(.5, 0, 0), is_live));
+    cubes.push_back(Vector3d(.5, .5, 0));
+    CHECK(cubes.has_near(Vector3d(.5, 0, 0), is_live));
+}
+
+TEST_CASE("growth-limit-of-the-cuts-at-a-vertex-2d", "[offset][2d][growth]")
+{
+    // The input is the segment (4, 5) and the vertex 6; the level set f = 1 is the line y = 1 up to
+    // (1, 1) and there turns up along the circle around vertex 6. The edge (7, 8) between two
+    // vertices of the level set runs just above that corner, and vertex 6, opposite to it, is as
+    // high as the corner: each cut at the farthest point of the edge, with the root cut after it,
+    // leaves an edge that is hardly lower. The cuts at vertex 6 stopped the run with an error.
+    const double r = 0.01; // how much higher vertex 8 is than the corner
+    Eigen::MatrixXd V(9, 2);
+    V << -4, -3, 5, -3, 5, 4, -4, 4, -2, 0, 1.2, 0, 2, 1, -1, 1, 2 - std::sqrt(1 - r * r), 1 + r;
+    Eigen::MatrixXi F(12, 3);
+    F << 4, 5, 7, 5, 6, 7, 7, 6, 8, 0, 1, 5, 0, 5, 4, 1, 6, 5, 1, 2, 6, 2, 8, 6, 2, 3, 8, 3, 7, 8,
+        3, 4, 7, 3, 0, 4;
+    MeshData m = io::geometry_data(V, F, CellType::Triangle);
+    const DataMatrix<uint8_t> all = DataMatrix<uint8_t>::Ones(12, 1), one = all.topRows(1);
+    m.cells.at(CellType::Triangle).attributes["tags"] = {all, std::vector<std::string>{"ambient"}};
+    auto& edges = m.cells[CellType::Edge];
+    edges.connectivity.resize(1, 2);
+    edges.connectivity << 4, 5;
+    edges.attributes["tags"] = {one, std::vector<std::string>{"a"}};
+    auto& points = m.cells[CellType::Point];
+    points.connectivity.resize(1, 1);
+    points.connectivity << 6;
+    points.attributes["tags"] = {one, std::vector<std::string>{"a"}};
+    const nlohmann::json offset = {
+        {"selection", "a"},
+        {"output_tags", {"new"}},
+        {"target_distance", 1}};
+    const MeshData out = grow_offsets(
+        m,
+        nlohmann::json::array({offset}),
+        {{"EXPERIMENTAL_t_ops_grow_tau", 1e-4},
+         {"EXPERIMENTAL_t_ops_grow_max_tol", 4e-4},
+         {"EXPERIMENTAL_t_ops_allow_contact",
+          nlohmann::json::array({nlohmann::json::array({"new", "new"})})},
+         {"length_rel", 0.05}});
+    CHECK(!result_faces_tagged_2d(out, "new").empty());
+}
+
 TEST_CASE("growth-settings-2d", "[offset][2d][growth]")
 {
     // The 2D twin of growth-settings.
