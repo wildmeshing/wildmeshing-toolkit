@@ -1129,6 +1129,8 @@ bool on_parts_left(
 /// level set, it decides and the halving goes on. A point anywhere on the level set does not do:
 /// two such cuts closer than tau make front simplices that stand upright. On a piece of the
 /// aeropress model a trial with cuts up to half of tau off made 17 folds, and 4 with these.
+/// If f > delta at lo too and at every point met, the halving ends at lo: the cut is lo if that is
+/// on the level set, as it may be where root_from_contact() starts.
 Cut root_between(
     const InputComplex& I,
     const Vector3r& a,
@@ -1149,6 +1151,8 @@ Cut root_between(
         }
         (less ? lo : hi) = x.t;
     }
+    const Cut start = edge_cut(a, b, lo);
+    if (side(I.sq_dist(start.point), p) == Side::OnLevelSet) return start;
     log_and_throw_error("grow_exact: no root of f - delta found on an edge");
 }
 
@@ -1243,6 +1247,7 @@ std::optional<Cut> root_on_edge(
     Cut x = root_between(I, a, b, in, out, p);
     if (!nearest) return x;
     for (int it = 0; it < max_halvings; ++it) {
+        if (x.t == in) return x;
         const auto t = edge_reaches(I, from_b ? b : a, x.point, p.delta + p.tau);
         if (!t) return x;
         x = root_between(I, a, b, in, in + (x.t - in) * *t, p);

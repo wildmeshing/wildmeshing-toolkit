@@ -240,7 +240,8 @@ std::optional<Cut> dip_on_edge(
     const CutParams& p);
 /// The root cut of an edge from a, a contact of I with W, to b, beyond. f = delta at a, so the root
 /// is searched from the first point of the edge that is l from W on or, if b is nearer than l to W,
-/// from the deepest point of the edge on.
+/// from the deepest point of the edge on. That first point is the cut if it is on the level set of f
+/// already and no root follows before f is past delta + tau.
 std::optional<Cut> root_from_contact(
     const InputComplex& I,
     const Vector3r& a,

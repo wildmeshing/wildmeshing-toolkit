@@ -520,6 +520,36 @@ TEST_CASE("grow-exact-forbidden-set", "[grow_exact]")
     CHECK_FALSE(L.on_touching_part(lift(at[2])));
 }
 
+// The level set of the forbidden set W meets that of I_0 on the edge from their contact: where the
+// search for the root cut starts, 0.006 from W, f = 0.30023, above delta = 0.3 and within tau. The
+// cut is there.
+TEST_CASE("grow-exact-root-from-contact-on-the-level-set", "[grow_exact]")
+{
+    const CutParams p = params(Q(3, 10), Q(3, 1000), Q(3, 100));
+    const std::vector<Vector2r> at{P2(Q(0), Q(0)), P2(Q(0), Q(9)), P2(Q(1, 5), Q(1))};
+    const auto pos = [&](const size_t v) { return lift(at[v]); };
+    const auto check = [&](InputComplex I, const Vector2r& to) {
+        I.add_forbidden({{{0, 1}, false}}, pos, [](const size_t v) { return v == 0; }, .006, p);
+        const Vector3r a = lift(at[0]), b = lift(to);
+        const auto r = root_from_contact(I, a, b, I.sq_dist(b), p);
+        REQUIRE(r.has_value());
+        CHECK(same(r->point, a + r->t * (b - a)));
+        CHECK(std::abs(std::sqrt(I.sq_dist(r->point).to_double()) - .30023) < 1e-6);
+        CHECK(std::abs(r->point[0].to_double() - .006) < 1e-12);
+    };
+    SECTION("f grows from there on")
+    {
+        const InputComplex I(std::vector<Vector2r>{at[0]}, {{0}});
+        check(I, P2(Q(1, 100), Q(500283, 1000000)));
+    }
+    // The root behind the second point of I_0 is not the cut.
+    SECTION("f grows past delta + tau, falls below delta near a second point and grows again")
+    {
+        const InputComplex I(std::vector<Vector2r>{at[0], at[2]}, {{0}, {1}});
+        check(I, P2(Q(3, 100), Q(1500849, 1000000)));
+    }
+}
+
 TEST_CASE("grow-exact-size", "[grow_exact]")
 {
     // The right triangle with legs 1: size 2 - sqrt 2 (about 0.586).
