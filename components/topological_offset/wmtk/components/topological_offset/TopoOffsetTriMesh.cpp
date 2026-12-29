@@ -1855,11 +1855,12 @@ void TopoOffsetTriMesh::hold_curves_and_points()
     }
     m_input_point_labels = point_labels;
     size_t n_anchors = anchor_feature_points(point_vids, order2_eps, feature_eps);
-    {
+    if (m_offset_params.t_ops_grow || m_phi_F.rows() == 0 || m_offset_params.offsets.size() > 1) {
         // A complex's isolated points, its vertices on none of its edges, that are no input
         // point: anchored where they are, at an input point's radius, as in 3D (an order-2 vertex
         // among them keeps the smaller radius, anchor_feature_point()). Per entry of offsets: the
-        // isolated points of every entry without faces (offset_curves()). As in 3D.
+        // isolated points of every entry without faces (offset_curves()); Growth: of every entry.
+        // As in 3D.
         std::vector<char> on_edge(vert_capacity(), 0);
         for (const Tuple& e : get_edges()) {
             if (m_edge_extra[e.eid(*this)].label != 1) continue;
@@ -1868,6 +1869,7 @@ void TopoOffsetTriMesh::hold_curves_and_points()
         for (const Tuple& t : get_vertices()) {
             const size_t vid = t.vid(*this);
             if (m_vertex_extra[vid].label != 1 || on_edge[vid] || is_input_point[vid]) continue;
+            if (!holds_curves(offset_of(vid))) continue;
             enable_feature_point_tracking();
             n_anchors += anchor_feature_point(vid, feature_eps);
         }

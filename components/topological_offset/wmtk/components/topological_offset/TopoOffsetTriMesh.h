@@ -380,6 +380,12 @@ public:
     {
         return k < m_offset_curves.size() ? m_offset_curves[k] : m_phi_F.rows() == 0;
     }
+    /// Whether hold_curves_and_points() holds entry k's own isolated points: only an entry's
+    /// without faces; Growth's every entry's, whose complex can have them beside its faces. As 3D's.
+    bool holds_curves(const size_t k) const
+    {
+        return m_offset_params.t_ops_grow || offset_curves(k);
+    }
     /// The entry of Parameters::offsets a complex vertex (label 1) is on: 0 when there is one, so
     /// that a complex labelled by hand (the unit tests) is that entry's. As in 3D.
     size_t offset_of(const size_t vid) const

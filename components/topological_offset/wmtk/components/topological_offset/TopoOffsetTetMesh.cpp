@@ -763,6 +763,7 @@ LabelIds TopoOffsetTetMesh::edge_tags_off_input() const
 {
     // See the declaration.
     LabelIds off;
+    if (!m_offset_params.t_ops_grow) return off;
     for (const Tuple& e : get_edges()) {
         const size_t eid = e.eid(*this);
         if (m_edge_attribute[eid].label != 1) off.merge(m_edge_attribute[eid].feature_inputs);
@@ -803,9 +804,10 @@ void TopoOffsetTetMesh::hold_curves_and_points()
     const int n_tags = int(m_feature_edge_names.size());
     // Per entry of offsets: an entry that selects an edge tag is held by the edge tags already;
     // the segments of every other (a tag expression's) are held here, but for those that are
-    // edges of an edge tag inside the complex ("curve | other"), held as that tag's
-    // (m_phi_seg_held). A tag with an edge off the complex does not hold the complex within the
-    // tube of its own start.
+    // edges of an edge tag ("curve | other"), held as that tag's (m_phi_seg_held). Growth: only of
+    // an edge tag inside the complex, as one with an edge off the complex does not hold the complex
+    // within the tube of its own start; and the segments of an entry with faces too, whose complex
+    // can have curves beside them.
     const auto expression_entry = [&](const size_t k) {
         return k >= m_offset_edge_tag.size() || !m_offset_edge_tag[k];
     };
@@ -819,7 +821,8 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         return expression_entry(row_entry(k)) &&
                !(size_t(k) < m_phi_seg_held.size() && m_phi_seg_held[size_t(k)]);
     };
-    for (int k = 0; k < m_phi_E.rows(); ++k) expression_curve = expression_curve || own_segment(k);
+    for (int k = 0; k < m_phi_E.rows(); ++k)
+        expression_curve = expression_curve || (holds_curves(row_entry(k)) && own_segment(k));
     if (expression_curve) {
         std::map<int, size_t> vertex_of; // m_phi_V row -> input.edge_vertices
         const auto vertex = [&](const int v) {
@@ -828,7 +831,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
             return it->second;
         };
         for (int k = 0; k < m_phi_E.rows(); ++k) {
-            if (!own_segment(k)) continue;
+            if (!holds_curves(row_entry(k)) || !own_segment(k)) continue;
             input.edges.push_back({{vertex(m_phi_E(k, 0)), vertex(m_phi_E(k, 1))}});
             input.edge_input.push_back(n_tags);
         }
@@ -853,14 +856,16 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         placed.edge_tiling.resize(input.edges.size());
         std::vector<int64_t> ids;
         const LabelIds off = edge_tags_off_input();
-        // The complex's segments (m_phi_E) are its edges on none of its faces, also where the
-        // complex has faces elsewhere.
+        // Growth: the complex's segments (m_phi_E) are its edges on none of its faces, also where
+        // the complex has faces elsewhere.
         std::vector<char> on_face(6 * tet_capacity(), 0);
-        for (const Tuple& f : get_faces()) {
-            if (m_face_extra[f.fid(*this)].label != 1) continue;
-            const Tuple f2 = f.switch_edge(*this);
-            const Tuple f3 = f.switch_vertex(*this).switch_edge(*this);
-            for (const Tuple& e : {f, f2, f3}) on_face[e.eid(*this)] = 1;
+        if (m_offset_params.t_ops_grow) {
+            for (const Tuple& f : get_faces()) {
+                if (m_face_extra[f.fid(*this)].label != 1) continue;
+                const Tuple f2 = f.switch_edge(*this);
+                const Tuple f3 = f.switch_vertex(*this).switch_edge(*this);
+                for (const Tuple& e : {f, f2, f3}) on_face[e.eid(*this)] = 1;
+            }
         }
         for (const Tuple& e : get_edges()) {
             const size_t eid = e.eid(*this);
@@ -868,6 +873,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
             const size_t u = e.vid(*this), v = e.switch_vertex(*this).vid(*this);
             if (expression_curve && !held_by_edge_tag(bits, off) &&
                 m_edge_attribute[eid].label == 1 && !on_face[eid] &&
+                holds_curves(complex_edge_entry(u, v)) &&
                 expression_entry(complex_edge_entry(u, v)))
                 bits.insert(LabelId(n_tags));
             if (bits.none()) continue;
@@ -919,7 +925,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
                 c.edges.push_back(
                     {{input.edges[k][0] - m_input_features.edge_vertices.size() + base,
                       input.edges[k][1] - m_input_features.edge_vertices.size() + base}});
-                c.edge_input.push_back(input.edge_input[k]);
+                c.edge_input.push_back(n_tags);
             }
         }
         init_reference_feature_tubes(feature_eps, /*exact=*/true);
@@ -948,10 +954,11 @@ void TopoOffsetTetMesh::hold_curves_and_points()
     }
     m_input_point_labels = point_labels;
     size_t n_anchors = anchor_feature_points(point_vids, order2_eps, feature_eps);
-    {
+    if (m_offset_params.t_ops_grow || m_phi_F.rows() == 0 || m_offset_params.offsets.size() > 1) {
         // A complex's isolated points, its vertices on none of its edges, that are no input
         // point: a tag expression's, this mesh's as an expression curve is, which a reference has
-        // no point for. Anchored where they are, at an input point's radius.
+        // no point for. Anchored where they are, at an input point's radius. Growth: also those of
+        // an entry with faces.
         std::vector<char> on_edge(vert_capacity(), 0);
         for (const Tuple& e : get_edges()) {
             if (m_edge_attribute[e.eid(*this)].label != 1) continue;
@@ -960,6 +967,7 @@ void TopoOffsetTetMesh::hold_curves_and_points()
         for (const Tuple& t : get_vertices()) {
             const size_t vid = t.vid(*this);
             if (m_vertex_extra[vid].label != 1 || on_edge[vid] || is_input_point[vid]) continue;
+            if (!holds_curves(offset_of(vid))) continue;
             enable_feature_point_tracking();
             double r = feature_eps;
             if (vertex_has_edge_of_kind(vid, FeatureEdgeAttributes::order2)) {
@@ -2280,8 +2288,9 @@ void TopoOffsetTetMesh::init_input_complex_bvh()
     m_phi_P = P_phi;
     m_phi_seg_region = phi_seg_region;
     m_phi_face_region = phi_face_region;
-    // The segments that are edges of an input's edge tag that lies in the complex, which the edge
-    // tags hold whether or not an expression selects them (hold_curves_and_points()).
+    // The segments that are edges of an input's edge tag, which the edge tags hold whether or not
+    // an expression selects them (hold_curves_and_points()); Growth: of an edge tag that lies in
+    // the complex.
     {
         // by mesh vertices: a row's is row_vid's, whichever entry's copy it is
         std::set<std::pair<size_t, size_t>> tagged;
@@ -2616,10 +2625,10 @@ void TopoOffsetTetMesh::init_band_exact()
             m_input_complex_envelope);
         // "front_flux" and "exact": where bisectors within reach of the input can be, from
         // the input alone (ExactBandIntegral::prepare_front_flux()). The front form reads
-        // it, and both rules' band term that cancels (tet_energy()). Nothing reads it under
-        // "exact_swept", where preparing it takes up to a third of a run.
-        const bool ff_rule = m_offset_params.band_volume_rule == "exact" ||
-                             m_offset_params.band_volume_rule == "front_flux";
+        // it, and both rules' band term that cancels (tet_energy()). Growth leaves it out under
+        // "exact_swept", the default, where nothing reads it: it takes up to a third of a run.
+        const bool ff_rule = exact_rule && !(m_offset_params.t_ops_grow &&
+                                             m_offset_params.band_volume_rule == "exact_swept");
         if (ff_rule) {
             const auto t0 = std::chrono::steady_clock::now();
             eb->prepare_front_flux(m_offset_params.target_distance);
@@ -4089,10 +4098,10 @@ TopoOffsetTetMesh::VtuFrame TopoOffsetTetMesh::gather_vtu_frame(
     // before it.
     const Envelope* band_env =
         m_offset_potential && m_input_complex_envelope ? m_input_complex_envelope.get() : nullptr;
-    // A result keeps none of the energy fields (write_vtu_frame()), so it leaves them NaN: each
-    // band cell's exact integral is expensive and would be read up to three times.
-    const bool energy_fields =
-        !result && band_env && (m_offset_params.band_volume_rule != "exact" || m_band_exact);
+    // Growth's result keeps none of the energy fields (write_vtu_frame()), so it leaves them NaN:
+    // each band cell's exact integral is expensive and would be read up to three times.
+    const bool energy_fields = !(result && m_offset_params.t_ops_grow) && band_env &&
+                               (m_offset_params.band_volume_rule != "exact" || m_band_exact);
     // Per cell, on the mesh's threads: each cell writes its own row k.
     std::atomic<size_t> n_gap_threw{0}; // band cells whose exact integral threw: band_gap_bars NaN
     diagnostic_parallel_for(tets.size(), kDiagnosticChunk, [&](const size_t kb, const size_t ke) {

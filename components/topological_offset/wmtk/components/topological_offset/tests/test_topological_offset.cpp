@@ -3468,15 +3468,16 @@ TEST_CASE("surface-flip-membership", "[offset][3d]")
                 CHECK(m->m_tet_attribute[t].label == labels[t]);
         }
     }
-    // The 3-2 with (a,c,d) on the domain boundary, no cell beyond it: the triangle would leave the
-    // region {a}, which the replaced triangles are in, and carry the surface's marks in place of
-    // the wall's. Refused.
+    // Growth: the 3-2 with (a,c,d) on the domain boundary, no cell beyond it: the triangle would
+    // leave the region {a}, which the replaced triangles are in, and carry the surface's marks in
+    // place of the wall's. Refused.
     {
         Fixture fx = fixtures[0];
         fx.V.pop_back();
         fx.T.pop_back();
         fx.side.pop_back();
         Parameters param;
+        param.t_ops_grow = true;
         auto m = make(param, fx, {0, 0, 0, 0}, false, 0.);
         const size_t wall = fid_of(*m, a, c, d);
         REQUIRE(m->m_face_attribute[wall].m_is_bbox_fs == 0);

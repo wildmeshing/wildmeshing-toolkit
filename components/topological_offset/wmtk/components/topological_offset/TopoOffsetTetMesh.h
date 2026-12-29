@@ -428,6 +428,12 @@ public:
     {
         return k < m_offset_curves.size() ? m_offset_curves[k] : m_phi_F.rows() == 0;
     }
+    /// Whether hold_curves_and_points() holds entry k's own curves and points: only an entry's
+    /// without faces; Growth's every entry's, whose complex can have them beside its faces.
+    bool holds_curves(const size_t k) const
+    {
+        return m_offset_params.t_ops_grow || offset_curves(k);
+    }
     /// The entry of Parameters::offsets a complex vertex (label 1) is on: 0 when there is one, so
     /// that a complex labelled by hand (the unit tests) is that entry's.
     size_t offset_of(const size_t vid) const
@@ -518,8 +524,9 @@ public:
     std::vector<int64_t> m_phi_seg_region; ///< per m_phi_E row: region index, -1 unknown
     /// per m_phi_E row: an edge of an input's edge tag, which the edge tags hold
     std::vector<bool> m_phi_seg_held;
-    /// The edge tags with an edge off the input complex (label 1), by EdgeAttributes::feature_inputs;
-    /// and whether one of `tags` is none of them, so that its tube lies around the complex.
+    /// Growth: the edge tags with an edge off the input complex (label 1), by
+    /// EdgeAttributes::feature_inputs; empty without Growth. And whether one of `tags` is none of
+    /// them, so that its tube lies around the complex.
     LabelIds edge_tags_off_input() const;
     static bool held_by_edge_tag(const LabelIds& tags, const LabelIds& off);
     std::vector<int64_t> m_phi_face_region; ///< per m_phi_F row: region index, -1 unknown
@@ -3717,8 +3724,8 @@ public:
         VectorXd s_err, s_over, s_signed, s_dist_ratio, s_sq, s_face, s_point;
     };
     /// The mesh's part of write_vtu(): every array of the four files. Does not change the mesh
-    /// (the band-region map it re-derives is put back). `result`: the per-cell energy fields,
-    /// which a result does not keep, are left NaN.
+    /// (the band-region map it re-derives is put back). `result`: under Growth the per-cell energy
+    /// fields, which a result does not keep, are left NaN.
     VtuFrame gather_vtu_frame(const std::string& path, bool result = false);
     /// The files' part: paraviewo encodes and writes `frame`, nothing else is read. A debug
     /// frame carries every field; a `result` only the tags, the data fields and two annotations.

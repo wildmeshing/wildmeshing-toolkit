@@ -930,14 +930,14 @@ bool TopoOffsetTetMesh::swap_before_surface(
     if (m_face_attribute[fid_abc].m_surface_class != m_face_attribute[fid_abd].m_surface_class) {
         return swap_reject(SwapReject::app_class_mismatch);
     }
-    // The other two triangles on the four vertices must be in a tracked complex exactly when the
-    // replaced ones are. In a 3-2 the two, (a,c,d) and (b,c,d), are faces of the cell (a,b,c,d) it
-    // removes. One on the domain wall has no cell beyond it, so it would leave the region of the
-    // removed cell, which the replaced triangles are in, and the engine would write the surface's
-    // marks over the wall's (m_is_bbox_fs), which is no tracked face. Refused.
-    if (tids.size() == 3) {
-        // Growth: nor a flip of I's faces onto an edge I already has, which would close a loop of I
-        if (m_offset_params.t_ops_grow && m_face_extra[fid_abc].label == 1 &&
+    // Growth: the other two triangles on the four vertices must be in a tracked complex exactly
+    // when the replaced ones are. In a 3-2 the two, (a,c,d) and (b,c,d), are faces of the cell
+    // (a,b,c,d) it removes. One on the domain wall has no cell beyond it, so it would leave the
+    // region of the removed cell, which the replaced triangles are in, and the engine would write
+    // the surface's marks over the wall's (m_is_bbox_fs), which is no tracked face. Refused.
+    if (m_offset_params.t_ops_grow && tids.size() == 3) {
+        // nor a flip of I's faces onto an edge I already has, which would close a loop of I
+        if (m_face_extra[fid_abc].label == 1 &&
             m_edge_attribute[tuple_from_edge(std::array<size_t, 2>{{c, d}}).eid(*this)].label ==
                 1) {
             return swap_reject(SwapReject::flip_cd_nonmanifold);
@@ -1763,6 +1763,7 @@ bool TopoOffsetTetMesh::collapse_rules_and_state(
         }
         wmtk::vector_unique(link);
     }
+
     return true;
 }
 
@@ -3500,6 +3501,7 @@ TopoOffsetTetMesh::EnergyCriterion TopoOffsetTetMesh::energy_criterion()
         // reported and gates measurability, NOT placement: front_placed_by_ratio() is the one
         // notion, and it reads gn. See the declaration for what qualifying the sag test's corners
         // by rho instead used to cost.
+        const Vector3d p = m_vertex_attribute[vid].m_posf;
         const double rho = front_vertex_residual_length(vid);
         const double gn = front_vertex_conv_ratio(vid);
         if (!std::isfinite(rho) || !std::isfinite(gn)) {

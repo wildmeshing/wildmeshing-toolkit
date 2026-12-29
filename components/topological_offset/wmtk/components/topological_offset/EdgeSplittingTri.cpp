@@ -326,10 +326,10 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
         cache.split_fraction,
         get_one_ring_tris_for_vertex(t.switch_vertex(*this)),
         &cache.new_v_pos);
-    // The engine's per-vertex state, as TriOptimizerMesh::split_edge_after() sets it. The march
-    // runs before that state exists; Growth splits through here after. The engine's collapse checks
-    // a vertex's tracked edges against their envelopes only where m_is_on_surface is set.
-    {
+    // Growth: the engine's per-vertex state, as TriOptimizerMesh::split_edge_after() sets it. The
+    // march runs before that state exists; Growth splits through here after. The engine's collapse
+    // checks a vertex's tracked edges against their envelopes only where m_is_on_surface is set.
+    if (m_offset_params.t_ops_grow) {
         VertexAttributes& va = m_vertex_attribute[v_id];
         const VertexAttributes& a1 = m_vertex_attribute[cache.v1_id];
         const VertexAttributes& a2 = m_vertex_attribute[cache.v2_id];
@@ -467,9 +467,10 @@ bool TopoOffsetTriMesh::split_face_after(const Tuple& t)
             3,
         get_one_ring_tris_for_vertex(v_tuple),
         &cache.new_v_pos);
-    // The engine's per-vertex state, as marching_split_edge_after() sets it: a face's interior is
-    // on no wall and no tracked edge; the sizing scalar is the mean of the three corners'.
-    {
+    // Growth: the engine's per-vertex state, as marching_split_edge_after() sets it: a face's
+    // interior is on no wall and no tracked edge; the sizing scalar is the mean of the three
+    // corners'.
+    if (m_offset_params.t_ops_grow) {
         VertexAttributes& va = m_vertex_attribute[v_id];
         va.on_bbox_faces.clear();
         va.m_is_on_surface = false;
