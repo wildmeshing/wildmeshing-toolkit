@@ -160,12 +160,17 @@ private:
     bool forbidden_in_gap(size_t f);
     /// The component of O at its vertex v, by one of its vertices.
     size_t component(size_t v);
-    /// The gap of the open triangle f0: the open triangles joined to it through simplices not in O.
-    GapKind gap_kind(size_t f0);
-    /// Whether the front vertex v cannot reach the level set: it is at a gap that O cannot fill,
-    /// and no edge of an open triangle there that O may claim has a point beyond the level set. On a
-    /// coarse mesh this can hold for a vertex that could reach it, where the far side of the gap has
-    /// no vertex yet.
+    /// The gap of the open triangle f0: the open triangles joined to it through simplices not in O;
+    /// with only_allowed the allowed ones only.
+    GapKind gap_kind(size_t f0, bool only_allowed = false);
+    /// Whether the front can move on from its vertex s through the allowed triangle f: f is in a gap
+    /// of allowed triangles that O can fill, or has a beyond vertex and O may claim the part of it at
+    /// s that the cuts at the level set leave.
+    bool leads_out(size_t s, size_t f);
+    /// Whether the front vertex v cannot reach the level set: it is at a gap that O cannot fill, no
+    /// triangle leads out of it, and no edge of an open triangle there that O may claim has a point
+    /// beyond the level set. On a coarse mesh this can hold for a vertex that could reach it, where
+    /// the far side of the gap has no vertex yet.
     bool unreachable(size_t v);
     /// The largest AMIPS energy of a triangle; reads all of them again.
     double worst_energy();
@@ -440,7 +445,8 @@ private:
     std::set<size_t> m_folds_before; // the fold vertices then
     /// Per cut or trial undone, by its vertices: the triangles around them then.
     std::map<std::vector<size_t>, std::vector<size_t>> m_undone_cuts;
-    /// gap_kind()'s answers, until the mesh or O changes: a walk over the gap.
+    /// gap_kind()'s answers, by 2 f + only_allowed, until the mesh or O changes: a walk over the
+    /// gap.
     std::unordered_map<size_t, GapKind> m_gap_memo;
     /// component()'s answers of the round: a walk over the component.
     std::unordered_map<size_t, size_t> m_component_memo;

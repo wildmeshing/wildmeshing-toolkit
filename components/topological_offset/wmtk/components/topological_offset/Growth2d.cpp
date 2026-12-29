@@ -743,22 +743,23 @@ size_t Growth2d::component(const size_t v0)
 
 // O's topology is kept iff the gap is at one component of O and V - E + F of its simplices off O is
 // 0.
-GapKind Growth2d::gap_kind(const size_t f0)
+GapKind Growth2d::gap_kind(const size_t f0, const bool only_allowed)
 {
-    if (const auto it = m_gap_memo.find(f0); it != m_gap_memo.end()) return it->second;
+    const auto key = [&](const size_t f) { return 2 * f + size_t(only_allowed); };
+    if (const auto it = m_gap_memo.find(key(f0)); it != m_gap_memo.end()) return it->second;
     std::vector<size_t> q{f0};
     std::set<size_t> T{f0}, vs, components;
     std::set<E2> es;
     const auto add = [&](const std::vector<size_t>& fs) {
         for (const size_t f : fs)
-            if (!T.count(f) && open_cell(f)) {
+            if (!T.count(f) && open_cell(f) && (!only_allowed || allowed_f(f))) {
                 T.insert(f);
                 q.push_back(f);
             }
     };
     GapKind kind = GapKind::Fillable;
     for (size_t i = 0; i < q.size() && kind != GapKind::Forbidden; ++i) {
-        const auto it = m_gap_memo.find(q[i]);
+        const auto it = m_gap_memo.find(key(q[i]));
         if ((it != m_gap_memo.end() && it->second == GapKind::Forbidden) || forbidden_in_gap(q[i]))
             kind = GapKind::Forbidden;
         const F3 x = sorted_tri(q[i]);
@@ -772,10 +773,32 @@ GapKind Growth2d::gap_kind(const size_t f0)
     }
     if (kind == GapKind::Fillable && (components.size() > 1 || vs.size() + T.size() != es.size()))
         kind = GapKind::ChangesTopology;
-    for (const size_t f : T) m_gap_memo[f] = kind;
+    for (const size_t f : T) m_gap_memo[key(f)] = kind;
     return kind;
 }
 
+bool Growth2d::leads_out(const size_t s, const size_t f)
+{
+    if (inO_f(f) || !allowed_f(f)) return false;
+    if (open_cell(f)) { // no second walk over a gap with no forbidden triangle: it is the same one
+        const GapKind kind = gap_kind(f);
+        return kind == GapKind::Fillable ||
+               (kind == GapKind::Forbidden && gap_kind(f, true) == GapKind::Fillable);
+    }
+    // The cut at the level set parts s from the faces off s with a beyond vertex.
+    const auto stays = [&](const auto& x) {
+        return std::find(x.begin(), x.end(), s) != x.end() ||
+               std::none_of(x.begin(), x.end(), [&](const size_t v) { return beyond(v); });
+    };
+    const F3 q = sorted_tri(f);
+    for (const size_t v : q)
+        if (stays(std::array<size_t, 1>{{v}}) && (!allowed_v(v) || touched_v(s, v))) return false;
+    for (const E2& e : edges_of(q))
+        if (stays(e) && (!allowed_e(e) || touched_e(s, e))) return false;
+    return true;
+}
+
+// See Growth3d::unreachable().
 bool Growth2d::unreachable(const size_t v)
 {
     if (beyond(v)) return false; // O can give up the triangles at it
@@ -783,6 +806,8 @@ bool Growth2d::unreachable(const size_t v)
     if (std::none_of(fs.begin(), fs.end(), [&](const size_t f) {
             return open_cell(f) && gap_kind(f) != GapKind::Fillable;
         }))
+        return false;
+    if (std::any_of(fs.begin(), fs.end(), [&](const size_t f) { return leads_out(v, f); }))
         return false;
     // An edge with a point beyond the level set: the mesh is too coarse to show it, and a finer one
     // lets v reach it.

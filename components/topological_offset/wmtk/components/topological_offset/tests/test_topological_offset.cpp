@@ -9808,6 +9808,35 @@ TEST_CASE("growth-smallest-size", "[offset][growth]")
             .stuck_refine_floor() == 0.01);
 }
 
+TEST_CASE("growth-front-beside-a-forbidden-body", "[offset][3d][growth]" + release_only)
+{
+    // The offset of a grows along the forbidden body b that a touches. The remeshing leaves two
+    // front vertices on b inside the level set; Growth took the tets of b behind them for a gap
+    // that the offset cannot fill, never tried them, and the run ended as converged with them 7 tau
+    // inside.
+    const std::array<int, 6> a = {{3, 3, 3, 3, 3, 3}};
+    const double d = 0.15, tau = 0.01 * d;
+    const MeshData out = grow_offsets(
+        box_grid({{"a", a}, {"b", {{4, 5, 2, 4, 2, 4}}}}),
+        nlohmann::json::array(
+            {{{"selection", "a"}, {"output_tags", {"new"}}, {"target_distance", d}}}),
+        {{"EXPERIMENTAL_t_ops_allow_contact",
+          nlohmann::json::array({nlohmann::json::array({"new", "region b", "forbid"})})},
+         {"EXPERIMENTAL_t_ops_grow_max_tol", 3 * tau},
+         {"stop_energy", 30},
+         {"max_rounds", 3}});
+    std::set<std::array<double, 3>> of_new, free;
+    for (const CellCorners& c : cells_tagged(out, "new")) of_new.insert(c.begin(), c.end());
+    for (const CellCorners& c : cells_tagged(out, "ambient")) free.insert(c.begin(), c.end());
+    size_t n = 0;
+    for (const auto& p : of_new) {
+        if (!free.count(p)) continue;
+        ++n;
+        CHECK(std::abs(box_distance(Vector3d(p[0], p[1], p[2]), a) - d) <= 1.001 * tau);
+    }
+    CHECK(n > 0);
+}
+
 TEST_CASE("growth-settings", "[offset][3d][growth]" + release_only)
 {
     check_growth_settings(box_grid({{"a", {{2, 4, 2, 4, 2, 4}}}}), cells_tagged);

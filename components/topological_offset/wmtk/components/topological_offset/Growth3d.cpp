@@ -834,9 +834,10 @@ bool Growth3d::forbidden_in_gap(const size_t t)
 
 // O's topology is kept iff the homology of the gap relative to O is 0. V - E + F - T is not enough:
 // it is 0 too where two classes cancel.
-GapKind Growth3d::gap_kind(const size_t t0)
+GapKind Growth3d::gap_kind(const size_t t0, const bool only_allowed)
 {
-    if (const auto it = m_gap_memo.find(t0); it != m_gap_memo.end()) return it->second;
+    const auto key = [&](const size_t t) { return 2 * t + size_t(only_allowed); };
+    if (const auto it = m_gap_memo.find(key(t0)); it != m_gap_memo.end()) return it->second;
     std::vector<size_t> q{t0};
     std::set<size_t> T{t0};
     std::map<size_t, size_t> nv;
@@ -844,14 +845,14 @@ GapKind Growth3d::gap_kind(const size_t t0)
     std::map<F3, size_t> nf;
     const auto add = [&](const std::vector<size_t>& ts) {
         for (const size_t t : ts)
-            if (!T.count(t) && open_cell(t)) {
+            if (!T.count(t) && open_cell(t) && (!only_allowed || allowed_t(t))) {
                 T.insert(t);
                 q.push_back(t);
             }
     };
     GapKind kind = GapKind::Fillable;
     for (size_t i = 0; i < q.size() && kind != GapKind::Forbidden; ++i) {
-        const auto it = m_gap_memo.find(q[i]);
+        const auto it = m_gap_memo.find(key(q[i]));
         if ((it != m_gap_memo.end() && it->second == GapKind::Forbidden) || forbidden_in_gap(q[i]))
             kind = GapKind::Forbidden;
         const T4 x = sorted_tet(q[i]);
@@ -864,10 +865,37 @@ GapKind Growth3d::gap_kind(const size_t t0)
             if (!inO_f(f) && nf.emplace(f, nf.size()).second) add(tids_at_face(f));
     }
     if (kind == GapKind::Fillable && !acyclic(nv, ne, nf, q)) kind = GapKind::ChangesTopology;
-    for (const size_t t : T) m_gap_memo[t] = kind;
+    for (const size_t t : T) m_gap_memo[key(t)] = kind;
     return kind;
 }
 
+bool Growth3d::leads_out(const size_t s, const size_t t)
+{
+    if (inO_t(t) || !allowed_t(t)) return false;
+    if (open_cell(t)) { // no second walk over a gap with no forbidden tet: it is the same one
+        const GapKind kind = gap_kind(t);
+        return kind == GapKind::Fillable ||
+               (kind == GapKind::Forbidden && gap_kind(t, true) == GapKind::Fillable);
+    }
+    // The cut at the level set parts s from the faces off s with a beyond vertex.
+    const auto stays = [&](const auto& x) {
+        return std::find(x.begin(), x.end(), s) != x.end() ||
+               std::none_of(x.begin(), x.end(), [&](const size_t v) { return beyond(v); });
+    };
+    const T4 q = sorted_tet(t);
+    for (const size_t v : q)
+        if (stays(std::array<size_t, 1>{{v}}) && (!allowed_v(v) || touched_v(s, v))) return false;
+    for (const E2& e : edges_of_tet(q))
+        if (stays(e) && (!allowed_e(e) || touched_e(s, e))) return false;
+    for (const F3& f : faces_of(q))
+        if (stays(f) && !allowed_f(f)) return false;
+    return true;
+}
+
+// The tets of a forbidden region behind the front are at a gap that O cannot fill, but they do not
+// block the allowed ones beside them: only leads_out() tells. Without it 35 front vertices on the
+// surface of such a region, in a piece of a jaw model, stayed up to 9.7 tau inside the level set
+// and the run ended as converged.
 bool Growth3d::unreachable(const size_t v)
 {
     if (beyond(v)) return false; // O can give up the tets at it
@@ -875,6 +903,8 @@ bool Growth3d::unreachable(const size_t v)
     if (std::none_of(ts.begin(), ts.end(), [&](const size_t t) {
             return open_cell(t) && gap_kind(t) != GapKind::Fillable;
         }))
+        return false;
+    if (std::any_of(ts.begin(), ts.end(), [&](const size_t t) { return leads_out(v, t); }))
         return false;
     // An edge with a point beyond the level set: the mesh is too coarse to show it, and a finer one
     // lets v reach it.
