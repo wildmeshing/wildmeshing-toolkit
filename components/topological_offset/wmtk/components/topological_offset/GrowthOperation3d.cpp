@@ -351,20 +351,21 @@ void Growth3d::start_cut()
     // need not be read. Not with a forbidden set: start_cut_beside_forbidden() has read f at most
     // of them. to_double() cuts off less than 2.3e-16 of c.
     std::vector<size_t> vs = all_vids();
-    std::vector<char> far(m_mesh.vert_capacity(), 0);
+    std::vector<char> is_far(m_mesh.vert_capacity(), 0); // not `far`: <windows.h> defines it empty
     const double c = (m_cp.delta + m_cp.tau).to_double() * (1 + 1e-15);
     m_mesh.diagnostic_parallel_for(
         m_I0.has_forbidden() ? 0 : vs.size(),
         TopoOffsetTetMesh::kDiagnosticChunk,
         [&](const size_t begin, const size_t end) {
             for (size_t i = begin; i < end; ++i)
-                far[vs[i]] = m_I0.faces_within({m_mesh.m_vertex_attribute[vs[i]].pos()}, c).empty();
+                is_far[vs[i]] =
+                    m_I0.faces_within({m_mesh.m_vertex_attribute[vs[i]].pos()}, c).empty();
         });
-    std::erase_if(vs, [&](const size_t v) { return far[v] != 0; });
+    std::erase_if(vs, [&](const size_t v) { return is_far[v] != 0; });
     read_f(vs);
     std::vector<E2> es = all_edges();
     std::erase_if(es, [&](const E2& e) {
-        return far[e[0]] || far[e[1]] || inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1]);
+        return is_far[e[0]] || is_far[e[1]] || inO_e(e[0], e[1]) || beyond(e[0]) || beyond(e[1]);
     });
     start_cuts(std::move(es), &Growth3d::start_cut_at);
 }
@@ -379,11 +380,11 @@ void Growth3d::start_cut_beside_forbidden()
     start_cuts(std::move(es), &Growth3d::forbidden_start_cut_at);
 }
 
-// One cut per triangle of an allowed tet off O: at the nearest point of an edge nearer than `near`
-// to the crossing, and none with a vertex that near.
+// One cut per triangle of an allowed tet off O: at the nearest point of an edge nearer than
+// `spacing` to the crossing, and none with a vertex that near.
 void Growth3d::cut_level_set_crossings()
 {
-    const double near = crossing_spacing(m_tau, m_l);
+    const double spacing = crossing_spacing(m_tau, m_l);
     std::vector<F3> fs;
     for (const size_t t : all_tids())
         if (allowed_t(t))
@@ -393,7 +394,7 @@ void Growth3d::cut_level_set_crossings()
     std::vector<char> on_crossing(m_mesh.vert_capacity(), 0);
     m_mesh.diagnostic_parallel_for(vs.size(), 1, [&](const size_t begin, const size_t end) {
         for (size_t i = begin; i < end; ++i)
-            on_crossing[vs[i]] = m_I0.on_crossing(position(vs[i]), m_delta, near);
+            on_crossing[vs[i]] = m_I0.on_crossing(position(vs[i]), m_delta, spacing);
     });
     std::erase_if(fs, [&](const F3& f) {
         return on_crossing[f[0]] || on_crossing[f[1]] || on_crossing[f[2]] || inO_f(f) ||
@@ -416,7 +417,7 @@ void Growth3d::cut_level_set_crossings()
         const Vector3d x =
             w ? Vector3d((*w)[0] * p[0] + (*w)[1] * p[1] + (*w)[2] * p[2]) : Vector3d();
         if (!w || std::any_of(p.begin(), p.end(), [&](const Vector3d& y) {
-                return (x - y).norm() < near;
+                return (x - y).norm() < spacing;
             })) {
             m_no_start_cut.insert({f[0], f[1], f[2]});
             continue;
@@ -425,7 +426,7 @@ void Growth3d::cut_level_set_crossings()
         for (const E2& e : edges_of_face(f)) {
             const Vector3d a = position(e[0]), u = position(e[1]) - a;
             const double s = (x - a).dot(u) / u.squaredNorm();
-            if (on_edge || !(s > 0 && s < 1 && (a + s * u - x).norm() < near)) continue;
+            if (on_edge || !(s > 0 && s < 1 && (a + s * u - x).norm() < spacing)) continue;
             split_edge(e, Rational(s));
             on_edge = true;
         }

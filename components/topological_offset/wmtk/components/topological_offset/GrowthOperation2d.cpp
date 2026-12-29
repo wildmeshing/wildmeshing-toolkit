@@ -190,14 +190,14 @@ void Growth2d::start_cut()
     // far: no face of I is within c >= delta + tau of the vertex, so it is beyond, and its exact f
     // need not be read. Not with a forbidden set: start_cut_beside_forbidden() has read f at most
     // of them. to_double() cuts off less than 2.3e-16 of c.
-    std::vector<char> far(m_mesh.vert_capacity(), 0);
+    std::vector<char> is_far(m_mesh.vert_capacity(), 0); // not `far`: <windows.h> defines it empty
     const double c = (m_cp.delta + m_cp.tau).to_double() * (1 + 1e-15);
     for (const size_t v : all_vids())
-        far[v] =
+        is_far[v] =
             !m_I0.has_forbidden() &&
             m_I0.faces_within({grow_exact::lift(m_mesh.m_vertex_attribute[v].pos())}, c).empty();
     for (const E2& e : es) {
-        if (far[e[0]] || far[e[1]] || inO_e(e) || beyond(e[0]) || beyond(e[1])) continue;
+        if (is_far[e[0]] || is_far[e[1]] || inO_e(e) || beyond(e[0]) || beyond(e[1])) continue;
         if (!m_no_start_cut.insert({e[0], e[1]}).second) continue;
         const auto x = start_cut_at(e);
         if (!x) continue;
@@ -220,12 +220,12 @@ void Growth2d::start_cut_beside_forbidden()
     }
 }
 
-// At the nearest point of an edge nearer than `near` to the crossing, else at the crossing, by two
-// edge splits; none with a vertex that near.
+// At the nearest point of an edge nearer than `spacing` to the crossing, else at the crossing, by
+// two edge splits; none with a vertex that near.
 void Growth2d::cut_level_set_crossings()
 {
     const auto at3 = [](const Vector2d& x) { return Vector3d(x[0], x[1], 0); };
-    const double near = crossing_spacing(m_tau, m_l);
+    const double spacing = crossing_spacing(m_tau, m_l);
     std::vector<Vector2d> crossings;
     for (const size_t f : all_fids()) {
         if (inO_f(f) || !allowed_f(f)) continue;
@@ -233,7 +233,7 @@ void Growth2d::cut_level_set_crossings()
         const std::array<Vector3d, 3> p{
             {at3(position(q[0])), at3(position(q[1])), at3(position(q[2]))}};
         if (std::any_of(p.begin(), p.end(), [&](const Vector3d& x) {
-                return m_I0.on_crossing(x, m_delta, near);
+                return m_I0.on_crossing(x, m_delta, spacing);
             }))
             continue;
         if (m_no_start_cut.count({q[0], q[1], q[2]})) continue;
@@ -246,7 +246,7 @@ void Growth2d::cut_level_set_crossings()
     for (const Vector2d& x : crossings) {
         const auto [q, w] = triangle_at(x); // the splits before may have cut its triangle
         if (std::any_of(q.begin(), q.end(), [&](const size_t v) {
-                return (x - position(v)).norm() < near;
+                return (x - position(v)).norm() < spacing;
             }))
             continue;
         bool on_edge = false;
@@ -256,7 +256,7 @@ void Growth2d::cut_level_set_crossings()
             const size_t i1 = (i + 1) % 3, i2 = (i + 2) % 3;
             const Vector2d a = position(q[i1]), u = position(q[i2]) - a;
             const double s = (x - a).dot(u) / u.squaredNorm();
-            if (s > 0 && s < 1 && (a + s * u - x).norm() < near) {
+            if (s > 0 && s < 1 && (a + s * u - x).norm() < spacing) {
                 split_edge({{q[i1], q[i2]}}, Rational(s));
                 on_edge = true;
                 continue;
