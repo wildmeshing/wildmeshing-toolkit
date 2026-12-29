@@ -9653,7 +9653,6 @@ MeshData grow_offsets(const MeshData& m, const nlohmann::json& offsets, const nl
         {"offsets", offsets},
         {"EXPERIMENTAL_t_ops_grow", true},
         {"EXPERIMENTAL_t_ops_grow_tau", tau},
-        {"EXPERIMENTAL_t_ops_grow_tau_prime", tau / 2},
         {"EXPERIMENTAL_t_ops_grow_max_tol", 1e6},
         {"EXPERIMENTAL_t_ops_growth_termination_len", 2 * tau},
         {"max_rounds", 2},
@@ -9796,7 +9795,6 @@ TEST_CASE("growth-smallest-size", "[offset][growth]")
         j["offsets"] = nlohmann::json::array(
             {{{"selection", "tag_0"}, {"output_tags", {"offset"}}, {"target_distance", 0.1}}});
         j["EXPERIMENTAL_t_ops_grow_tau"] = 1e-3;
-        j["EXPERIMENTAL_t_ops_grow_tau_prime"] = 5e-4;
         j["EXPERIMENTAL_t_ops_growth_termination_len"] = l;
         return construction_params(j, V);
     };

@@ -27,10 +27,9 @@ bool same(const Vector3r& a, const Vector3r& b)
 {
     return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
 }
-CutParams
-params(const Rational& delta, const Rational& tau, const Rational& max_tol, const Rational& tau_p)
+CutParams params(const Rational& delta, const Rational& tau, const Rational& max_tol)
 {
-    return {delta, tau, max_tol, tau_p};
+    return {delta, tau, max_tol};
 }
 } // namespace
 
@@ -78,7 +77,7 @@ TEST_CASE("grow-exact-tetrahedron-of-the-input", "[grow_exact]")
 
     // From below the tetrahedron to a point above its slanted face, through the inside: the
     // distance to its faces reaches 2 there, f stays below delta + max_tol = 3/2.
-    const CutParams p = params(Q(1), Q(1, 4), Q(1, 2), Q(1, 8));
+    const CutParams p = params(Q(1), Q(1, 4), Q(1, 2));
     const Vector3r a = P3(Q(2), Q(2), Q(-1)), b = P3(Q(2), Q(2), Q(7));
     CHECK(I.sq_dist(a) == Q(1));
     CHECK(I.sq_dist(b) == Q(1, 3));
@@ -97,7 +96,7 @@ TEST_CASE("grow-exact-tetrahedron-of-the-input", "[grow_exact]")
 
 TEST_CASE("grow-exact-side-and-order", "[grow_exact]")
 {
-    const auto p = params(Q(2), Q(1, 4), Q(1), Q(1, 8));
+    const auto p = params(Q(2), Q(1, 4), Q(1));
     CHECK(side(Q(49, 16), p) == Side::OnLevelSet); // f = 7/4 = delta - tau
     CHECK(side(Q(49, 16) - Q(1, 1000000), p) == Side::Inside);
     CHECK(side(Q(81, 16), p) == Side::OnLevelSet); // f = 9/4 = delta + tau
@@ -119,7 +118,7 @@ TEST_CASE("grow-exact-side-and-order", "[grow_exact]")
 TEST_CASE("grow-exact-root-on-edge", "[grow_exact]")
 {
     const InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
-    const auto p = params(Q(2), Q(1, 4), Q(1), Q(1, 8));
+    const auto p = params(Q(2), Q(1, 4), Q(1));
     const Vector3r a = P3(Q(1), Q(0)), b = P3(Q(3), Q(0));
     const auto cut = root_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p);
     REQUIRE(cut);
@@ -139,16 +138,16 @@ TEST_CASE("grow-exact-rise-on-edge", "[grow_exact]")
     // I = {(0,0), (4,0)}, the edge (0,1)-(4,1): max f = sqrt 5 at (2,1).
     const InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0)), P2(Q(4), Q(0))}, {{0}, {1}});
     const Vector3r a = P3(Q(0), Q(1)), b = P3(Q(4), Q(1));
-    const auto p2 = params(Q(1), Q(1, 4), Q(1), Q(1, 8)); // bound 2
+    const auto p2 = params(Q(1), Q(1, 4), Q(1)); // bound 2
     const auto cut = rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p2);
     REQUIRE(cut);
     CHECK(same(cut->point, P3(Q(2), Q(1))));
     CHECK(edge_reaches(I, a, b, Q(2)).has_value());
-    const auto p94 = params(Q(1), Q(1, 4), Q(5, 4), Q(1, 8)); // bound 9/4 > sqrt 5
+    const auto p94 = params(Q(1), Q(1, 4), Q(5, 4)); // bound 9/4 > sqrt 5
     CHECK(!rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p94));
     CHECK_FALSE(edge_reaches(I, a, b, Q(9, 4)).has_value());
     // A beyond end: the rule does not apply.
-    const auto pb = params(Q(1, 2), Q(1, 4), Q(3, 2), Q(1, 8));
+    const auto pb = params(Q(1, 2), Q(1, 4), Q(3, 2));
     CHECK(!rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), pb));
 }
 
@@ -162,7 +161,7 @@ TEST_CASE("grow-exact-rise-on-edge-irrational", "[grow_exact]")
     const Vector3r a = P3(Q(0), Q(1)), b = P3(Q(4), Q(3));
     CHECK(edge_reaches(I, a, b, Q(12, 5)).has_value());
     CHECK_FALSE(edge_reaches(I, a, b, Q(5, 2)).has_value());
-    const auto p = params(Q(2), Q(1, 4), Q(2, 5), Q(1, 8)); // bound 12/5
+    const auto p = params(Q(2), Q(1, 4), Q(2, 5)); // bound 12/5
     const auto cut = rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p);
     REQUIRE(cut);
     CHECK(I.sq_dist(cut->point) >= Q(144, 25));
@@ -175,7 +174,7 @@ TEST_CASE("grow-exact-dip-on-edge", "[grow_exact]")
     // I = {(0,0)}, the edge (-3,1)-(3,1): ends at f = sqrt 10, on the level set; min f = 1 at
     // (0,1).
     const InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
-    const auto p = params(Q(3), Q(1, 2), Q(1), Q(1, 4));
+    const auto p = params(Q(3), Q(1, 2), Q(1));
     const Vector3r a = P3(Q(-3), Q(1)), b = P3(Q(3), Q(1));
     const auto cut = dip_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p);
     REQUIRE(cut);
@@ -205,7 +204,7 @@ TEST_CASE("grow-exact-edge-bounds-agree-with-the-tests", "[grow_exact]")
             for (int z = 0; z <= 2; z += 2) g.push_back(P3(Q(x), Q(2 * y + 1, 2), Q(z)));
     size_t rises = 0, dips = 0, rise_settled = 0, dip_settled = 0;
     for (const Rational& max_tol : {Q(5, 8), Q(3, 4), Q(1)}) {
-        const auto p = params(Q(2), Q(1, 2), max_tol, Q(1, 16));
+        const auto p = params(Q(2), Q(1, 2), max_tol);
         for (size_t i = 0; i < g.size(); ++i) {
             for (size_t j = i + 1; j < g.size(); ++j) {
                 const Rational fa = I.sq_dist(g[i]), fb = I.sq_dist(g[j]);
@@ -248,7 +247,7 @@ TEST_CASE("grow-exact-rule-that-cannot-cut-throws", "[grow_exact]")
     // f^2 passed for the ends says inside and beyond, but f < delta on the whole edge: the root
     // rule applies by the ends and finds no point; it throws rather than cut elsewhere.
     const InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
-    const auto p = params(Q(10), Q(1, 4), Q(1), Q(1, 8));
+    const auto p = params(Q(10), Q(1, 4), Q(1));
     CHECK_THROWS_AS(
         root_on_edge(I, P3(Q(1), Q(0)), P3(Q(2), Q(0)), Q(1), Q(400), p),
         std::runtime_error);
@@ -267,15 +266,15 @@ TEST_CASE("grow-exact-rise-on-triangle-circumcenter", "[grow_exact]")
              {Q(12, 5), true},
              {Q(5, 2), true},
              {Q(51, 20), false}}) {
-        const auto p = params(Q(2), Q(1, 4), bound - Q(2), Q(1, 20));
+        const auto p = params(Q(2), Q(1, 4), bound - Q(2));
         const auto r = rise_on_triangle(I, V[0], V[1], V[2], Q(0), Q(0), Q(0), p);
         CHECK(r.has_value() == applies);
         if (!r) continue;
-        CHECK(f_ge(I.sq_dist(*r), bound - p.tau_p));
+        CHECK(f_ge(I.sq_dist(*r), Q(5, 2) - Q(1, 20))); // the farthest point, up to tau / 5
         CHECK((*r)[2] == Q(0));
     }
     // A bound the edges reach: the rule applies to an edge, and T is not tested.
-    const auto pe = params(Q(2), Q(1, 4), Q(1, 5), Q(1, 20)); // bound 11/5 < sqrt 5
+    const auto pe = params(Q(2), Q(1, 4), Q(1, 5)); // bound 11/5 < sqrt 5
     CHECK(rise_on_edge(I, V[1], V[2], Q(0), Q(0), pe).has_value());
 }
 
@@ -290,12 +289,12 @@ TEST_CASE("grow-exact-rise-on-triangle-no-rational-point", "[grow_exact]")
         P3(Q(59, 45), Q(88, 45), Q(8, 9))};
     const InputComplex I(V, {{0, 1}, {2, 3}, {4}});
     const Vector3r u = P3(Q(1), Q(3, 2)), v = P3(Q(3, 2), Q(3, 2)), w = P3(Q(5, 4), Q(2));
-    const auto p = params(Q(9, 10), Q(1, 20), Q(1, 10), Q(1, 40));
+    const auto p = params(Q(9, 10), Q(1, 20), Q(1, 10));
     const auto r = rise_on_triangle(I, u, v, w, I.sq_dist(u), I.sq_dist(v), I.sq_dist(w), p);
     REQUIRE(r);
-    CHECK(f_ge(I.sq_dist(*r), Q(1) - p.tau_p));
+    CHECK(f_ge(I.sq_dist(*r), Q(1) - Q(1, 200)));
     CHECK(!f_ge(I.sq_dist(*r), Q(1))); // T has no rational point with f >= 1
-    CHECK(!triangle_reaches(I, u, v, w, Q(1001, 1000), Q(1, 1000)));
+    CHECK(!triangle_reaches(I, u, v, w, Q(1001, 1000)));
 }
 
 TEST_CASE("grow-exact-rise-on-triangle-strip", "[grow_exact]")
@@ -310,10 +309,13 @@ TEST_CASE("grow-exact-rise-on-triangle-strip", "[grow_exact]")
         P3(Q(2), Q(3, 2))};
     const InputComplex I(V, {{0, 1}, {2}, {3}, {4}});
     const Vector3r a = P3(Q(-1), Q(1)), b = P3(Q(1), Q(1)), c = P3(Q(0), Q(2));
-    const auto pt = triangle_reaches(I, a, b, c, Q(8, 5), Q(1, 100));
+    CHECK(triangle_reaches(I, a, b, c, Q(8, 5)));
+    CHECK(!triangle_reaches(I, a, b, c, Q(17, 10)));
+    // Cut at the farthest point, not at the first one past the bound.
+    const auto p = params(Q(3, 2), Q(1, 20), Q(1, 10));
+    const auto pt = rise_on_triangle(I, a, b, c, I.sq_dist(a), I.sq_dist(b), I.sq_dist(c), p);
     REQUIRE(pt);
-    CHECK(f_ge(I.sq_dist(*pt), Q(8, 5) - Q(1, 100)));
-    CHECK(!triangle_reaches(I, a, b, c, Q(17, 10), Q(1, 100)));
+    CHECK(f_ge(I.sq_dist(*pt), Q(167, 100)));
 }
 
 TEST_CASE("grow-exact-rise-on-triangle-four-points", "[grow_exact]")
@@ -332,10 +334,8 @@ TEST_CASE("grow-exact-rise-on-triangle-four-points", "[grow_exact]")
     const InputComplex I(V, {{0, 1}, {2, 3}, {4}});
     const Vector3r a = P3(Q(68, 100), Q(68, 100)), b = P3(Q(108, 100), Q(68, 100)),
                    c = P3(Q(68, 100), Q(108, 100));
-    const auto pt = triangle_reaches(I, a, b, c, Q(26, 25), Q(1, 100));
-    REQUIRE(pt);
-    CHECK(f_ge(I.sq_dist(*pt), Q(26, 25) - Q(1, 100)));
-    CHECK(!triangle_reaches(I, a, b, c, Q(53, 50), Q(1, 100)));
+    CHECK(triangle_reaches(I, a, b, c, Q(26, 25)));
+    CHECK(!triangle_reaches(I, a, b, c, Q(53, 50)));
 }
 
 TEST_CASE("grow-exact-dip-on-triangle", "[grow_exact]")
@@ -345,11 +345,11 @@ TEST_CASE("grow-exact-dip-on-triangle", "[grow_exact]")
     const Vector3r a = P3(Q(0), Q(0)), b = P3(Q(3), Q(0)), c = P3(Q(0), Q(3));
     // Vertices: f^2 = 3, 6, 6; with delta = 2, tau = 1/2 they are not inside; the edges' smallest
     // f is sqrt 2 (at (1,0,0) and (0,1,0)) and sqrt(3/2) on the edge x + y = 3.
-    const auto p = params(Q(2), Q(1, 2), Q(4, 5), Q(1, 4)); // bound 6/5: T only
+    const auto p = params(Q(2), Q(1, 2), Q(4, 5)); // bound 6/5: T only
     const auto r = dip_on_triangle(I, a, b, c, I.sq_dist(a), I.sq_dist(b), I.sq_dist(c), p);
     REQUIRE(r);
     CHECK(same(*r, P3(Q(1), Q(1))));
-    const auto pe = params(Q(2), Q(1, 2), Q(1, 2), Q(1, 4)); // bound 3/2 >= sqrt 2: an edge
+    const auto pe = params(Q(2), Q(1, 2), Q(1, 2)); // bound 3/2 >= sqrt 2: an edge
     CHECK(dip_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), pe).has_value());
 }
 
@@ -390,7 +390,7 @@ TEST_CASE("grow-exact-triangle-rules-agree-with-samples", "[grow_exact]")
     size_t rises = 0, dips = 0;
     const int n = 6;
     for (const Rational& max_tol : {Q(2, 5), Q(5, 8), Q(1)}) {
-        const auto p = params(Q(2), Q(1, 4), max_tol, Q(1, 16));
+        const auto p = params(Q(2), Q(1, 4), max_tol);
         for (size_t i = 0; i < g.size(); ++i) {
             for (size_t j = i + 1; j < g.size(); ++j) {
                 for (size_t k = j + 1; k < g.size(); ++k) {
@@ -420,7 +420,7 @@ TEST_CASE("grow-exact-triangle-rules-agree-with-samples", "[grow_exact]")
                         const auto r =
                             rise_on_triangle(I, t[0], t[1], t[2], f2[0], f2[1], f2[2], p);
                         if (high) CHECK(r.has_value());
-                        if (r) CHECK(f_ge(I.sq_dist(*r), p.delta + p.max_tol - p.tau_p));
+                        if (r) CHECK(f_ge(I.sq_dist(*r), p.delta + p.max_tol - p.tau / Q(10)));
                         rises += r.has_value();
                     }
                     if (!inside && !dip_e) {
@@ -444,7 +444,7 @@ TEST_CASE("grow-exact-triangle-rules-agree-with-samples", "[grow_exact]")
 // I_0 is the point 0, delta = 2, tau = 1/8; W is the segment x = 3/2 or x = 0, l = 1/2.
 TEST_CASE("grow-exact-forbidden-set", "[grow_exact]")
 {
-    const CutParams p = params(Q(2), Q(1, 8), Q(1), Q(1, 16));
+    const CutParams p = params(Q(2), Q(1, 8), Q(1));
     const std::vector<Vector2r> at{
         P2(Q(3, 2), Q(-9)),
         P2(Q(3, 2), Q(9)),
@@ -484,7 +484,7 @@ TEST_CASE("grow-exact-forbidden-set", "[grow_exact]")
 
     // max_tol < l: a triangle whose middle is nearer to a vertex of W than l - max_tol, its edges
     // not.
-    const CutParams fine = params(Q(2), Q(1, 8), Q(1, 4), Q(1, 16));
+    const CutParams fine = params(Q(2), Q(1, 8), Q(1, 4));
     const std::vector<Vector3r> w3{P3(Q(0), Q(0), Q(1, 16)), P3(Q(0), Q(0), Q(9))};
     InputComplex K(std::vector<Vector3r>{P3(Q(0), Q(0), Q(-1))}, {{0}});
     K.add_forbidden(
@@ -496,7 +496,7 @@ TEST_CASE("grow-exact-forbidden-set", "[grow_exact]")
     const Vector3r u = P3(Q(-1), Q(-1, 2)), v = P3(Q(1), Q(-1, 2)), w = P3(Q(0), Q(1));
     const auto c = rise_on_triangle(K, u, v, w, K.sq_dist(u), K.sq_dist(v), K.sq_dist(w), fine);
     REQUIRE(c.has_value());
-    CHECK(f_ge(K.sq_dist(*c), fine.delta + fine.max_tol - fine.tau_p));
+    CHECK(f_ge(K.sq_dist(*c), fine.delta + fine.max_tol - fine.tau / Q(10)));
 
     // In contact with I_0 at the point 0: the gap grows from 0 there to l at distance l.
     InputComplex J(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});

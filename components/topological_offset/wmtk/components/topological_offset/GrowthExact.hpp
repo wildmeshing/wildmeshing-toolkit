@@ -23,18 +23,18 @@
  * asked first; they settle only what is sure, so they change the cost of a test and not its answer.
  *
  * In doubles, not exact: the part of f that the forbidden set adds and every search for a cut that
- * needs it (InputComplex::add_forbidden()), and farthest_on_edge().
+ * needs it (InputComplex::add_forbidden()), farthest_on_edge(), and where a triangle is cut by the
+ * rise rule.
  */
 namespace wmtk::components::topological_offset::grow_exact {
 
-/// The constants of the cut rules: delta > 0, tau, max_tol > tau and 0 < tau_p < max_tol - tau. Not
-/// checked here; the setup checks them.
+/// The constants of the cut rules: delta > 0, tau and max_tol > tau. Not checked here; the setup
+/// checks them.
 struct CutParams
 {
     Rational delta;
     Rational tau;
     Rational max_tol;
-    Rational tau_p; ///< how far below delta + max_tol f may be at a triangle's rise cut
 };
 
 inline Vector3r lift(const Vector2r& p)
@@ -306,7 +306,9 @@ std::pair<double, double> farthest_on_edge(const F& f, const double lip, const d
 }
 
 /// The rise and the dip rule on a triangle, d = 3: the point where it cuts. The caller has tested the
-/// edges and asks only if the rule applies to none, so the point is in the open triangle.
+/// edges and asks only if the rule applies to none, so the point is in the open triangle. The rise
+/// is cut at the farthest point from I, up to a fifth of tau or of max_tol - tau, the smaller one,
+/// so the point is beyond.
 std::optional<Vector3r> rise_on_triangle(
     const InputComplex& I,
     const Vector3r& a,
@@ -327,23 +329,20 @@ std::optional<Vector3r> dip_on_triangle(
     const CutParams& p);
 
 /**
- * A rational point of the open triangle (a, b, c) with f >= bound - tau_p if f >= bound somewhere
- * on it, and nothing if not. f < bound on the edges, which the caller has tested, and bound > 0; W
- * is left out.
+ * Whether f >= bound somewhere on the triangle (a, b, c). f < bound on the edges, which the caller
+ * has tested, and bound > 0; W is left out.
  *
  * If f reaches bound, it does so at a point where the squared distances to the hulls of two faces
  * both equal bound^2. In coordinates (X, Y) = (x - k y, y) of the plane these points are the real
  * roots X of a polynomial of degree at most 4, with Y a rational function of X. Every test at such
- * a point is the sign of a polynomial at a real root. The rational point is found near it, by
- * halving the interval that holds the root.
+ * a point is the sign of a polynomial at a real root.
  */
-std::optional<Vector3r> triangle_reaches(
+bool triangle_reaches(
     const InputComplex& I,
     const Vector3r& a,
     const Vector3r& b,
     const Vector3r& c,
-    const Rational& bound,
-    const Rational& tau_p);
+    const Rational& bound);
 
 /// The sign of size - l. The size of a d-simplex is 2 d |sigma| over the sum of the (d-1)-volumes of
 /// its facets, |sigma| its volume.

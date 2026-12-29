@@ -34,7 +34,7 @@ Growth3d::Growth3d(TopoOffsetTetMesh& mesh)
     , m_tau(mesh.m_offset_params.t_ops_grow_tau)
     , m_l(mesh.m_offset_params.t_ops_growth_termination_len)
     , m_l_exact(m_l)
-    , m_cp{Rational(m_delta), Rational(m_tau), Rational(mesh.m_offset_params.t_ops_grow_max_tol), Rational(mesh.m_offset_params.t_ops_grow_tau_prime)}
+    , m_cp{Rational(m_delta), Rational(m_tau), Rational(mesh.m_offset_params.t_ops_grow_max_tol)}
     , m_I0(input_complex())
     , m_group(entry_groups(mesh.m_offset_params.offsets.size(), mesh.m_shared_vertex_entries))
     , m_self_touch(may_touch_itself(mesh.m_offset_params))

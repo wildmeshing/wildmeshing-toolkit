@@ -348,7 +348,7 @@ private:
     const double m_tau; // the tolerance on f at a vertex
     const double m_l; // the smallest target length
     const Rational m_l_exact;
-    const grow_exact::CutParams m_cp; // delta, tau, max_tol and tau', exact
+    const grow_exact::CutParams m_cp; // delta, tau and max_tol, exact
 
     // ---- f
 

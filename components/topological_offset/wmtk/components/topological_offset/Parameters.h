@@ -133,11 +133,9 @@ struct Parameters : public wmtk::OptimizerParameters
     /// The smallest target length of Growth, absolute, > 0: nothing below it is refined.
     double t_ops_growth_termination_len = 0;
     /// The tolerances of Growth, absolute: tau at the front vertices, max_tol on the front between
-    /// them (<= 0: init() sets 10 tau), tau_prime of the rise cuts of triangles. init() refuses the
-    /// run unless max_tol > tau and 0 < tau_prime < max_tol - tau, decided exactly.
+    /// them (<= 0: init() sets 10 tau). init() refuses the run unless max_tol > tau.
     double t_ops_grow_tau = 0;
     double t_ops_grow_max_tol = -1;
-    double t_ops_grow_tau_prime = 0;
     // Whether Growth remeshes after each of its rounds (see the spec).
     bool remeshing_during_optim = true;
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
@@ -450,7 +448,6 @@ struct Parameters : public wmtk::OptimizerParameters
         t_ops_growth_termination_len = json_params["EXPERIMENTAL_t_ops_growth_termination_len"];
         t_ops_grow_tau = json_params["EXPERIMENTAL_t_ops_grow_tau"];
         t_ops_grow_max_tol = json_params["EXPERIMENTAL_t_ops_grow_max_tol"];
-        t_ops_grow_tau_prime = json_params["EXPERIMENTAL_t_ops_grow_tau_prime"];
         remeshing_during_optim = json_params["remeshing_during_optim"];
         if (!remeshing_during_optim && !t_ops_grow)
             log_and_throw_error("remeshing_during_optim false needs EXPERIMENTAL_t_ops_grow");
@@ -670,15 +667,14 @@ struct Parameters : public wmtk::OptimizerParameters
             if (t_ops_grow_max_tol <= 0) t_ops_grow_max_tol = 10 * t_ops_grow_tau;
             const double held =
                 envelope_size * std::max({1.0, order2_envelope_ratio, feature_envelope_ratio});
-            const Rational tau(t_ops_grow_tau), max_tol(t_ops_grow_max_tol),
-                tau_p(t_ops_grow_tau_prime), env(held), l(t_ops_growth_termination_len), zero(0);
-            if (!(tau_p > zero && tau_p < max_tol - tau))
+            const Rational tau(t_ops_grow_tau), max_tol(t_ops_grow_max_tol), env(held),
+                l(t_ops_growth_termination_len), zero(0);
+            if (!(max_tol > tau))
                 log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: needs max_tol > tau and 0 < tau' < max_tol - tau "
-                    "(EXPERIMENTAL_t_ops_grow_tau {}, _max_tol {}, _tau_prime {})",
+                    "EXPERIMENTAL_t_ops_grow: needs max_tol > tau "
+                    "(EXPERIMENTAL_t_ops_grow_tau {}, _max_tol {})",
                     t_ops_grow_tau,
-                    t_ops_grow_max_tol,
-                    t_ops_grow_tau_prime);
+                    t_ops_grow_max_tol);
             if (!(l > zero))
                 log_and_throw_error(
                     "EXPERIMENTAL_t_ops_grow: needs the guard l > 0 "

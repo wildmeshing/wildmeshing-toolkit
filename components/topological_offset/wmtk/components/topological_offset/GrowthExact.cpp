@@ -798,14 +798,15 @@ Rational fraction(const Vector3r& a, const Vector3r& b, const Vector3r& x)
     return (x - a).dot(u) / u.squaredNorm();
 }
 
-/// What search() looks for: a point with f >= c, one with f <= c, or the one with the least f, up to
-/// eps, if that is <= c.
-enum class Find { High, Low, Lowest };
+/// What search() looks for: a point with f >= c, one with f <= c, the one with the least f, up to
+/// eps, if that is <= c, or the one with the largest f, up to eps, if that is >= c.
+enum class Find { High, Low, Lowest, Highest };
 
-/// With a forbidden set: the barycentric coordinates of such a point of the open edge or triangle v,
-/// in doubles. The simplex is halved until the middle of a part is one, or none is on any part by
-/// the bound of lipschitz(), or the parts are smaller than eps: a point missed is less than
-/// lipschitz() eps past c.
+/// The barycentric coordinates of such a point of the open edge or triangle v, in doubles. The
+/// simplex is halved until the middle of a part is one, or none is on any part by the bound of
+/// lipschitz(), or the parts are smaller than eps: a point missed is less than lipschitz() eps past
+/// c. That size alone ends it: nothing else limits the number of parts, which is largest where f
+/// hardly changes on v.
 std::optional<Vector3d> search(
     const InputComplex& I,
     const std::vector<Vector3r>& v,
@@ -815,6 +816,7 @@ std::optional<Vector3d> search(
 {
     std::optional<Vector3d> found;
     const double lip = I.lipschitz();
+    const bool high = what == Find::High || what == Find::Highest;
     const auto p = in_doubles(v);
     std::vector<Corners> parts{kWhole};
     for (size_t k = 0; k < parts.size(); ++k) { // breadth first: the large parts before the small
@@ -826,9 +828,11 @@ std::optional<Vector3d> search(
         const double f = I.value(x);
         if (what == Find::Lowest && f <= c)
             found = m, c = f - eps;
-        else if (what == Find::High ? f >= c : f <= c)
+        else if (what == Find::Highest && f >= c)
+            found = m, c = f + eps;
+        else if (high ? f >= c : f <= c)
             return m;
-        if ((what == Find::High ? f + lip * r < c : f - lip * r > c) || r < eps) continue;
+        if ((high ? f + lip * r < c : f - lip * r > c) || r < eps) continue;
         halve(t, v.size(), parts);
     }
     return found;
@@ -1664,18 +1668,13 @@ common_points(const std::array<Poly, 3>& p1, const std::array<Poly, 3>& p2, cons
 class TriangleTest
 {
 public:
-    TriangleTest(
-        const InputComplex& I,
-        const InputComplex::Face& T,
-        const Rational& bound,
-        const Rational& tau_p)
+    TriangleTest(const InputComplex& I, const InputComplex::Face& T, const Rational& bound)
         : m_I(I)
         , m_T(T)
         , m_bound(bound)
-        , m_tau_p(tau_p)
     {}
-    /// The point of triangle_reaches() if f reaches the bound on the part S.
-    std::optional<Vector3r> on_part(const std::vector<Vector3r>& S);
+    /// Whether f reaches the bound on the part S.
+    bool on_part(const std::vector<Vector3r>& S);
 
 private:
     /// A face of I on the plane of T, z = (1, x, y) the point o + x e[0] + y e[1]; q less bound^2.
@@ -1689,12 +1688,10 @@ private:
     /// Whether P is in the part, lam . z >= 0 for each lam of `part`, and f >= bound there.
     bool
     reached(CommonPoint& P, const std::array<Vector3r, 3>& part, const std::vector<int>& faces);
-    /// A rational point of the open triangle next to P with f >= bound - tau_p.
-    Vector3r point_near(CommonPoint P) const;
 
     const InputComplex& m_I;
     const InputComplex::Face& m_T;
-    const Rational m_bound, m_tau_p;
+    const Rational m_bound;
     std::map<int, PlaneFace> m_planes;
     std::map<std::pair<int, int>, std::vector<CommonPoint>> m_common;
 };
@@ -1741,25 +1738,7 @@ bool TriangleTest::reached(
            });
 }
 
-Vector3r TriangleTest::point_near(CommonPoint P) const
-{
-    for (int it = 0; it < max_halvings; ++it) {
-        const Rational X = (P.X.lo + P.X.hi) / Rational(2), M = eval(P.M, X);
-        if (M.get_sign() != 0) {
-            const Rational y = eval(P.N, X) / M, x = X + P.k * y;
-            if (x.get_sign() > 0 && y.get_sign() > 0 && x + y < Rational(1)) {
-                const Vector3r pt = m_T.o + x * m_T.e[0] + y * m_T.e[1];
-                if (f_ge(m_I.sq_dist(pt), m_bound - m_tau_p)) return pt;
-            }
-        }
-        if (P.X.exact()) break;
-        P.X.halve();
-    }
-    log_and_throw_error(
-        "grow_exact: no rational point with f >= bound - tau_p found on a triangle");
-}
-
-std::optional<Vector3r> TriangleTest::on_part(const std::vector<Vector3r>& S)
+bool TriangleTest::on_part(const std::vector<Vector3r>& S)
 {
     std::array<Vector3r, 3> z, part; // the corners of S, and the lines through two of them
     for (int i = 0; i < 3; ++i) {
@@ -1784,8 +1763,8 @@ std::optional<Vector3r> TriangleTest::on_part(const std::vector<Vector3r>& S)
     for (size_t i = 0; i < curves.size(); ++i)
         for (size_t j = i + 1; j < curves.size(); ++j)
             for (CommonPoint& P : common(curves[i], curves[j]))
-                if (reached(P, part, faces)) return point_near(P);
-    return std::nullopt;
+                if (reached(P, part, faces)) return true;
+    return false;
 }
 
 /// The point of the triangle (a, b, c) with the barycentric coordinates w.
@@ -1803,26 +1782,22 @@ Rational spread(const Vector3r& a, const Vector3r& b, const Vector3r& c)
 
 } // namespace
 
-std::optional<Vector3r> triangle_reaches(
+bool triangle_reaches(
     const InputComplex& I,
     const Vector3r& a,
     const Vector3r& b,
     const Vector3r& c,
-    const Rational& bound,
-    const Rational& tau_p)
+    const Rational& bound)
 {
     const std::vector<Vector3r> pts{a, b, c};
     const double lo = bracket(bound).first;
-    if (I.below_on_parts(pts, lo)) return std::nullopt;
+    if (I.below_on_parts(pts, lo)) return false;
     const auto T = make_face(pts);
-    if (!T) return std::nullopt; // a flat triangle: its edges cover it
-    TriangleTest test(I, *T, bound, tau_p);
-    std::optional<Vector3r> x;
-    on_parts_left(I, pts, lo, 5, [&](const std::vector<Vector3r>& S) {
-        x = test.on_part(S);
-        return x.has_value();
+    if (!T) return false; // a flat triangle: its edges cover it
+    TriangleTest test(I, *T, bound);
+    return on_parts_left(I, pts, lo, 5, [&](const std::vector<Vector3r>& S) {
+        return test.on_part(S);
     });
-    return x;
 }
 
 std::optional<Vector3r> rise_on_triangle(
@@ -1843,13 +1818,18 @@ std::optional<Vector3r> rise_on_triangle(
     if (I.has_forbidden() && I.lipschitz() == 1 &&
         up(sqrt_ub(top) + sqrt_ub(spread(a, b, c))) < bracket(bound).first)
         return std::nullopt;
+    const std::vector<Vector3r> T{a, b, c};
     // W's part can be that large only at a distance >= 0 from W: where max_tol < l.
-    if (I.has_forbidden() && I.reach_of_forbidden(bound.to_double()) > 0) {
-        const double eps = .1 * p.tau.to_double();
-        if (const auto w = search(I, {a, b, c}, bound.to_double(), eps, Find::High))
-            return triangle_point(a, b, c, *w);
-    }
-    return triangle_reaches(I, a, b, c, bound, p.tau_p);
+    const bool forbidden =
+        I.has_forbidden() && I.reach_of_forbidden(bound.to_double()) > 0 &&
+        search(I, T, bound.to_double(), .1 * p.tau.to_double(), Find::High).has_value();
+    if (!forbidden && !triangle_reaches(I, a, b, c, bound)) return std::nullopt;
+    // f >= bound at a point x, so f >= bound - near at the middle of a part around x smaller than
+    // near / lipschitz(), at which the search ends.
+    const double near = .1 * std::min(p.tau, p.max_tol - p.tau).to_double();
+    const auto w = search(I, T, bound.to_double() - near, near / I.lipschitz(), Find::Highest);
+    if (!w) log_and_throw_error("grow_exact: no point with f >= bound - near found on a triangle");
+    return triangle_point(a, b, c, *w);
 }
 
 std::optional<Vector3r> dip_on_triangle(
