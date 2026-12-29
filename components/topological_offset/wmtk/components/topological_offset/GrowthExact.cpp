@@ -1119,8 +1119,12 @@ bool on_parts_left(
     });
 }
 
-/// The root cut between the fractions lo, where f < delta, and hi, where f > delta, by halving. At a
-/// midpoint the bounds of f in doubles are read first, f^2 if they do not decide.
+/// The root cut between the fractions lo, where f < delta, and hi, where f > delta, by halving until
+/// the bounds of f in doubles do not tell f from delta: |f - delta| is then at most their error,
+/// about 3e-14 times the largest coordinate. f^2 is read only there; if the point is not on the
+/// level set, it decides and the halving goes on. A point anywhere on the level set does not do:
+/// two such cuts closer than tau make front simplices that stand upright. On a piece of the
+/// aeropress model a trial with cuts up to half of tau off made 17 folds, and 4 with these.
 Cut root_between(
     const InputComplex& I,
     const Vector3r& a,
@@ -1129,23 +1133,19 @@ Cut root_between(
     Rational hi,
     const CutParams& p)
 {
-    const auto d = bracket(p.delta), d0 = bracket(p.delta - p.tau_p),
-               d1 = bracket(p.delta + p.tau_p);
+    const auto d = bracket(p.delta);
     for (int it = 0; it < max_halvings; ++it) {
         const Cut x = edge_cut(a, b, (lo + hi) / Rational(2));
         const double fu = I.upper_bound(x.point);
-        // fu < delta - tau_p decides alone
-        const double fl = fu < std::min(d0.second, d.first) ? -kInf : I.lower_bound(x.point, fu);
-        if (fl >= d0.second && fu <= d1.first) return x;
         bool less = fu < d.first;
-        if (!less && !(fl > d.second)) {
+        if (!less && !(I.lower_bound(x.point, fu) > d.second)) {
             const Rational f2 = I.sq_dist(x.point);
-            if (f_ge(f2, p.delta - p.tau_p) && f_le(f2, p.delta + p.tau_p)) return x;
+            if (side(f2, p) == Side::OnLevelSet) return x;
             less = f_lt(f2, p.delta);
         }
         (less ? lo : hi) = x.t;
     }
-    log_and_throw_error("grow_exact: no point with |f - delta| <= tau_p found on an edge");
+    log_and_throw_error("grow_exact: no root of f - delta found on an edge");
 }
 
 } // namespace
@@ -1255,7 +1255,7 @@ std::optional<Cut> root_from_contact(
 {
     CutParams w = p; // W's level set as that of a complex: distance l, tolerance l / 2
     w.delta = Rational(I.m_w_l);
-    if (I.m_w_tau) w.tau = Rational(.5 * I.m_w_l), w.tau_p = std::min(p.tau_p, w.tau / Rational(2));
+    if (I.m_w_tau) w.tau = Rational(.5 * I.m_w_l);
     // Where the search starts, and f^2 there; 0 on W's level set, whose tolerance is not that of f.
     Rational f2(0);
     auto from = root_on_edge(*I.m_w[1], a, b, f2, I.m_w[1]->sq_dist(b), w, true);

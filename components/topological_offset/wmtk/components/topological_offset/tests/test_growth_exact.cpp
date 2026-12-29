@@ -125,6 +125,11 @@ TEST_CASE("grow-exact-root-on-edge", "[grow_exact]")
     REQUIRE(cut);
     CHECK(same(cut->point, P3(Q(2), Q(0))));
     CHECK(cut->t == Q(1, 2));
+    // The middle of the edge, 2.1 from I, is on the level set; the cut is at the root, not there.
+    const Vector3r c = P3(Q(16, 5), Q(0));
+    const auto root = root_on_edge(I, a, c, I.sq_dist(a), I.sq_dist(c), p);
+    REQUIRE(root);
+    CHECK(std::abs(root->point[0].to_double() - 2) < 1e-12);
     // Both ends inside: the rule does not apply.
     CHECK(!root_on_edge(I, a, P3(Q(3, 2), Q(0)), Q(1), Q(9, 4), p));
 }

@@ -234,7 +234,7 @@
     "pointer": "/EXPERIMENTAL_t_ops_grow_tau",
     "type": "float",
     "default": 0,
-    "doc": "With EXPERIMENTAL_t_ops_grow: tau, the tolerance at the front vertices, absolute: a vertex is on the level set if its distance to the input is within tau of target_distance. Needs 0 < tau' < min(tau, max_tol - tau) and envelope_size < target_distance - tau, decided exactly."
+    "doc": "With EXPERIMENTAL_t_ops_grow: tau, the tolerance at the front vertices, absolute: a vertex is on the level set if its distance to the input is within tau of target_distance. Needs envelope_size < target_distance - tau, decided exactly."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_grow_max_tol",
@@ -246,7 +246,7 @@
     "pointer": "/EXPERIMENTAL_t_ops_grow_tau_prime",
     "type": "float",
     "default": 0,
-    "doc": "With EXPERIMENTAL_t_ops_grow: tau', the tolerance of the cuts, absolute: a cut is made within tau' of the point its rule asks for. 0 < tau' < min(tau, max_tol - tau)."
+    "doc": "With EXPERIMENTAL_t_ops_grow: tau', absolute, read in 3D only: a triangle of the front with a point farther than target_distance + max_tol is cut where the distance is at least target_distance + max_tol - tau'. 0 < tau' < max_tol - tau."
   },
   {
     "pointer": "/remeshing_during_optim",

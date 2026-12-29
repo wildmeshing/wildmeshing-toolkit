@@ -27,14 +27,14 @@
  */
 namespace wmtk::components::topological_offset::grow_exact {
 
-/// The constants of the cut rules: delta > 0, tau, max_tol > tau and 0 < tau_p < min(tau, max_tol -
-/// tau). Not checked here; the setup checks them.
+/// The constants of the cut rules: delta > 0, tau, max_tol > tau and 0 < tau_p < max_tol - tau. Not
+/// checked here; the setup checks them.
 struct CutParams
 {
     Rational delta;
     Rational tau;
     Rational max_tol;
-    Rational tau_p; ///< how far from delta f may be at a root cut
+    Rational tau_p; ///< how far below delta + max_tol f may be at a triangle's rise cut
 };
 
 inline Vector3r lift(const Vector2r& p)
@@ -210,7 +210,7 @@ private:
  * The cut rules on an edge (a, b); f2a and f2b are f^2 at its ends. Each returns the cut, or
  * nothing if the rule does not apply.
  *
- * Root: one end is inside and the other beyond; cut where |f - delta| <= tau_p, found by halving.
+ * Root: one end is inside and the other beyond; cut where f = delta up to rounding, by halving.
  * With nearest, no point between the inside end and the cut has f >= delta + tau.
  * Rise: no end is beyond and f >= delta + max_tol at a point; cut at such a point.
  * Dip: no end is inside and f <= delta - max_tol at a point; cut at such a point, the one with the

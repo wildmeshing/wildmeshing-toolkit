@@ -133,8 +133,8 @@ struct Parameters : public wmtk::OptimizerParameters
     /// The smallest target length of Growth, absolute, > 0: nothing below it is refined.
     double t_ops_growth_termination_len = 0;
     /// The tolerances of Growth, absolute: tau at the front vertices, max_tol on the front between
-    /// them (<= 0: init() sets 10 tau), tau_prime of the cuts. init() refuses the run unless max_tol
-    /// > tau and 0 < tau_prime < min(tau, max_tol - tau), decided exactly.
+    /// them (<= 0: init() sets 10 tau), tau_prime of the rise cuts of triangles. init() refuses the
+    /// run unless max_tol > tau and 0 < tau_prime < max_tol - tau, decided exactly.
     double t_ops_grow_tau = 0;
     double t_ops_grow_max_tol = -1;
     double t_ops_grow_tau_prime = 0;
@@ -672,10 +672,10 @@ struct Parameters : public wmtk::OptimizerParameters
                 envelope_size * std::max({1.0, order2_envelope_ratio, feature_envelope_ratio});
             const Rational tau(t_ops_grow_tau), max_tol(t_ops_grow_max_tol),
                 tau_p(t_ops_grow_tau_prime), env(held), l(t_ops_growth_termination_len), zero(0);
-            if (!(tau_p > zero && tau_p < tau && tau_p < max_tol - tau && max_tol > tau))
+            if (!(tau_p > zero && tau_p < max_tol - tau))
                 log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: needs max_tol > tau and 0 < tau' < min(tau, max_tol "
-                    "- tau) (EXPERIMENTAL_t_ops_grow_tau {}, _max_tol {}, _tau_prime {})",
+                    "EXPERIMENTAL_t_ops_grow: needs max_tol > tau and 0 < tau' < max_tol - tau "
+                    "(EXPERIMENTAL_t_ops_grow_tau {}, _max_tol {}, _tau_prime {})",
                     t_ops_grow_tau,
                     t_ops_grow_max_tol,
                     t_ops_grow_tau_prime);
