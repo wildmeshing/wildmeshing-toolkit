@@ -12572,6 +12572,46 @@ TEST_CASE("several-offsets-touch-run-2d", "[offset][2d]")
     CHECK(n_b_outer > 0);
 }
 
+TEST_CASE("growth-gap-cut-due-after-the-cuts-2d", "[offset][2d][growth]")
+{
+    // The region b, the input, touches the forbidden region a in vertex 20. Where the boundary of a
+    // leaves the input, a root cut on it leaves an edge that is forbidden to the offset, which its
+    // whole was not, being past the level set. In round 2 a gap cut was due for that after the
+    // cuts at a vertex, which stopped the run with an error.
+    Eigen::MatrixXd V(21, 2);
+    V << 0, 0, 0, 0.5, 0, 1, 0.5, 0, 0.5, 1, 1, 0, 1, 0.5, 1, 1, 0.805, 0.296, 0.506, 0.202, 0.089,
+        0.922, 0.195, 0.82, 0.219, 0.52, 0.5, 0.728, 0.882, 0.826, 0.255, 0.061, 0.366, 0.099,
+        0.372, 0.401, 0.534, 0.623, 0.297, 0.323, 0.415, 0.336;
+    Eigen::MatrixXi F(32, 3);
+    F << 11, 13, 4, 14, 6, 7, 6, 14, 18, 14, 13, 18, 4, 14, 7, 13, 14, 4, 8, 6, 18, 6, 8, 5, 8, 3,
+        5, 10, 4, 2, 10, 11, 4, 1, 10, 2, 11, 10, 1, 3, 15, 0, 20, 8, 18, 12, 13, 11, 12, 11, 1, 13,
+        12, 18, 16, 3, 9, 16, 15, 3, 20, 16, 9, 12, 19, 17, 19, 20, 17, 16, 19, 15, 19, 16, 20, 19,
+        1, 0, 15, 19, 0, 3, 8, 9, 8, 20, 9, 17, 20, 18, 12, 17, 18, 19, 12, 1;
+    DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(32, 3);
+    for (int f = 0; f < 32; ++f) tags(f, f < 27 ? 0 : f < 29 ? 1 : 2) = 1;
+    MeshData m = io::geometry_data(V, F, CellType::Triangle);
+    m.cells.at(CellType::Triangle).attributes["tags"] = {
+        tags,
+        std::vector<std::string>{"ambient", "b", "a"}};
+    const nlohmann::json offset = {
+        {"selection", "b"},
+        {"output_tags", {"new"}},
+        {"target_distance", 0.06}};
+    const MeshData out = grow_offsets(
+        m,
+        nlohmann::json::array({offset}),
+        {{"EXPERIMENTAL_t_ops_grow_tau", 6e-5},
+         {"EXPERIMENTAL_t_ops_grow_max_tol", 2.4e-4},
+         {"EXPERIMENTAL_t_ops_allow_contact",
+          {{"new", "region a", "forbid"},
+           {"new", "curve a | ambient", "forbid"},
+           {"new", "point at a, ambient", "forbid"},
+           {"new", "point at a, ambient, outside", "forbid"}}},
+         {"length_rel", 0.05},
+         {"max_rounds", 3}});
+    CHECK(!result_faces_tagged_2d(out, "new").empty());
+}
+
 TEST_CASE("several-offsets-optimize-run-2d", "[offset][2d]" + release_only)
 {
     // The 2D twin of several-offsets-optimize, through the driver: several entries run the

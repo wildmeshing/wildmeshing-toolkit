@@ -382,11 +382,11 @@ bool Growth2d::gap_cut(const size_t s)
 
 bool Growth2d::operate(const size_t s)
 {
-    // A new simplex takes the permission of the one it lies in, so the cuts keep the pre-condition.
-    if (cut_star(s) && gap_cut_due(s).n > 0)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: the cuts at vertex {} broke the pre-condition",
-            s);
+    // A new simplex takes the permission of the one it lies in. But a forbidden edge with a beyond
+    // end does not count (permission_counts()), and the part of it that its root cut leaves on this
+    // side of the level set does, so a gap cut can be due now. Then s claims nothing yet:
+    // after_operation() queues it again, and it is taken for the gap cut.
+    if (cut_star(s) && gap_cut_due(s).n > 0) return false;
     const bool claim = !beyond(s);
     std::vector<size_t> T;
     for (const size_t f : fids_at(s)) {
