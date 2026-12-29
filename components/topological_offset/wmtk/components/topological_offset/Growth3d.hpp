@@ -28,7 +28,7 @@ namespace wmtk::components::topological_offset {
 /// if f > delta + tau, inside it if f < delta - tau. The front: the boundary of O; a front vertex
 /// has a tet off O at it or lies on the boundary of the domain, whose outside is forbidden. l: the
 /// smallest target length that the front asks for; the engine's stall refinement at a bad tet
-/// (exit_test()) can go below it, to 0.001 of the target length (stuck_refine_floor()).
+/// (stall_test()) can go below it, to 0.001 of the target length (stuck_refine_floor()).
 ///
 /// A round of run():
 /// 1. grow(). A round starts from I until a pass from I is kept: the start cuts give the mesh
@@ -248,10 +248,23 @@ private:
     /// coarse mesh this can hold for a vertex that could reach it, where the far side of the gap has
     /// no vertex yet.
     bool unreachable(size_t v);
-    /// Whether no tet is above stop_energy (asked with remeshing_during_optim only) and no gap cut is
-    /// due at a vertex off the level set. Where the energy has stalled it also refines the sizing, as
-    /// the engine does.
+    /// The largest AMIPS energy of a tet; reads all of them again.
+    double worst_energy();
+    /// Whether no tet is above stop_energy (asked with remeshing_during_optim only) and no gap cut
+    /// is due at a vertex off the level set. Makes the stall test too, see stall_test_remeshed().
     bool exit_test();
+    /// The largest energy above stop_energy when it was last read, and the readings that the
+    /// refinement still waits.
+    struct Stall
+    {
+        double worst = 0.;
+        int cooldown = 0;
+    };
+    /// The engine's stall refinement: a finer sizing around the worst tets if the largest energy,
+    /// `worst` now, has stalled since the last reading in s.
+    void stall_test(Stall& s, double worst);
+    /// The stall test after a remeshing with all passes.
+    void stall_test_remeshed();
     /// Counts the front in m_front. The tets at each place where it is off and can still improve:
     /// at a simplex past max_tol, or at a vertex off the level set that can reach it or has a gap
     /// cut due.
@@ -534,8 +547,10 @@ private:
     bool m_stopped = false;
     size_t m_oriented_from = 0; // positively_oriented() reads the vertices from here on
     FrontCounts m_front; // places_off()'s
-    double m_stall_worst = 0.; // the worst AMIPS when it was last above stop_energy
-    int m_stall_cooldown = 0; // the rounds the stall refinement still waits
+    Stall m_stall_remeshed; // of the mesh that the remeshing leaves
+    Stall m_stall_grown; // of the mesh that Growth leaves
+    /// The last remeshing with all passes left no tet above stop_energy.
+    bool m_remeshed_good = false;
     bool m_coarsened = false; // remesh() has made its opening collapses
 
     // ---- the pass from I

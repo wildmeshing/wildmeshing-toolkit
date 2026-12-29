@@ -214,6 +214,7 @@ void Growth2d::run()
         if (!m_stopped && !log.done && remeshes) {
             timer.start();
             remesh();
+            if (m_redo_vs.empty()) stall_test_remeshed();
             log.t_remesh = timer.getElapsedTimeInSec();
             if (params.debug_output)
                 m_mesh.write_debug_frame(fmt::format("r{}_remeshing", m_round));
@@ -797,7 +798,7 @@ bool Growth2d::unreachable(const size_t v)
     return true;
 }
 
-bool Growth2d::exit_test()
+double Growth2d::worst_energy()
 {
     double worst = 0;
     for (const size_t f : all_fids()) {
@@ -805,16 +806,15 @@ bool Growth2d::exit_test()
         q = m_mesh.get_quality(m_mesh.oriented_tri_vids(f));
         worst = std::max(worst, q);
     }
+    return worst;
+}
+
+bool Growth2d::exit_test()
+{
+    const double worst = worst_energy();
     // Without the remeshing no triangle gets a better shape, so none is asked for.
     if (m_mesh.m_offset_params.remeshing_during_optim && worst > m_mesh.m_params.stop_energy) {
-        // the engine's stall refinement: a finer sizing around the worst triangles
-        if (m_stall_cooldown > 0) {
-            --m_stall_cooldown;
-        } else if (m_stall_worst > 0. && m_mesh.optimization_stalled(m_stall_worst, worst)) {
-            m_mesh.refine_sizing_around_worst(worst);
-            m_stall_cooldown = m_mesh.m_params.stuck_refine_cooldown;
-        }
-        m_stall_worst = worst;
+        if (m_remeshed_good) stall_test(m_stall_grown, worst);
         return false;
     }
     const std::vector<size_t> vs = all_vids();
@@ -822,6 +822,27 @@ bool Growth2d::exit_test()
         return on_front(v) && f_at(v).side != grow_exact::Side::OnLevelSet &&
                !fixed_input_vertex(v) && gap_cut_due(v).n > 0;
     });
+}
+
+void Growth2d::stall_test(Stall& s, const double worst)
+{
+    if (s.cooldown > 0) {
+        --s.cooldown;
+    } else if (s.worst > 0. && m_mesh.optimization_stalled(s.worst, worst)) {
+        m_mesh.refine_sizing_around_worst(worst);
+        s.cooldown = m_mesh.m_params.stuck_refine_cooldown;
+    }
+    s.worst = worst;
+}
+
+// As in 3D.
+void Growth2d::stall_test_remeshed()
+{
+    const double worst = worst_energy();
+    m_remeshed_good = worst <= m_mesh.m_params.stop_energy;
+    if (m_remeshed_good) return;
+    m_stall_grown.worst = 0.;
+    stall_test(m_stall_remeshed, worst);
 }
 
 std::vector<std::vector<size_t>> Growth2d::places_off()
