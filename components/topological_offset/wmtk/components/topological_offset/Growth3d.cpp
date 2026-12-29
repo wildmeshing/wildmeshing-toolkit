@@ -252,7 +252,6 @@ void Growth3d::grow()
     m_undone_cuts.clear();
     m_queue1_taken = 0;
     m_taken_too_many = false;
-    m_vertex_cubes.clear();
     m_redo_vs.clear();
     if (m_redo_first) {
         if (m_I0.has_forbidden()) {
@@ -592,6 +591,7 @@ void Growth3d::trial_begin(const std::vector<size_t>& ts, const double distance_
     m_trial.on = true;
     m_trial.distance_off = distance_off;
     m_trial.first_vertex = m_mesh.vert_capacity();
+    m_cut_points.clear();
     m_trial.first_cell = m_mesh.tet_capacity();
     for (const size_t t : ts)
         for (const size_t v : m_mesh.oriented_tet_vids(t)) m_trial.around.insert(v);

@@ -135,16 +135,11 @@ std::vector<std::pair<E2, Rational>> Growth2d::give_up_cuts(const std::vector<si
 }
 
 // As in 3D.
-bool Growth2d::has_near_vertex(const E2& e, const Rational& t)
+bool Growth2d::near_cut(const E2& e, const Rational& t)
 {
-    Vector3d x = Vector3d::Zero();
-    for (size_t v = m_vertex_cubes.size(); v < m_mesh.vert_capacity(); ++v) {
-        x.head<2>() = position(v);
-        m_vertex_cubes.push_back(x);
-    }
     const Vector2d a = position(e[0]);
-    x.head<2>() = a + t.to_double() * (position(e[1]) - a);
-    return m_vertex_cubes.has_near(x, [&](const size_t v) { return is_live(v); });
+    const Vector2d x = a + t.to_double() * (position(e[1]) - a);
+    return m_cut_points.has_near(Vector3d(x[0], x[1], 0));
 }
 
 // In passes: each lists the edges to cut when it starts, and cuts every one still in the mesh. The
@@ -159,25 +154,30 @@ bool Growth2d::cut_star(const size_t s)
             if (!allowed_f(f)) continue;
             for (const E2& e : edges_of(sorted_tri(f))) {
                 const CutRule rule = edge_rule(e, false);
-                if (rule == CutRule::Root ||
-                    (rule == CutRule::Rise && !has_near_vertex(e, cut_at(e))))
+                if (rule == CutRule::Root || (rule == CutRule::Rise && !near_cut(e, cut_at(e))))
                     es.push_back(e);
             }
         }
         std::vector<std::pair<E2, Rational>> between;
         if (give_up) between = give_up_cuts(vs);
-        std::erase_if(between, [&](const auto& x) { return has_near_vertex(x.first, x.second); });
+        std::erase_if(between, [&](const auto& x) { return near_cut(x.first, x.second); });
         if (es.empty() && between.empty()) return cut;
         vector_unique(es);
         for (const E2& e : es) { // a cut of this pass may be near by now
             if (fids_at(e).empty()) continue;
             const bool root = edge_rule(e, false) == CutRule::Root;
-            if (!root && has_near_vertex(e, cut_at(e))) continue;
+            if (!root && near_cut(e, cut_at(e))) continue;
             const size_t m = cut_edge(e);
-            if (root) vs.push_back(m);
+            if (root)
+                vs.push_back(m);
+            else
+                m_cut_points.push_back(Vector3d(position(m)[0], position(m)[1], 0));
         }
-        for (const auto& [e, t] : between)
-            if (!fids_at(e).empty() && !has_near_vertex(e, t)) split_edge(e, t);
+        for (const auto& [e, t] : between) {
+            if (fids_at(e).empty() || near_cut(e, t)) continue;
+            const size_t m = split_edge(e, t);
+            m_cut_points.push_back(Vector3d(position(m)[0], position(m)[1], 0));
+        }
     }
 }
 

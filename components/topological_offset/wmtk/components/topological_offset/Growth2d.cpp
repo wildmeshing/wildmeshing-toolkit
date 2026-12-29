@@ -261,7 +261,6 @@ void Growth2d::grow()
     m_undone_cuts.clear();
     m_queue1_taken = 0;
     m_taken_too_many = false;
-    m_vertex_cubes.clear();
     m_redo_vs.clear();
     if (m_redo_first) {
         if (m_I0.has_forbidden()) {
@@ -531,6 +530,7 @@ void Growth2d::trial_begin(const std::vector<size_t>& fs, const double distance_
     m_trial.on = true;
     m_trial.distance_off = distance_off;
     m_trial.first_vertex = m_mesh.vert_capacity();
+    m_cut_points.clear();
     m_trial.first_cell = m_mesh.tri_capacity();
     for (const size_t f : fs)
         for (const size_t v : m_mesh.oriented_tri_vids(f)) m_trial.around.insert(v);

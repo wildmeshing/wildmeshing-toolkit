@@ -31,8 +31,8 @@ constexpr size_t max_undone_passes = 12;
 /// front simplices past max_tol no more; this only bounds the round.
 constexpr int max_sweeps = 100;
 /// The vertices taken from queue 1 in a round, per vertex of the mesh, those of undone trials too.
-/// A round ends by itself; past this number it takes no more, with a warning, and goes on to the
-/// exit test.
+/// A round ends by itself, but for one open case (Growth3d::cut_star()), where only this number
+/// ends it. Past it a round takes no more, with a warning, and goes on to the exit test.
 constexpr size_t max_taken_per_vertex = 100;
 /// The accuracy, in units of tau, of the farthest point of an edge: small against tau. The point is
 /// read in doubles; it places a rise cut, orders the max_tol cuts, and trial_ok() compares it.
@@ -80,40 +80,24 @@ struct QueueOrder
 };
 using Queue = std::set<Key, QueueOrder>;
 
-/// The vertices 0, ..., size() - 1 of the mesh by the cubes of side l that hold them. Growth moves no
-/// vertex and uses no id twice, so a vertex is added once and passed over when it is gone.
-class VertexCubes
+/// The points of rise and give-up cuts, by the cubes of side l that hold them.
+class CutPoints
 {
 public:
-    explicit VertexCubes(const double l)
+    explicit CutPoints(const double l)
         : m_l(l)
     {}
-    size_t size() const { return m_size; }
-    void clear();
-    void push_back(const Vector3d& p);
-    /// Whether a vertex v with is_live(v) is nearer than l to x, in doubles.
-    template <class IsLive>
-    bool has_near(const Vector3d& x, const IsLive& is_live) const
-    {
-        const Cube c = cube(x);
-        for (int64_t i = c[0] - 1; i <= c[0] + 1; ++i)
-            for (int64_t j = c[1] - 1; j <= c[1] + 1; ++j)
-                for (int64_t k = c[2] - 1; k <= c[2] + 1; ++k) {
-                    const auto it = m_cubes.find(Cube{{i, j, k}});
-                    if (it == m_cubes.end()) continue;
-                    for (const auto& [v, p] : it->second)
-                        if (is_live(v) && (p - x).norm() < m_l) return true;
-                }
-        return false;
-    }
+    void clear() { m_cubes.clear(); }
+    void push_back(const Vector3d& p) { m_cubes[cube(p)].push_back(p); }
+    /// Whether one of them is nearer than l to x, in doubles.
+    bool has_near(const Vector3d& x) const;
 
 private:
     using Cube = std::array<int64_t, 3>;
     Cube cube(const Vector3d& p) const;
 
     double m_l;
-    size_t m_size = 0;
-    std::map<Cube, std::vector<std::pair<size_t, Vector3d>>> m_cubes;
+    std::map<Cube, std::vector<Vector3d>> m_cubes;
 };
 
 /// An edge by its sorted vertices.

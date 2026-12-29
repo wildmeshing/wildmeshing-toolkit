@@ -87,18 +87,21 @@ std::set<std::string> read_forbidden(
     return names[0];
 }
 
-void VertexCubes::clear()
+bool CutPoints::has_near(const Vector3d& x) const
 {
-    m_cubes.clear();
-    m_size = 0;
+    const Cube c = cube(x);
+    for (int64_t i = c[0] - 1; i <= c[0] + 1; ++i)
+        for (int64_t j = c[1] - 1; j <= c[1] + 1; ++j)
+            for (int64_t k = c[2] - 1; k <= c[2] + 1; ++k) {
+                const auto it = m_cubes.find(Cube{{i, j, k}});
+                if (it == m_cubes.end()) continue;
+                for (const Vector3d& p : it->second)
+                    if ((p - x).norm() < m_l) return true;
+            }
+    return false;
 }
 
-void VertexCubes::push_back(const Vector3d& p)
-{
-    m_cubes[cube(p)].emplace_back(m_size++, p);
-}
-
-VertexCubes::Cube VertexCubes::cube(const Vector3d& p) const
+CutPoints::Cube CutPoints::cube(const Vector3d& p) const
 {
     Cube c;
     for (int i = 0; i < 3; ++i) c[size_t(i)] = int64_t(std::floor(p[i] / m_l));

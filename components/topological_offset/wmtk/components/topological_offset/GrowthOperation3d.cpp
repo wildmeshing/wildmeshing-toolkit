@@ -259,27 +259,20 @@ std::vector<std::pair<E2, Rational>> Growth3d::give_up_cuts(const std::vector<si
     return cuts;
 }
 
-bool Growth3d::has_near_vertex(const Vector3d& x)
-{
-    for (size_t v = m_vertex_cubes.size(); v < m_mesh.vert_capacity(); ++v)
-        m_vertex_cubes.push_back(position(v));
-    return m_vertex_cubes.has_near(x, [&](const size_t v) { return is_live(v); });
-}
-
-bool Growth3d::has_near_vertex(const E2& e, const Rational& t)
+bool Growth3d::near_cut(const E2& e, const Rational& t)
 {
     const Vector3d a = position(e[0]);
-    return has_near_vertex(a + t.to_double() * (position(e[1]) - a));
+    return m_cut_points.has_near(a + t.to_double() * (position(e[1]) - a));
 }
 
 bool Growth3d::near_cut(const E2& e)
 {
-    return has_near_vertex(e, cut_at(e));
+    return near_cut(e, cut_at(e));
 }
 
 bool Growth3d::near_cut(const F3& f)
 {
-    return has_near_vertex(to_double(*triangle_cut(f)));
+    return m_cut_points.has_near(to_double(*triangle_cut(f)));
 }
 
 // In passes: each lists the simplices to cut when it starts, edges first, and cuts every one still
@@ -288,14 +281,21 @@ bool Growth3d::near_cut(const F3& f)
 // a cut takes the beyond vertex away from tets that are not at s, and no later operation reads
 // them.
 //
-// The cuts end, here and over the operations of a round. The points of the rise and give-up cuts
-// are at least l from every vertex, so from each other: a bounded region holds finitely many. A
-// root cut puts a vertex on the level set, where no edge needs one, so there are finitely many
-// between two of the others. trial_ok() bounds the first cut of a max_tol trial by the same l.
-// Without it a trial on an input of Thingi10K alternated between rise, give-up and root cuts at two
-// places, each nearer to an old vertex than the last, and did not end. A rise that stays uncut is
-// seen by the exit test, if it is on the front; a vertex nearer than l to it is past the level set
-// by more than max_tol - l.
+// The cuts end, here and over the operations of one pass from I or of one trial. The spacing l
+// covers just that: the points of the rise and give-up cuts made here in one of them are at least l
+// from each other, and a bounded region holds finitely many. A root cut puts a vertex on the level
+// set, where no edge needs one, so there are finitely many between two of the others, wherever they
+// are. The gap cuts end at l, a max_tol trial has one first cut, and cut_at_new_folds() cuts no
+// edge that the trial made. Without the spacing a trial on an input of Thingi10K alternated between
+// rise, give-up and root cuts at two places, each nearer to an old vertex than the last, and did
+// not end. No other vertex counts: with the spacing to every vertex a mouthguard model at 10 tau
+// had not converged when its run was stopped, and with this one it converges. A rise
+// left uncut is seen by the max_tol cuts and the exit test, if it is on the front.
+//
+// The trials of a round are bounded by trial_ok(), but for one open case: a trial is also kept if
+// its vertex, still off the level set, can no longer reach it (unreachable()). If a later trial
+// opens the way again, that vertex gets another one. No proof ends that: only the limit
+// max_taken_per_vertex ends the round then.
 bool Growth3d::cut_star(const size_t s)
 {
     const bool give_up = beyond(s);
@@ -323,7 +323,7 @@ bool Growth3d::cut_star(const size_t s)
         }
         std::vector<std::pair<E2, Rational>> between;
         if (give_up) between = give_up_cuts(vs);
-        std::erase_if(between, [&](const auto& x) { return has_near_vertex(x.first, x.second); });
+        std::erase_if(between, [&](const auto& x) { return near_cut(x.first, x.second); });
         if (es.empty() && fs.empty() && between.empty()) return cut;
         vector_unique(es);
         vector_unique(fs);
@@ -332,12 +332,17 @@ bool Growth3d::cut_star(const size_t s)
             const bool root = edge_rule(e, false) == CutRule::Root;
             if (!root && near_cut(e)) continue;
             const size_t m = cut_edge(e);
-            if (root) vs.push_back(m);
+            if (root)
+                vs.push_back(m);
+            else
+                m_cut_points.push_back(position(m));
         }
         for (const F3& f : fs)
-            if (!tids_at_face(f).empty() && !near_cut(f)) cut_triangle(f);
+            if (!tids_at_face(f).empty() && !near_cut(f))
+                m_cut_points.push_back(position(cut_triangle(f)));
         for (const auto& [e, t] : between)
-            if (!tids_at_edge(e[0], e[1]).empty() && !has_near_vertex(e, t)) split_edge(e, t);
+            if (!tids_at_edge(e[0], e[1]).empty() && !near_cut(e, t))
+                m_cut_points.push_back(position(split_edge(e, t)));
     }
 }
 

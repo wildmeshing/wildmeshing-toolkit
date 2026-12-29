@@ -12641,23 +12641,17 @@ TEST_CASE("several-offsets-as-alone-run-2d", "[offset][2d]")
         result_faces_tagged_2d(construct_offsets_2d(m, nlohmann::json::array({a_at_c})), "a_band"));
 }
 
-TEST_CASE("growth-vertex-cubes", "[offset][growth]")
+TEST_CASE("growth-cut-points", "[offset][growth]")
 {
-    // A vertex nearer than l is found in the cubes around the point's too; one that is gone, as
-    // after an undone trial, is passed over.
-    VertexCubes cubes(1);
-    for (const double x : {-.1, 5.}) cubes.push_back(Vector3d(x, 0, 0));
-    CHECK(cubes.size() == 2);
-    std::set<size_t> gone;
-    const auto is_live = [&](const size_t v) { return gone.count(v) == 0; };
-    CHECK(cubes.has_near(Vector3d(.5, 0, 0), is_live));
-    CHECK(cubes.has_near(Vector3d(-.1, .6, -.6), is_live));
-    CHECK(!cubes.has_near(Vector3d(1.5, 0, 0), is_live));
-    CHECK(!cubes.has_near(Vector3d(4, 0, 0), is_live)); // l away
-    gone.insert(0);
-    CHECK(!cubes.has_near(Vector3d(.5, 0, 0), is_live));
-    cubes.push_back(Vector3d(.5, .5, 0));
-    CHECK(cubes.has_near(Vector3d(.5, 0, 0), is_live));
+    // A point nearer than l is found in the cubes around too.
+    CutPoints points(1);
+    for (const double x : {-.1, 5.}) points.push_back(Vector3d(x, 0, 0));
+    CHECK(points.has_near(Vector3d(.5, 0, 0)));
+    CHECK(points.has_near(Vector3d(-.1, .6, -.6)));
+    CHECK(!points.has_near(Vector3d(1.5, 0, 0)));
+    CHECK(!points.has_near(Vector3d(4, 0, 0))); // l away
+    points.clear();
+    CHECK(!points.has_near(Vector3d(.5, 0, 0)));
 }
 
 TEST_CASE("growth-limit-of-the-cuts-at-a-vertex-2d", "[offset][2d][growth]")
@@ -13015,6 +13009,76 @@ TEST_CASE("growth-give-up-cuts-2d", "[offset][2d][growth]")
     const auto mesh = run_offsets_2d(box_grid_2d({{"a", a}, {"c", c}}), give_up_keys(), false);
     const Box2d o = {{2, 4, 3, 4}};
     check_growth_give_up_cuts<Growth2d>(*mesh, o, Vector3d(-0.25, 0., 0.), Vector3d(0., 0., 0.));
+}
+
+namespace {
+/// The input is the points (-0.8, 0) and (0.8, 0), delta is 1. A triangle has two vertices inside
+/// the level set and w = (0, 0.9) beyond it. The root cuts of its edges at w are at (-0.2, 0.8) and
+/// (0.2, 0.8), and the edge between them runs past the level set by 0.13 at its middle. That is
+/// 0.1 from w, and l is 0.15. In 3D this is the middle plane of the box [-4, 4]^3, joined with the
+/// walls to the middle of the top and of the bottom.
+void check_growth_rise_cut_near_a_vertex(const int dim)
+{
+    Eigen::MatrixXd V = Eigen::MatrixXd::Zero(dim == 2 ? 9 : 19, dim);
+    V.topLeftCorner(9, 2) << -4, -4, 4, -4, 4, 4, -4, 4, -0.8, 0, 0.8, 0, -0.7, 0.55, 0.7, 0.55, 0,
+        0.9;
+    Eigen::MatrixXi F(12, 3);
+    F << 4, 5, 7, 4, 7, 6, 6, 7, 8, 8, 2, 3, 3, 6, 8, 7, 2, 8, 3, 4, 6, 5, 2, 7, 0, 4, 3, 1, 2, 5,
+        0, 1, 5, 0, 5, 4;
+    Eigen::MatrixXi C = F;
+    if (dim == 3) {
+        C.resize(40, 4);
+        for (const int up : {0, 1}) {
+            const int n = 9 + 5 * up, t = 20 * up; // the middle, then the corners
+            V.row(n) << 0, 0, 8 * up - 4;
+            C.block(t, 0, 12, 4) << F, Eigen::VectorXi::Constant(12, n);
+            for (int i = 0; i < 4; ++i) {
+                const int j = (i + 1) % 4;
+                V.row(n + 1 + i) << V(i, 0), V(i, 1), 8 * up - 4;
+                C.row(t + 12 + i) << j, i, n + 1 + j, n;
+                C.row(t + 16 + i) << i, n + 1 + i, n + 1 + j, n;
+            }
+        }
+        C.topRows(20).col(0).swap(C.topRows(20).col(1)); // below the plane the other way round
+    }
+    const CellType cell = dim == 2 ? CellType::Triangle : CellType::Tetrahedron;
+    MeshData m = io::geometry_data(V, C, cell);
+    const DataMatrix<uint8_t> all = DataMatrix<uint8_t>::Ones(C.rows(), 1);
+    m.cells.at(cell).attributes["tags"] = {all, std::vector<std::string>{"ambient"}};
+    auto& points = m.cells[CellType::Point];
+    points.connectivity.resize(2, 1);
+    points.connectivity << 4, 5;
+    points.attributes["tags"] = {
+        DataMatrix<uint8_t>(all.topRows(2)),
+        std::vector<std::string>{"a"}};
+    const nlohmann::json offset = {
+        {"selection", "a"},
+        {"output_tags", {"new"}},
+        {"target_distance", 1}};
+    const MeshData out = grow_offsets(
+        m,
+        nlohmann::json::array({offset}),
+        {{"EXPERIMENTAL_t_ops_grow_max_tol", 0.1},
+         {"EXPERIMENTAL_t_ops_growth_termination_len", 0.15},
+         {"EXPERIMENTAL_t_ops_allow_contact",
+          nlohmann::json::array({nlohmann::json::array({"new", "new"})})},
+         {"remeshing_during_optim", false},
+         {"max_rounds", 1}});
+    CHECK(vertex_between(out, Vector3d(-0.2, 0.8, 0), Vector3d(0.2, 0.8, 0)));
+}
+} // namespace
+
+TEST_CASE("growth-rise-cut-near-a-vertex", "[offset][3d][growth]")
+{
+    // A rise cut is left out only near an earlier rise or give-up cut of the same pass or trial,
+    // not near a vertex that the mesh had before.
+    check_growth_rise_cut_near_a_vertex(3);
+}
+
+TEST_CASE("growth-rise-cut-near-a-vertex-2d", "[offset][2d][growth]")
+{
+    // The 2D twin of growth-rise-cut-near-a-vertex.
+    check_growth_rise_cut_near_a_vertex(2);
 }
 
 namespace {

@@ -439,15 +439,14 @@ private:
     /// The edges of the tets of O at the vertices vs, those of I left out, that run beyond the level
     /// set by more than tau from an inside vertex to one that is not beyond, and where to cut them.
     std::vector<std::pair<E2, Rational>> give_up_cuts(const std::vector<size_t>& vs);
-    /// Whether a vertex is nearer than l to x, or to the point of edge e at the fraction t.
-    bool has_near_vertex(const Vector3d& x);
-    bool has_near_vertex(const E2& e, const Rational& t);
-    /// Whether a vertex is nearer than l to where cut_edge() cuts e, or cut_triangle() f.
+    /// Whether one of m_cut_points is nearer than l to the point of edge e at the fraction t, or to
+    /// where cut_edge() cuts e, or cut_triangle() f.
+    bool near_cut(const E2& e, const Rational& t);
     bool near_cut(const E2& e);
     bool near_cut(const F3& f);
     /// Cuts the edges and triangles of the allowed tets at s by the root and rise rules and, if s is
-    /// beyond, those of give_up_cuts(), until none applies; whether it cut any. Only a root cut is
-    /// made nearer than l to a vertex.
+    /// beyond, those of give_up_cuts(), until none applies; whether it cut any. No rise or give-up
+    /// cut is made nearer than l to an earlier one of the same pass from I or trial.
     bool cut_star(size_t s);
 
     /// The start cuts, before a pass from I; they stay if it is undone. An edge with a point beyond
@@ -603,7 +602,6 @@ private:
     Queue m_queue3; // those still off the level set after their operation, taken last
     size_t m_queue1_taken = 0; // taken from queue 1 in the round
     bool m_taken_too_many = false; // more than max_taken_per_vertex: the round takes no more
-    VertexCubes m_vertex_cubes{m_l}; // of the round
     std::vector<size_t> m_star; // keep_star()'s s and Lk(s)
     size_t m_star_vcap = 0; // the vertex capacity then
     /// The cut rules' answers, by the ids of f_at() of the sorted vertices: the rules read positions
@@ -635,6 +633,9 @@ private:
     // ---- the trials
 
     Trial m_trial;
+    /// The points of the rise and give-up cuts that cut_star() made in the pass from I or the trial
+    /// under way; trial_begin() empties them.
+    CutPoints m_cut_points{m_l};
     MeshCopy m_before; // the mesh and O before the trial
     std::unordered_set<size_t> m_off_before; // the front vertices off the level set then
     std::set<E2> m_folds_before; // the fold edges then
