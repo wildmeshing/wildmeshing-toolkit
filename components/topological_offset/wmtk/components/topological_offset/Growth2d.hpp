@@ -167,8 +167,9 @@ private:
     /// coarse mesh this can hold for a vertex that could reach it, where the far side of the gap has
     /// no vertex yet.
     bool unreachable(size_t v);
-    /// Whether no triangle is above stop_energy and no gap cut is due at a vertex off the level
-    /// set. Where the energy has stalled it also refines the sizing, as the engine does.
+    /// Whether no triangle is above stop_energy (asked with remeshing_during_optim only) and no gap
+    /// cut is due at a vertex off the level set. Where the energy has stalled it also refines the
+    /// sizing, as the engine does.
     bool exit_test();
     /// Counts the front in m_front. The triangles at each place where it is off and can still
     /// improve: at an edge past max_tol, or at a vertex off the level set that can reach it or has
@@ -176,7 +177,8 @@ private:
     std::vector<std::vector<size_t>> places_off();
     /// The last part of the exit test. Halves the sizing at places_off(), or, after an undone pass
     /// from I, at the vertices it left, down to smallest_sizing(). Whether there was one to halve;
-    /// after an undone pass true in any case, as the run must not end there.
+    /// after an undone pass true in any case, as the run must not end there. Without
+    /// remeshing_during_optim it halves after an undone pass only, and any place off counts.
     bool refine_sizing();
     /// Grades the sizing outward from the vertices `from`; not if sizing_gradation <= 1.
     void grade_sizing(const std::set<size_t>& from);

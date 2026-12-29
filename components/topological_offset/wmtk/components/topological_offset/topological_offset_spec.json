@@ -25,6 +25,7 @@
       "EXPERIMENTAL_t_ops_grow_tau",
       "EXPERIMENTAL_t_ops_grow_max_tol",
       "EXPERIMENTAL_t_ops_grow_tau_prime",
+      "remeshing_during_optim",
       "envelope_size",
       "envelope_size_rel",
       "per_input_envelopes",
@@ -261,6 +262,12 @@
     "type": "float",
     "default": 0,
     "doc": "With EXPERIMENTAL_t_ops_grow: tau', the tolerance of the cuts, absolute: a cut is made within tau' of the point its rule asks for. 0 < tau' < min(tau, max_tol - tau)."
+  },
+  {
+    "pointer": "/remeshing_during_optim",
+    "type": "bool",
+    "default": true,
+    "doc": "With EXPERIMENTAL_t_ops_grow: remesh around the offset after each of its rounds. false: the offset grows once from the input and nothing is remeshed around it. Only where that growth is undone, splits and swaps make the mesh finer before it is made again. The run then does not ask for stop_energy, and it converges only if the front is within EXPERIMENTAL_t_ops_grow_tau and EXPERIMENTAL_t_ops_grow_max_tol wherever it can reach the level set, whatever the smallest size."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_vertex_take",

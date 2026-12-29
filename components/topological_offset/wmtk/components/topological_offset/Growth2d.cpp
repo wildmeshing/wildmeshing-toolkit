@@ -209,7 +209,9 @@ void Growth2d::run()
         log.t_exit = timer.getElapsedTimeInSec();
         log.folds = folds = m_mesh.count_folds(nullptr, true).folds; // for the log, here and below
         if (params.debug_output) m_mesh.write_debug_frame(fmt::format("r{}_growth", m_round));
-        if (!m_stopped && !log.done) {
+        // After an undone pass from I in any case: the pass needs a finer start, and O is I.
+        const bool remeshes = params.remeshing_during_optim || !m_redo_vs.empty();
+        if (!m_stopped && !log.done && remeshes) {
             timer.start();
             remesh();
             log.t_remesh = timer.getElapsedTimeInSec();
@@ -220,7 +222,7 @@ void Growth2d::run()
         log.folds_after = folds;
         log_round(m_round, log, 2);
         m_mesh.m_converged = log.done;
-        if (m_stopped || log.done) break;
+        if (m_stopped || log.done || !remeshes) break;
     }
     logger().log(
         m_mesh.m_converged ? spdlog::level::info : spdlog::level::warn,
@@ -802,7 +804,8 @@ bool Growth2d::exit_test()
         q = m_mesh.get_quality(m_mesh.oriented_tri_vids(f));
         worst = std::max(worst, q);
     }
-    if (worst > m_mesh.m_params.stop_energy) {
+    // Without the remeshing no triangle gets a better shape, so none is asked for.
+    if (m_mesh.m_offset_params.remeshing_during_optim && worst > m_mesh.m_params.stop_energy) {
         // the engine's stall refinement: a finer sizing around the worst triangles
         if (m_stall_cooldown > 0) {
             --m_stall_cooldown;
@@ -846,7 +849,11 @@ bool Growth2d::refine_sizing()
 {
     std::vector<std::vector<size_t>> places;
     for (const size_t v : m_redo_vs) places.push_back(fids_at(v));
-    if (places.empty()) places = places_off();
+    if (places.empty()) {
+        places = places_off();
+        // Without the remeshing nothing reads the sizing: no place off is excused by it.
+        if (!m_mesh.m_offset_params.remeshing_during_optim) return !places.empty();
+    }
     const double floor = smallest_sizing(m_mesh.m_offset_params, m_l, m_mesh.m_params.l);
     std::set<size_t> lower;
     for (const auto& fs : places)

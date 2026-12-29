@@ -9771,6 +9771,13 @@ void check_growth_settings(const MeshData& mesh, const Cells& cells)
     };
     CHECK(max_tol(-1) == max_tol(0.01));
     CHECK(max_tol(-1) != max_tol(1e6));
+    // No cell is as good as this stop energy asks. Without the remeshing the offset is still the
+    // one that grows from the input, as in a run that ends before its first remeshing.
+    const auto remeshed = [&](const bool x) {
+        return run({{"stop_energy", 0.1}, {"remeshing_during_optim", x}});
+    };
+    CHECK(remeshed(false) == run({{"stop_energy", 1e30}}));
+    CHECK(remeshed(false) != remeshed(true));
 }
 } // namespace
 

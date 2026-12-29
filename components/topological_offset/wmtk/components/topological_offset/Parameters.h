@@ -139,6 +139,8 @@ struct Parameters : public wmtk::OptimizerParameters
     double t_ops_grow_tau = 0;
     double t_ops_grow_max_tol = -1;
     double t_ops_grow_tau_prime = 0;
+    // Whether Growth remeshes after each of its rounds (see the spec).
+    bool remeshing_during_optim = true;
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
     // input complex's included, and the domain wall; see the spec doc).
     // Absolute; if <= 0, computed from envelope_size_rel (relative to the bbox diagonal) by
@@ -454,6 +456,9 @@ struct Parameters : public wmtk::OptimizerParameters
         t_ops_grow_tau = json_params["EXPERIMENTAL_t_ops_grow_tau"];
         t_ops_grow_max_tol = json_params["EXPERIMENTAL_t_ops_grow_max_tol"];
         t_ops_grow_tau_prime = json_params["EXPERIMENTAL_t_ops_grow_tau_prime"];
+        remeshing_during_optim = json_params["remeshing_during_optim"];
+        if (!remeshing_during_optim && !t_ops_grow)
+            log_and_throw_error("remeshing_during_optim false needs EXPERIMENTAL_t_ops_grow");
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
         per_input_envelopes = json_params["per_input_envelopes"];

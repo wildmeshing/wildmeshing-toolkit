@@ -47,6 +47,9 @@ namespace wmtk::components::topological_offset {
 ///    its floor or the level set cannot be reached; the run warns of them.
 /// 4. remesh(): the engine's split, collapse, swap and smoothing passes, the front held; after an
 ///    undone pass, when O is I, only split and swap.
+/// With remeshing_during_optim false step 4 follows undone passes only, and the run ends with the
+/// round that keeps the pass. Step 3 then asks neither for stop_energy, as no tet gets a better
+/// shape, nor whether a sizing can be halved: the front must be off nowhere it can still improve.
 ///
 /// The offset growth operation at a front vertex s:
 /// - The pre-condition: no allowed simplex of St(s) on an allowed tet, smaller than l excepted, has
@@ -243,8 +246,9 @@ private:
     /// coarse mesh this can hold for a vertex that could reach it, where the far side of the gap has
     /// no vertex yet.
     bool unreachable(size_t v);
-    /// Whether no tet is above stop_energy and no gap cut is due at a vertex off the level set.
-    /// Where the energy has stalled it also refines the sizing, as the engine does.
+    /// Whether no tet is above stop_energy (asked with remeshing_during_optim only) and no gap cut is
+    /// due at a vertex off the level set. Where the energy has stalled it also refines the sizing, as
+    /// the engine does.
     bool exit_test();
     /// Counts the front in m_front. The tets at each place where it is off and can still improve:
     /// at a simplex past max_tol, or at a vertex off the level set that can reach it or has a gap
@@ -252,7 +256,8 @@ private:
     std::vector<std::vector<size_t>> places_off();
     /// The last part of the exit test. Halves the sizing at places_off(), or, after an undone pass
     /// from I, at the vertices it left, down to smallest_sizing(). Whether there was one to halve;
-    /// after an undone pass true in any case, as the run must not end there.
+    /// after an undone pass true in any case, as the run must not end there. Without
+    /// remeshing_during_optim it halves after an undone pass only, and any place off counts.
     bool refine_sizing();
     /// Grades the sizing outward from the vertices `from`; not if sizing_gradation <= 1.
     void grade_sizing(const std::set<size_t>& from);
