@@ -127,11 +127,20 @@ struct FrontCounts
     size_t vertices = 0;
     size_t off = 0; // off the level set, those left out not counted
     double farthest_off = 0; // the largest |f - delta| of those
-    /// Off the level set too, but left out of the exit: where the level set cannot be reached
-    /// (unreachable()), and vertices on the boundary of the domain with no cell off O. Those of I
-    /// left out are not counted: O holds I, so they may stay, as beside a forbidden region.
-    size_t left_out = 0;
-    double farthest_left_out = 0; // the largest |f - delta| of those
+    /// Front vertices off the level set too that the exit test leaves out, and the largest
+    /// |f - delta| of those.
+    struct LeftOut
+    {
+        size_t n = 0;
+        double farthest = 0;
+    };
+    LeftOut touching; // O would touch itself at them
+    LeftOut at_forbidden; // at a gap with a forbidden part
+    /// No allowed cell off O is at them: the front lies on a forbidden region there, or on the
+    /// boundary of the domain. Those of I are not counted: I is the front where O has one side only.
+    LeftOut no_cell;
+    LeftOut of_input; // vertices of I with an allowed cell off O at them, for any of the reasons
+    size_t left_out() const { return touching.n + at_forbidden.n + no_cell.n + of_input.n; }
     size_t past = 0; // its simplices past max_tol
 };
 /// The folds left on the front at the end of a run: edges in 3D, vertices in 2D.

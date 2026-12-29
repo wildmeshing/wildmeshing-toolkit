@@ -870,6 +870,22 @@ void Growth2d::stall_test_remeshed()
     stall_test(m_stall_remeshed, worst);
 }
 
+void Growth2d::leave_out(const size_t v)
+{
+    std::vector<size_t> fs = fids_at(v);
+    std::erase_if(fs, [&](const size_t f) { return inO_f(f) || !allowed_f(f); });
+    if (fs.empty() && label_v(v) == 1) return;
+    const bool touching = std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
+        return touched(v, f) || (open_cell(f) && gap_kind(f, true) == GapKind::ChangesTopology);
+    });
+    FrontCounts::LeftOut& x = fs.empty()        ? m_front.no_cell
+                              : label_v(v) == 1 ? m_front.of_input
+                              : touching        ? m_front.touching
+                                                : m_front.at_forbidden;
+    ++x.n;
+    x.farthest = std::max(x.farthest, std::abs(dist(v) - m_delta));
+}
+
 std::vector<std::vector<size_t>> Growth2d::places_off()
 {
     m_gap_memo.clear();
@@ -885,10 +901,8 @@ std::vector<std::vector<size_t>> Growth2d::places_off()
         if (off_level_set(v) && (!unreachable(v) || gap_cut_due(v).n > 0)) {
             places.push_back(fids_at(v));
             m_front.farthest_off = std::max(m_front.farthest_off, std::abs(dist(v) - m_delta));
-        } else if (label_v(v) != 1 && f_at(v).side != grow_exact::Side::OnLevelSet) {
-            ++m_front.left_out;
-            m_front.farthest_left_out =
-                std::max(m_front.farthest_left_out, std::abs(dist(v) - m_delta));
+        } else if (f_at(v).side != grow_exact::Side::OnLevelSet) {
+            leave_out(v);
         }
     }
     m_front.off = places.size() - m_front.past;

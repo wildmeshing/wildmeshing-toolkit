@@ -274,6 +274,8 @@ private:
     /// at a simplex past max_tol, or at a vertex off the level set that can reach it or has a gap
     /// cut due.
     std::vector<std::vector<size_t>> places_off();
+    /// Counts the front vertex v, off the level set, in m_front as left out, by the reason.
+    void leave_out(size_t v);
     /// The last part of the exit test. Halves the sizing at places_off(), or, after an undone pass
     /// from I, at the vertices it left, down to l. Whether there was one to halve;
     /// after an undone pass true in any case, as the run must not end there. Without

@@ -193,6 +193,8 @@ private:
     /// improve: at an edge past max_tol, or at a vertex off the level set that can reach it or has
     /// a gap cut due.
     std::vector<std::vector<size_t>> places_off();
+    /// Counts the front vertex v, off the level set, in m_front as left out, by the reason.
+    void leave_out(size_t v);
     /// The last part of the exit test. Halves the sizing at places_off(), or, after an undone pass
     /// from I, at the vertices it left, down to l. Whether there was one to halve;
     /// after an undone pass true in any case, as the run must not end there. Without
@@ -318,6 +320,8 @@ private:
     /// Whether the simplex is in O and s does not reach it, where O may not touch itself.
     bool touched_v(size_t s, size_t v);
     bool touched_e(size_t s, const E2& e);
+    /// Whether that holds for a face of triangle f at s.
+    bool touched(size_t s, size_t f);
     /// Whether triangle f at s is allowed with all its faces.
     bool claimable(size_t s, size_t f);
     /// Whether the permission of a simplex with the vertices x counts: always without a forbidden

@@ -290,13 +290,17 @@ bool Growth2d::touched_e(const size_t s, const E2& e)
     });
 }
 
-bool Growth2d::claimable(const size_t s, const size_t f)
+bool Growth2d::touched(const size_t s, const size_t f)
 {
-    if (!allowed_f(f) || has_forbidden_face(f)) return false;
     const F3 q = sorted_tri(f);
     const auto es = edges_of(q);
-    return std::none_of(es.begin(), es.end(), [&](const E2& e) { return touched_e(s, e); }) &&
-           std::none_of(q.begin(), q.end(), [&](const size_t v) { return touched_v(s, v); });
+    return std::any_of(es.begin(), es.end(), [&](const E2& e) { return touched_e(s, e); }) ||
+           std::any_of(q.begin(), q.end(), [&](const size_t v) { return touched_v(s, v); });
+}
+
+bool Growth2d::claimable(const size_t s, const size_t f)
+{
+    return allowed_f(f) && !has_forbidden_face(f) && !touched(s, f);
 }
 
 template <size_t N>

@@ -95,7 +95,7 @@ void log_round(const int round, const RoundLog& r, const int dim)
                   "vertices {}, off the level set {}, left out {}, front edges{} past max_tol {}",
                   r.front.vertices,
                   r.front.off,
-                  r.front.left_out,
+                  r.front.left_out(),
                   dim == 3 ? " and triangles" : "",
                   r.front.past);
     logger().info(
@@ -120,15 +120,20 @@ std::string faults_left(
     const double tau,
     const bool converged)
 {
+    const auto out = [&](const FrontCounts::LeftOut& x, const std::string& why) {
+        return fmt::format("{} {} (farthest {:.3g} tol)", x.n, why, x.farthest / tau);
+    };
     return fmt::format(
-        "{} of {} front vertices off the level set{} (farthest {:.3g} tol), {} left out (farthest "
-        "{:.3g} tol); folds: {} on the input, {} at a forbidden region, {} others",
+        "{} of {} front vertices off the level set{} (farthest {:.3g} tol); left out: {}, {}, {}, "
+        "{}; folds: {} on the input, {} at a forbidden region, {} others",
         front.off,
         front.vertices,
         converged && front.off > 0 ? " where the mesh is at its smallest size" : "",
         front.farthest_off / tau,
-        front.left_out,
-        front.farthest_left_out / tau,
+        out(front.touching, "where the offset would touch itself"),
+        out(front.at_forbidden, "at a forbidden region"),
+        out(front.no_cell, "with no allowed cell left"),
+        out(front.of_input, "on the input"),
         folds.on_input,
         folds.at_forbidden,
         folds.others);
@@ -141,11 +146,11 @@ void warn_of_faults(
     const int dim)
 {
     if (claimed == 0) logger().warn("\t[grow] no offset was made: no cell was claimed");
-    if (front.left_out > 0)
+    if (front.left_out() > 0)
         logger().warn(
-            "\t[grow] {} of {} front vertices, those on the input not counted, cannot reach the "
-            "level set on this mesh; the exit test leaves them out",
-            front.left_out,
+            "\t[grow] {} of {} front vertices cannot reach the level set on this mesh; the exit "
+            "test leaves them out",
+            front.left_out(),
             front.vertices);
     if (front.past > 0)
         logger().warn(
