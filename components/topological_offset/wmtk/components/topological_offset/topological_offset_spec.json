@@ -470,8 +470,8 @@
   {
     "pointer": "/stop_energy",
     "type": "float",
-    "default": 100.0,
-    "doc": "Target max AMIPS of the remesh passes, as in tetwild: each runs only when max AMIPS is at or over it and stops once under it. It also scales the energy's AMIPS term. Not part of convergence, but with EXPERIMENTAL_t_ops_grow a run has converged only when no cell is above it (remeshing_during_optim false: not asked). Do not set it far below what the mesh can reach."
+    "default": -1,
+    "doc": "Target max AMIPS of the remesh passes, as in tetwild: each runs only when max AMIPS is at or over it and stops once under it. It also scales the energy's AMIPS term. Not part of convergence, but with EXPERIMENTAL_t_ops_grow a run has converged only when no cell is above it (remeshing_during_optim false: not asked). Negative: 100; with EXPERIMENTAL_t_ops_grow 1e30: no quality is asked for, and the offset can end with thin cells. Do not set it far below what the mesh can reach."
   },
   {
     "pointer": "/max_iterations",

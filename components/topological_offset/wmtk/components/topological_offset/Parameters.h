@@ -519,6 +519,11 @@ struct Parameters : public wmtk::OptimizerParameters
         lr = json_params["length_rel"];
         l = json_params["length"];
         stop_energy = json_params["stop_energy"];
+        // Growth asks for no quality of the cells: a collapse or a move of its remeshing never
+        // makes the worst cell around it worse, and a swap makes it better. 1e30 asks for
+        // none; 1e6 would, as Growth itself makes cells above it that the remeshing of the same
+        // round removes. The old loop scales its energy by it.
+        if (stop_energy < 0) stop_energy = t_ops_grow ? 1e30 : 100.;
         num_smoothing_passes = json_params["num_smoothing_passes"];
         interleaved_smoothing = json_params["interleaved_smoothing"];
         interleaved_smoothing_passes = json_params["interleaved_smoothing_passes"];

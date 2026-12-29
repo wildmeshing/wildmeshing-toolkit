@@ -9829,6 +9829,22 @@ TEST_CASE("growth-smallest-size", "[offset][growth]")
             .stuck_refine_floor() == 0.01);
 }
 
+TEST_CASE("growth-stop-energy", "[offset][growth]")
+{
+    // Growth asks for no quality unless the config does; the old loop asks for 100.
+    const Eigen::MatrixXd V{{0., 0., 0.}, {1., 1., 1.}};
+    const auto stop_energy = [&](nlohmann::json j) {
+        j["offsets"] = nlohmann::json::array(
+            {{{"selection", "tag_0"}, {"output_tags", {"offset"}}, {"target_distance", 0.1}}});
+        j["EXPERIMENTAL_t_ops_grow_tau"] = 1e-3;
+        j["EXPERIMENTAL_t_ops_growth_termination_len"] = 1e-3;
+        return construction_params(j, V).stop_energy;
+    };
+    CHECK(stop_energy({{"EXPERIMENTAL_t_ops_grow", true}}) == 1e30);
+    CHECK(stop_energy({{"EXPERIMENTAL_t_ops_grow", false}}) == 100.);
+    CHECK(stop_energy({{"EXPERIMENTAL_t_ops_grow", true}, {"stop_energy", 100}}) == 100.);
+}
+
 TEST_CASE("growth-front-beside-a-forbidden-body", "[offset][3d][growth]" + release_only)
 {
     // The offset of a grows along the forbidden body b that a touches. The remeshing leaves two
@@ -10338,12 +10354,12 @@ TEST_CASE("op-rules-switch-2d", "[offset][2d]")
 {
     // The 2D twin of op-rules-switch. m_op_rules: in the loop the engine's AMIPS rules admit
     // everything and the smoother gets the component's energy; under TriWild's rules (every
-    // remesh pass) the base's own: for a collapse q <= stop_energy or q <= ring_max, for a swap
-    // after < before, no extra energy (the raw AMIPS sum), the base's ring measure, the bare
-    // coarsening passes, a face's energy its AMIPS term alone. A remesh pass runs under them:
-    // optimize_construction_pass() counts no energy-rule refusal and puts the loop's rules back;
-    // the same pass body under the loop's rules counts some (so the check can tell the two
-    // apart). The settle fixture at 0.3.
+    // remesh pass) the base's own: for a collapse q <= stop_energy or q <= ring_max, but in Growth
+    // q <= ring_max alone; for a swap after < before, no extra energy (the raw AMIPS sum), the
+    // base's ring measure, the bare coarsening passes, a face's energy its AMIPS term alone. A
+    // remesh pass runs under them: optimize_construction_pass() counts no energy-rule refusal and
+    // puts the loop's rules back; the same pass body under the loop's rules counts some (so the
+    // check can tell the two apart). The settle fixture at 0.3.
     Parameters param = settle_params_2d(0.3);
     auto mesh = settle_grid_2d(param);
     size_t vid = size_t(-1), band_fid = size_t(-1);
@@ -10376,6 +10392,10 @@ TEST_CASE("op-rules-switch-2d", "[offset][2d]")
     CHECK_FALSE(mesh->collapse_quality_allowed(vid, vid, 2. * stop, stop));
     CHECK(mesh->collapse_quality_allowed(vid, vid, 2. * stop, 3. * stop));
     CHECK(mesh->collapse_quality_allowed(vid, vid, stop, 0.));
+    mesh->m_offset_params.t_ops_grow = true;
+    CHECK_FALSE(mesh->collapse_quality_allowed(vid, vid, stop, 0.));
+    CHECK(mesh->collapse_quality_allowed(vid, vid, 2. * stop, 2. * stop));
+    mesh->m_offset_params.t_ops_grow = false;
     CHECK_FALSE(mesh->swap_quality_allowed(2., 1., false));
     CHECK_FALSE(mesh->swap_quality_allowed(1., 1., false));
     CHECK(mesh->swap_quality_allowed(1., 2., false));

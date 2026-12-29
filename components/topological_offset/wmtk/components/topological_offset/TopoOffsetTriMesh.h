@@ -3140,12 +3140,18 @@ public:
      * energy decides in its place -- the sum of tri_energy() over the faces the collapse changes,
      * before (collapse_rules_and_state()) against after (collapse_edge_after()). The AMIPS bound
      * cannot refuse early: the energy is a sum, and a face's AMIPS term can rise while the sum
-     * falls. Under TriWild's rules (a remesh pass), the base's. As 3D's.
+     * falls. Under TriWild's rules, in a remesh pass the base's, for a rounded v1 q <= stop_energy
+     * or q <= ring_max; in Growth's remeshing q <= ring_max alone, the engine's rule in 3D,
+     * whatever stop_energy is. With 1e30 the base's rule let a collapse make any shape: on a mesh
+     * of 17000 triangles the remeshing raised the largest energy from 527 to 4506; with this rule
+     * it lowers it to 79.
      */
     bool collapse_quality_allowed(size_t v1, size_t v2, double q, double ring_max) const override
     {
-        // TriWild's rules (m_op_rules): the base's, q <= ring_max for a rounded v1.
-        return !triwild_rules() || TriOptimizerMesh::collapse_quality_allowed(v1, v2, q, ring_max);
+        if (!triwild_rules()) return true;
+        if (m_offset_params.t_ops_grow)
+            return !m_vertex_attribute.at(v1).m_is_rounded || q <= ring_max;
+        return TriOptimizerMesh::collapse_quality_allowed(v1, v2, q, ring_max);
     }
 
     /**
