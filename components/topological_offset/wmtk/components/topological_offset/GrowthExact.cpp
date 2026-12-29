@@ -910,8 +910,9 @@ min_sq_over(const InputComplex& I, const std::vector<int>& faces, const std::vec
     return best;
 }
 
-/// simplex_min_sq() if the distance is at most r, else nothing. The bounds in doubles leave out what
-/// is surely farther, before anything exact.
+/// The least f^2 on an edge or a triangle rho and a point of it where f^2 is that, without W, if the
+/// distance is at most r, else nothing. The bounds in doubles leave out what is surely farther,
+/// before anything exact.
 std::optional<std::pair<Rational, Vector3r>>
 min_sq_within(const InputComplex& I, const std::vector<Vector3r>& rho, const double r)
 {
@@ -1318,15 +1319,6 @@ std::optional<Cut> dip_on_edge(
     const auto m = min_sq_over(I, I.faces_within({a, b}, bracket(c).second, true), {a, b});
     if (!m || !f_le(m->first, c)) return std::nullopt;
     return open_edge_cut(a, b, fraction(a, b, m->second));
-}
-
-std::pair<Rational, Vector3r> simplex_min_sq(
-    const InputComplex& I,
-    const std::vector<Vector3r>& rho)
-{
-    const auto m = min_sq_within(I, rho, kInf);
-    if (!m) log_and_throw_error("grow_exact: no point of a simplex nearest to I found");
-    return *m;
 }
 
 // ============================================================================================

@@ -225,8 +225,8 @@ public:
     /// Set by hold_curves_and_points(): the engine's feature tags hold the edge tags, and its
     /// anchors the input points.
     bool m_edge_tags_held = false;
-    /// The tracked feature of a simplex, for Growth, read from the tags with
-    /// the output tags left out. Each simplex lies in exactly one. A region: the tets of one tag
+    /// The tracked feature of a simplex, for Growth, read from all the input's tags, before Growth
+    /// writes the output tags. Each simplex lies in exactly one. A region: the tets of one tag
     /// set. A face is tracked if it has a face tag or its two sides differ; a surface: the tracked
     /// faces with the same sides and face tags. A curve edge has an edge tag, or one, three or more,
     /// or two tracked faces of different surfaces at it; a curve: the curve edges with the same tags

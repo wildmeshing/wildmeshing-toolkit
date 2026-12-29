@@ -9659,7 +9659,9 @@ MeshData grow_offsets(const MeshData& m, const nlohmann::json& offsets, const nl
         {"max_rounds", 2},
         {"num_threads", 0}};
     for (const auto& [key, value] : keys.items()) j[key] = value;
-    return components::topological_offset::topological_offset(j, {{"m", m}}).first.at("mesh");
+    const auto res = components::topological_offset::topological_offset(j, {{"m", m}});
+    CHECK(res.second.at("loop_turns") >= 1);
+    return res.first.at("mesh");
 }
 
 /// Growth with several entries of offsets: `mesh` makes the grid with the box a and b on its right,
@@ -9772,6 +9774,8 @@ void check_growth_settings(const MeshData& mesh, const Cells& cells)
     };
     CHECK(max_tol(-1) == max_tol(0.01));
     CHECK(max_tol(-1) != max_tol(1e6));
+    // The bound on the envelope is Growth's own: front_conv, 0.01 here, is not read.
+    CHECK_NOTHROW(run({{"envelope_size", 0.02}}));
     // No cell is as good as this stop energy asks. Without the remeshing the offset is still the
     // one that grows from the input, as in a run that ends before its first remeshing.
     const auto remeshed = [&](const bool x) {

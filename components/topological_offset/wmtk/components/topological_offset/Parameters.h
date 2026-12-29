@@ -740,8 +740,9 @@ struct Parameters : public wmtk::OptimizerParameters
         // became chords across a hairpin's bend inside a 0.09-wide gap of the offset, and the run
         // stuck there for 80 turns; at envelope_size 0.035 it converged in 18. The two are
         // compared up to the rounding of the products that resolve them (a config giving them
-        // equal must not be refused by an ulp).
-        if (envelope_size > front_conv * (1. + 1e-12)) {
+        // equal must not be refused by an ulp). Growth does not read front_conv; its own bound on
+        // the envelope is above.
+        if (!t_ops_grow && envelope_size > front_conv * (1. + 1e-12)) {
             log_and_throw_error(
                 "envelope_size {} ({} x the bounding box diagonal {}) is wider than the bar "
                 "front_conv {} ({} x target_distance {}): the input complex and the other held "

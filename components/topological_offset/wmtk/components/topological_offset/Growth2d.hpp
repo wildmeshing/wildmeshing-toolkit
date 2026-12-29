@@ -323,7 +323,8 @@ private:
     /// The settings of the passes, for remesh() alone: TriWild's rules, no collapse of an edge that
     /// is long enough, the front in an envelope of width l; one thread but for `all`.
     void set_remeshing(bool all);
-    /// The front a tracked curve within l of where it is now, as main's last pass has it.
+    /// The front a tracked curve within l of where it is now, as the remesh pass of the offset
+    /// without Growth has it (TopoOffsetTriMesh::optimize_construction_pass()).
     void hold_front();
     /// The front untracked again. The passes changed what the kept features were read from: they go.
     void release_front();

@@ -461,7 +461,8 @@ private:
     /// is long enough, no fold of the front, the front in an envelope of width l; one thread but
     /// for `all`.
     void set_remeshing(bool all);
-    /// The front a tracked surface within l of where it is now, as main's TetWild pass has it.
+    /// The front a tracked surface within l of where it is now, as the remesh pass of the
+    /// offset without Growth has it (TopoOffsetTetMesh::optimize_construction_pass()).
     void hold_front();
     /// The front untracked again. The passes changed what the kept features were read from: they go.
     void release_front();

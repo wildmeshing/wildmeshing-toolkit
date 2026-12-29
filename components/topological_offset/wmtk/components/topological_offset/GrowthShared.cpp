@@ -122,8 +122,8 @@ void warn_of_faults(
     if (claimed == 0) logger().warn("\t[grow] no offset was made: no cell was claimed");
     if (front.left_out > 0)
         logger().warn(
-            "\t[grow] {} of {} front vertices cannot reach the level set on this mesh; the exit "
-            "test leaves them out",
+            "\t[grow] {} of {} front vertices, those on the input not counted, cannot reach the "
+            "level set on this mesh; the exit test leaves them out",
             front.left_out,
             front.vertices);
     if (front.off > 0)

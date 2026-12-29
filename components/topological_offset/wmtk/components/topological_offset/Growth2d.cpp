@@ -222,6 +222,7 @@ void Growth2d::run()
         log.folds_after = folds;
         log_round(m_round, log, 2);
         m_mesh.m_converged = log.done;
+        m_mesh.m_loop_turns = m_round;
         if (m_stopped || log.done || !remeshes) break;
     }
     logger().log(
@@ -832,16 +833,15 @@ std::vector<std::vector<size_t>> Growth2d::places_off()
         if (past_max_tol(edge_rule(e))) places.push_back(fids_at(e));
     m_front = FrontCounts();
     m_front.past = places.size();
-    size_t off = 0;
     for (const size_t v : all_vids()) {
         if (!on_front(v)) continue;
         ++m_front.vertices;
-        off += f_at(v).side != grow_exact::Side::OnLevelSet;
         if (off_level_set(v) && (!unreachable(v) || gap_cut_due(v).n > 0))
             places.push_back(fids_at(v));
+        else if (label_v(v) != 1 && f_at(v).side != grow_exact::Side::OnLevelSet)
+            ++m_front.left_out;
     }
     m_front.off = places.size() - m_front.past;
-    m_front.left_out = off - m_front.off;
     return places;
 }
 

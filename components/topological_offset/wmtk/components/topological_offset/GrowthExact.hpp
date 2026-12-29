@@ -305,11 +305,6 @@ std::pair<double, double> farthest_on_edge(const F& f, const double lip, const d
     return best;
 }
 
-/// The least f^2 on an edge or a triangle rho and a point of it where f^2 is that, without W.
-std::pair<Rational, Vector3r> simplex_min_sq(
-    const InputComplex& I,
-    const std::vector<Vector3r>& rho);
-
 /// The rise and the dip rule on a triangle, d = 3: the point where it cuts. The caller has tested the
 /// edges and asks only if the rule applies to none, so the point is in the open triangle.
 std::optional<Vector3r> rise_on_triangle(

@@ -1054,11 +1054,11 @@ public:
     /// The tags edge `e` carries itself: the curve group (on_curve) and its edge tags
     /// (edge_has_tag()), as edge_bounds_regions() reads them.
     CellTag edge_own_tags_held(const Tuple& e) const;
-    /// The tracked feature of a simplex, for Growth, read from the tags with the output tags left
-    /// out. Each simplex lies in exactly one. A region: the triangles of one tag set. An edge is
-    /// tracked if it has an edge tag or its two sides differ; a curve: the tracked edges with the same
-    /// sides and edge tags. A point has a point tag, one, three or more, or two different tracked
-    /// edges at it. 3D's (TopoOffsetTetMesh), one dimension down.
+    /// The tracked feature of a simplex, for Growth, read from all the input's tags, before Growth
+    /// writes the output tags. Each simplex lies in exactly one. A region: the triangles of one tag
+    /// set. An edge is tracked if it has an edge tag or its two sides differ; a curve: the tracked
+    /// edges with the same sides and edge tags. A point has a point tag, one, three or more, or two
+    /// different tracked edges at it. 3D's (TopoOffsetTetMesh), one dimension down.
     using TrackedFeatures = topological_offset::TrackedFeatures;
     int tracked_feature_f(TrackedFeatures& tf, size_t fid);
     int tracked_feature_e(TrackedFeatures& tf, size_t a, size_t b);

@@ -23,7 +23,7 @@ void Growth3d::remesh()
     if (all) {
         m_mesh.m_growth = this;
         // Each step of a front vertex is projected onto the front as it was after the splits,
-        // main's rule for a tracked surface.
+        // the engine's rule for a tracked surface.
         m_mesh.smooth_all_vertices(1);
         m_mesh.m_growth = nullptr;
         m_mesh.round_all_vertices();

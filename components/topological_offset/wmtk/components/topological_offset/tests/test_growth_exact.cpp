@@ -93,7 +93,6 @@ TEST_CASE("grow-exact-tetrahedron-of-the-input", "[grow_exact]")
                    w = P3(Q(1, 2), Q(7), Q(2));
     CHECK_FALSE(rise_on_triangle(I, u, v, w, Q(0), Q(0), Q(0), p).has_value());
     CHECK(rise_on_triangle(faces, u, v, w, Q(1, 4), Q(1, 12), Q(1, 12), p).has_value());
-    CHECK(simplex_min_sq(I, {u, v, w}).first == Q(0));
 }
 
 TEST_CASE("grow-exact-side-and-order", "[grow_exact]")
@@ -177,8 +176,6 @@ TEST_CASE("grow-exact-dip-on-edge", "[grow_exact]")
     REQUIRE(cut);
     CHECK(same(cut->point, P3(Q(0), Q(1))));
     CHECK(cut->t == Q(1, 2));
-    const auto m = simplex_min_sq(I, {a, b});
-    CHECK(m.first == Q(1));
     // An inside end: the rule does not apply.
     CHECK(!dip_on_edge(I, P3(Q(0), Q(1)), b, Q(1), Q(10), p));
 }
@@ -186,8 +183,8 @@ TEST_CASE("grow-exact-dip-on-edge", "[grow_exact]")
 TEST_CASE("grow-exact-edge-bounds-agree-with-the-tests", "[grow_exact]")
 {
     // On the edges between the points of a grid, around a point, a segment and a triangle: an edge
-    // that a bound settles fails the exact test, and the rules agree with the largest and the
-    // smallest value of f on the edge.
+    // that a bound settles fails the exact test, and the rules agree with the largest value of f on
+    // the edge and with its values at 17 points: a dip that is missed is low at none of them.
     const InputComplex I(
         std::vector<Vector3r>{
             P3(Q(0), Q(0)),
@@ -208,7 +205,11 @@ TEST_CASE("grow-exact-edge-bounds-agree-with-the-tests", "[grow_exact]")
             for (size_t j = i + 1; j < g.size(); ++j) {
                 const Rational fa = I.sq_dist(g[i]), fb = I.sq_dist(g[j]);
                 const bool high = edge_reaches(I, g[i], g[j], p.delta + p.max_tol).has_value();
-                const bool low = f_le(simplex_min_sq(I, {g[i], g[j]}).first, p.delta - p.max_tol);
+                bool low = false; // at one of the points
+                for (int k = 0; k <= 16; ++k) {
+                    const Vector3r x = g[i] + Q(k, 16) * (g[j] - g[i]);
+                    low = low || f_le(I.sq_dist(x), p.delta - p.max_tol);
+                }
                 if (rise_ruled_out(g[i], g[j], fa, fb, p)) {
                     ++rise_settled;
                     CHECK(!high);
@@ -222,7 +223,8 @@ TEST_CASE("grow-exact-edge-bounds-agree-with-the-tests", "[grow_exact]")
                 const auto r = rise_on_edge(I, g[i], g[j], fa, fb, p);
                 const auto d = dip_on_edge(I, g[i], g[j], fa, fb, p);
                 CHECK(r.has_value() == (!beyond && high));
-                CHECK(d.has_value() == (!inside && low));
+                CHECK(!(inside && d));
+                CHECK((inside || !low || d));
                 if (r) CHECK(f_ge(I.sq_dist(r->point), p.delta + p.max_tol));
                 if (d) CHECK(f_le(I.sq_dist(d->point), p.delta - p.max_tol));
                 rises += r.has_value();
@@ -336,9 +338,6 @@ TEST_CASE("grow-exact-dip-on-triangle", "[grow_exact]")
     // I = the point (1,1,1); T = (0,0,0), (3,0,0), (0,3,0): min f = 1 at (1,1,0).
     const InputComplex I(std::vector<Vector3r>{P3(Q(1), Q(1), Q(1))}, {{0}});
     const Vector3r a = P3(Q(0), Q(0)), b = P3(Q(3), Q(0)), c = P3(Q(0), Q(3));
-    const auto m = simplex_min_sq(I, {a, b, c});
-    CHECK(m.first == Q(1));
-    CHECK(same(m.second, P3(Q(1), Q(1))));
     // Vertices: f^2 = 3, 6, 6; with delta = 2, tau = 1/2 they are not inside; the edges' smallest
     // f is sqrt 2 (at (1,0,0) and (0,1,0)) and sqrt(3/2) on the edge x + y = 3.
     const auto p = params(Q(2), Q(1, 2), Q(4, 5), Q(1, 4)); // bound 6/5: T only

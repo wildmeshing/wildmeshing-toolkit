@@ -58,9 +58,10 @@ constexpr double gap_cut_at = .5;
 constexpr double min_trial_gain = 1.;
 /// Above 1 by more than the rounding, so that no edge is split for its length at the start sizing.
 constexpr double not_split_margin = 1.000001;
-/// The sizing is halved at a place where the front is off, as main and the engine do.
+/// The sizing is halved at a place where the front is off, as the offset without Growth and the
+/// engine do.
 constexpr double sizing_factor = .5;
-/// The smallest sizing scalar: l, or main's min_sizing_scalar (0.001 by default) if that is larger.
+/// The smallest sizing scalar: l, or min_sizing_scalar (0.001 by default) if that is larger.
 inline double smallest_sizing(const Parameters& p, const double l, const double target_length)
 {
     return std::max(p.min_sizing_scalar, l / target_length);
@@ -131,8 +132,8 @@ struct FrontCounts
     size_t vertices = 0;
     size_t off = 0; // off the level set, those left out not counted
     /// Off the level set too, but left out of the exit: where the level set cannot be reached
-    /// (unreachable()), vertices of I nearer than l to the forbidden set, and vertices on the
-    /// boundary of the domain with no cell off O.
+    /// (unreachable()), and vertices on the boundary of the domain with no cell off O. Those of I
+    /// left out are not counted: O holds I, so they may stay, as beside a forbidden region.
     size_t left_out = 0;
     size_t past = 0; // its simplices past max_tol
 };

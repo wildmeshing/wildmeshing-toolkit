@@ -14,6 +14,7 @@
 #include <wmtk/io/tagged_mesh_data.hpp>
 #include <wmtk/utils/Logger.hpp>
 #include <wmtk/utils/resolve_path.hpp>
+#include "GrowthShared.hpp"
 #include "Parameters.h"
 #include "TopoOffsetTetMesh.h"
 #include "TopoOffsetTriMesh.h"
@@ -29,6 +30,34 @@ static bool names_features(const std::string& selection, const int dim)
 {
     return selection.starts_with("region ") || selection.starts_with("curve ") ||
            selection.starts_with("point ") || (dim == 3 && selection.starts_with("surface "));
+}
+
+/// The checks on the constructed offset, again on Growth's result: before Growth O is the input
+/// alone. An error in the log and no throw, as after the optimization. Parts of O that may touch
+/// can join, so their number is then not checked.
+template <typename OffsetMesh>
+static void
+check_grown_offset(OffsetMesh& mesh, const bool check_manifoldness, const size_t initial_num_comps)
+{
+    if (check_manifoldness) {
+        if (mesh.offset_is_manifold()) {
+            logger().info("Offset region manifold check passed after Growth.");
+        } else {
+            logger().error("Offset region is NOT manifold after Growth!");
+        }
+    }
+    if (may_touch_itself(mesh.m_offset_params)) return;
+    const size_t final_num_comps = mesh.flood_fill();
+    if (final_num_comps != initial_num_comps) {
+        logger().error(
+            "# CONNECTED COMPONENTS MISMATCH after Growth: {} before, {} after",
+            initial_num_comps,
+            final_num_comps);
+    } else {
+        logger().info(
+            "connected components check passed after Growth. (# components={})",
+            initial_num_comps);
+    }
 }
 
 static void run(nlohmann::json json_params, io::ComponentIO& component_io)
@@ -341,6 +370,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         if (t_ops) {
             mesh.init_offset_potential();
             mesh.t_ops_grow();
+            check_grown_offset(mesh, check_manifoldness, initial_num_comps);
         }
 
         // label_growth (json, default true; see the spec): the band grown toward the level set
@@ -462,7 +492,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
                 report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
             }
-            if (t_ops) report["converged"] = mesh.m_converged;
+            if (t_ops) {
+                report["converged"] = mesh.m_converged;
+                report["loop_turns"] = mesh.m_loop_turns;
+            }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
             if (kept_exact > 0) report["#kept_exact"] = kept_exact;
@@ -672,6 +705,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         if (t_ops) {
             mesh.init_offset_potential();
             mesh.t_ops_grow();
+            check_grown_offset(mesh, check_manifoldness, initial_num_comps);
         }
 
         // label_growth (json, default true; see the spec), as in 2D: the band grown toward the
@@ -796,7 +830,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
                 report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
             }
-            if (t_ops) report["converged"] = mesh.m_converged;
+            if (t_ops) {
+                report["converged"] = mesh.m_converged;
+                report["loop_turns"] = mesh.m_loop_turns;
+            }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
             if (kept_exact > 0) report["#kept_exact"] = kept_exact;

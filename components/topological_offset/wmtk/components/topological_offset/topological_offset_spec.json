@@ -188,7 +188,7 @@
     "pointer": "/throw_on_nonconvergence",
     "type": "bool",
     "default": false,
-    "doc": "Throw when the loop ends without resolving the front, instead of warning. Element quality is not part of convergence. Off: a non-converged offset is still written."
+    "doc": "Throw when the loop ends without resolving the front, instead of warning. Element quality is not part of convergence, but with EXPERIMENTAL_t_ops_grow it is (stop_energy). Off: a non-converged offset is still written."
   },
   {
     "pointer": "/throw_on_unreachable_level_set",
@@ -264,7 +264,7 @@
     "pointer": "/envelope_size_rel",
     "type": "float",
     "default": 0.001,
-    "doc": "Half-width of the envelope that holds the held surfaces (region boundaries, the input, face tags) during the optimization, as a fraction of the bounding-box diagonal. Used when envelope_size <= 0. Must not exceed front_conv (refused at startup)."
+    "doc": "Half-width of the envelope that holds the held surfaces (region boundaries, the input, face tags) during the optimization, as a fraction of the bounding-box diagonal. Used when envelope_size <= 0. Must not exceed front_conv (refused at startup); with EXPERIMENTAL_t_ops_grow, which does not read front_conv, it must be below target_distance - EXPERIMENTAL_t_ops_grow_tau instead."
   },
   {
     "pointer": "/per_input_envelopes",
@@ -294,7 +294,7 @@
     "pointer": "/envelope_size",
     "type": "float",
     "default": -1.0,
-    "doc": "Half-width of the held surfaces' envelope, in mesh units. <= 0: use envelope_size_rel. Must not exceed front_conv."
+    "doc": "Half-width of the held surfaces' envelope, in mesh units. <= 0: use envelope_size_rel. The same bound as envelope_size_rel."
   },
   {
     "pointer": "/front_conv",
@@ -418,7 +418,7 @@
     "pointer": "/check_manifoldness",
     "type": "bool",
     "default": true,
-    "doc": "Check that the front is a manifold surface: after construction (throws if not) and after the optimization (logs an error if not)."
+    "doc": "Check that the front is a manifold surface: after construction (throws if not) and after the optimization or Growth (logs an error if not)."
   },
   {
     "pointer": "/save_vtu",
@@ -478,7 +478,7 @@
     "pointer": "/stop_energy",
     "type": "float",
     "default": 100.0,
-    "doc": "Target max AMIPS of the remesh passes, as in tetwild: each runs only when max AMIPS is at or over it and stops once under it. It also scales the energy's AMIPS term. Not part of convergence. Do not set it far below what the mesh can reach."
+    "doc": "Target max AMIPS of the remesh passes, as in tetwild: each runs only when max AMIPS is at or over it and stops once under it. It also scales the energy's AMIPS term. Not part of convergence, but with EXPERIMENTAL_t_ops_grow a run has converged only when no cell is above it (remeshing_during_optim false: not asked). Do not set it far below what the mesh can reach."
   },
   {
     "pointer": "/max_iterations",
