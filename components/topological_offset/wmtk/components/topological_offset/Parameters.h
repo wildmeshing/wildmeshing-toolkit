@@ -134,10 +134,10 @@ struct Parameters : public wmtk::OptimizerParameters
     /// The smallest target length of Growth, absolute, > 0: nothing below it is refined.
     double t_ops_growth_termination_len = 0;
     /// The tolerances of Growth, absolute: tau at the front vertices, max_tol on the front between
-    /// them, tau_prime of the cuts. init() refuses the run unless max_tol > tau and 0 < tau_prime <
-    /// min(tau, max_tol - tau), decided exactly.
+    /// them (<= 0: init() sets 10 tau), tau_prime of the cuts. init() refuses the run unless max_tol
+    /// > tau and 0 < tau_prime < min(tau, max_tol - tau), decided exactly.
     double t_ops_grow_tau = 0;
-    double t_ops_grow_max_tol = 0;
+    double t_ops_grow_max_tol = -1;
     double t_ops_grow_tau_prime = 0;
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
     // input complex's included, and the domain wall; see the spec doc).
@@ -680,6 +680,9 @@ struct Parameters : public wmtk::OptimizerParameters
                     protected_tags);
             if (!per_input_envelopes)
                 log_and_throw_error("EXPERIMENTAL_t_ops_grow needs per_input_envelopes");
+            // A multiple of tau, not of target_distance, so that it is above tau for every tau.
+            // With tau a hundredth of the distance it is a tenth of the distance.
+            if (t_ops_grow_max_tol <= 0) t_ops_grow_max_tol = 10 * t_ops_grow_tau;
             const double held =
                 envelope_size * std::max({1.0, order2_envelope_ratio, feature_envelope_ratio});
             const Rational tau(t_ops_grow_tau), max_tol(t_ops_grow_max_tol),

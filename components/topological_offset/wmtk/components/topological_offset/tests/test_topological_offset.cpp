@@ -9753,6 +9753,32 @@ void check_growth_several_offsets(const Mesh& mesh, const Cells& cells, const Ne
 }
 } // namespace
 
+namespace {
+/// The settings of Growth that have a default: `mesh` holds the box a, `cells` reads a tag's cells.
+template <class Cells>
+void check_growth_settings(const MeshData& mesh, const Cells& cells)
+{
+    const auto run = [&](const nlohmann::json& keys) {
+        const nlohmann::json a = {
+            {"selection", "a"},
+            {"output_tags", {"new"}},
+            {"target_distance", 0.1}};
+        return cells(grow_offsets(mesh, nlohmann::json::array({a}), keys), "new");
+    };
+    // max_tol is 10 tau, a tenth of the distance here.
+    const auto max_tol = [&](const double x) {
+        return run({{"EXPERIMENTAL_t_ops_grow_max_tol", x}});
+    };
+    CHECK(max_tol(-1) == max_tol(0.01));
+    CHECK(max_tol(-1) != max_tol(1e6));
+}
+} // namespace
+
+TEST_CASE("growth-settings", "[offset][3d][growth]" + release_only)
+{
+    check_growth_settings(box_grid({{"a", {{2, 4, 2, 4, 2, 4}}}}), cells_tagged);
+}
+
 TEST_CASE("growth-several-offsets", "[offset][3d][growth]" + release_only)
 {
     const std::array<int, 6> a = {{1, 2, 3, 4, 3, 4}};
@@ -12294,6 +12320,12 @@ TEST_CASE("several-offsets-as-alone-run-2d", "[offset][2d]")
     CHECK(
         result_faces_tagged_2d(joint, "a_band") !=
         result_faces_tagged_2d(construct_offsets_2d(m, nlohmann::json::array({a_at_c})), "a_band"));
+}
+
+TEST_CASE("growth-settings-2d", "[offset][2d][growth]")
+{
+    // The 2D twin of growth-settings.
+    check_growth_settings(box_mesh_2d({{"a", {{2, 4, 2, 4}}}}), result_faces_tagged_2d);
 }
 
 TEST_CASE("growth-several-offsets-2d", "[offset][2d][growth]")

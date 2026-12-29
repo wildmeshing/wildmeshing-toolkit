@@ -253,8 +253,8 @@
   {
     "pointer": "/EXPERIMENTAL_t_ops_grow_max_tol",
     "type": "float",
-    "default": 0,
-    "doc": "With EXPERIMENTAL_t_ops_grow: max_tol, larger than tau, the tolerance on the front between its vertices, absolute: a front edge or triangle with a point farther than this from the level set is cut there. Beside a forbidden feature it is at most max(tau, EXPERIMENTAL_t_ops_growth_termination_len)."
+    "default": -1,
+    "doc": "With EXPERIMENTAL_t_ops_grow: max_tol, larger than tau, the tolerance on the front between its vertices, absolute: a front edge or triangle with a point farther than this from the level set is cut there. <= 0 (default): 10 times EXPERIMENTAL_t_ops_grow_tau. A value larger than the mesh turns these cuts off, but beside a forbidden feature it is at most max(tau, EXPERIMENTAL_t_ops_growth_termination_len)."
   },
   {
     "pointer": "/EXPERIMENTAL_t_ops_grow_tau_prime",
