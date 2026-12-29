@@ -11,17 +11,20 @@ void Growth2d::remesh()
     set_remeshing(all);
     hold_front();
     m_mesh.m_edge_split_mode = EdgeSplitMode::Optimization;
+    if (all && !std::exchange(m_coarsened, true)) { // the order, as in 3D
+        m_mesh.collapse_all_edges(false);
+        m_mesh.swap_all_edges();
+    }
     const size_t first = m_mesh.vert_capacity(); // the id of the first vertex the splits make
     m_mesh.split_all_edges();
-    if (all) place_split_vertices(first);
-    if (all) m_mesh.collapse_all_edges(true);
-    m_mesh.swap_all_edges();
     if (all) {
-        m_mesh.m_growth = this;
-        m_mesh.smooth_all_vertices(1); // a front vertex onto the front after the splits, as in 3D
-        m_mesh.m_growth = nullptr;
-        m_mesh.round_all_vertices();
+        place_split_vertices(first);
+        smooth();
+        m_mesh.collapse_all_edges(true);
+        smooth();
     }
+    m_mesh.swap_all_edges();
+    if (all) smooth();
     release_front();
     m_mesh.m_offset_params = params;
     m_mesh.m_op_rules = OpRules::Loop;
@@ -29,6 +32,14 @@ void Growth2d::remesh()
     m_mesh.NUM_THREADS = params.num_threads;
     m_oriented_from = 0;
     if (!positively_oriented()) m_stopped = true;
+}
+
+void Growth2d::smooth()
+{
+    m_mesh.m_growth = this;
+    m_mesh.smooth_all_vertices(1); // a front vertex onto the front after the splits, as in 3D
+    m_mesh.m_growth = nullptr;
+    m_mesh.round_all_vertices();
 }
 
 void Growth2d::set_remeshing(const bool all)

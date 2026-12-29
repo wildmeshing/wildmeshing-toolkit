@@ -453,7 +453,7 @@
     "pointer": "/num_smoothing_passes",
     "type": "int",
     "default": 1,
-    "doc": "Smoothing passes after each turn's split, collapse and swap, in the loop and in the remesh passes, when interleaved_smoothing is off."
+    "doc": "Smoothing passes after each turn's split, collapse and swap, in the loop and in the remesh passes, when interleaved_smoothing is off. Not read with EXPERIMENTAL_t_ops_grow, which makes one smoothing pass after each of the three groups."
   },
   {
     "pointer": "/length_rel",
@@ -483,13 +483,13 @@
     "pointer": "/interleaved_smoothing",
     "type": "bool",
     "default": false,
-    "doc": "Run split, collapse and swap as three groups, each followed by interleaved_smoothing_passes smoothing passes, instead of one group followed by num_smoothing_passes."
+    "doc": "Run split, collapse and swap as three groups, each followed by interleaved_smoothing_passes smoothing passes, instead of one group followed by num_smoothing_passes. Not read with EXPERIMENTAL_t_ops_grow, which makes one smoothing pass after each of the three groups."
   },
   {
     "pointer": "/interleaved_smoothing_passes",
     "type": "int",
     "default": 2,
-    "doc": "Smoothing passes after each operation group when interleaved_smoothing is on, in the loop and the remesh passes."
+    "doc": "Smoothing passes after each operation group when interleaved_smoothing is on, in the loop and the remesh passes. Not read with EXPERIMENTAL_t_ops_grow, which makes one smoothing pass after each of the three groups."
   },
   {
     "pointer": "/colored_smoothing",

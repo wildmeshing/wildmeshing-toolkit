@@ -14,20 +14,24 @@ void Growth3d::remesh()
     set_remeshing(all);
     hold_front();
     m_mesh.m_edge_split_mode = EdgeSplitMode::Optimization;
+    // mesh_improvement()'s order with interleaved_smoothing on: once at the start collapses of
+    // edges of any length and swaps, then splits, collapses and swaps, a smoothing pass after each.
+    if (all && !std::exchange(m_coarsened, true)) {
+        m_mesh.collapse_all_edges(false);
+        m_mesh.swap_all_edges_all();
+        m_mesh.swap_all_faces();
+    }
     const size_t first = m_mesh.vert_capacity(); // the id of the first vertex the splits make
     m_mesh.split_all_edges();
-    if (all) place_split_vertices(first);
-    if (all) m_mesh.collapse_all_edges(true);
+    if (all) {
+        place_split_vertices(first);
+        smooth();
+        m_mesh.collapse_all_edges(true);
+        smooth();
+    }
     m_mesh.swap_all_edges_all();
     m_mesh.swap_all_faces();
-    if (all) {
-        m_mesh.m_growth = this;
-        // Each step of a front vertex is projected onto the front as it was after the splits,
-        // the engine's rule for a tracked surface.
-        m_mesh.smooth_all_vertices(1);
-        m_mesh.m_growth = nullptr;
-        m_mesh.round_all_vertices();
-    }
+    if (all) smooth();
     release_front();
     m_mesh.m_offset_params = params;
     m_mesh.m_op_rules = OpRules::Loop;
@@ -35,6 +39,16 @@ void Growth3d::remesh()
     m_mesh.NUM_THREADS = params.num_threads;
     m_oriented_from = 0;
     if (!positively_oriented()) m_stopped = true;
+}
+
+void Growth3d::smooth()
+{
+    m_mesh.m_growth = this;
+    // Each step of a front vertex is projected onto the front as it was after the splits,
+    // the engine's rule for a tracked surface.
+    m_mesh.smooth_all_vertices(1);
+    m_mesh.m_growth = nullptr;
+    m_mesh.round_all_vertices();
 }
 
 void Growth3d::set_remeshing(const bool all)

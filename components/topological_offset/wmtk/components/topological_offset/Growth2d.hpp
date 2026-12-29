@@ -322,14 +322,20 @@ private:
 
     // ---- GrowthRemesh2d.cpp, what the engine's remeshing passes need of us
 
-    /// The engine's split, collapse, swap and smoothing passes, once each, on num_threads threads
-    /// (the rest of Growth runs on one). The rules are TriWild's and two of ours: no operation folds
-    /// the front (TopoOffsetTriMesh::front_folds_after()), and move_allowed(). After the splits
-    /// place_split_vertices() moves the vertices they made on the front. The boundary of the domain
-    /// counts for the topology (TopoOffsetTriMesh::edge_is_on_surface()).
+    /// The engine's passes, on num_threads threads (the rest of Growth runs on one). After a kept
+    /// pass from I: splits, collapses and swaps, one smoothing pass after each; the first time,
+    /// collapses of edges of any length and swaps before them. After an undone pass: splits and
+    /// swaps only. After the splits place_split_vertices() moves the vertices they made on the
+    /// front. This is mesh_improvement()'s order with interleaved_smoothing on; that key and the
+    /// two numbers of smoothing passes are not read. The rules are TriWild's and two of ours: no
+    /// operation folds the front (TopoOffsetTriMesh::front_folds_after()), and move_allowed(). The
+    /// boundary of the domain counts for the topology (TopoOffsetTriMesh::edge_is_on_surface()).
     void remesh();
-    /// The settings of the passes, for remesh() alone: TriWild's rules, no collapse of an edge that
-    /// is long enough, the front in an envelope of width l; one thread but for `all`.
+    /// One smoothing pass, each vertex by move_allowed().
+    void smooth();
+    /// The settings of the passes, for remesh() alone: TriWild's rules, no collapse that leaves an
+    /// edge longer than 4/3 of its target length, the front in an envelope of width l; one thread
+    /// but for `all`.
     void set_remeshing(bool all);
     /// The front a tracked curve within l of where it is now, as the remesh pass of the offset
     /// without Growth has it (TopoOffsetTriMesh::optimize_construction_pass()).
@@ -381,6 +387,7 @@ private:
     FrontCounts m_front; // places_off()'s
     double m_stall_worst = 0.; // the worst AMIPS when it was last above stop_energy
     int m_stall_cooldown = 0; // the rounds the stall refinement still waits
+    bool m_coarsened = false; // remesh() has made its opening collapses
 
     // ---- the pass from I
 

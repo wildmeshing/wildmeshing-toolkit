@@ -456,17 +456,23 @@ private:
 
     // ---- GrowthRemesh3d.cpp, what the engine's remeshing passes need of us
 
-    /// The engine's split, collapse, swap and smoothing passes, once each, on num_threads threads.
-    /// The rest of Growth uses those only to read (read_ahead(), read_f()), and what it does is the
-    /// same on any number of them. The rules are TetWild's and three of ours: no operation folds the
-    /// front (TopoOffsetTetMesh::tracked_surface_after()), no swap changes it
-    /// (swap_before_surface()), and move_allowed(). After the splits place_split_vertices() moves
-    /// the vertices they made on the front. The boundary of the domain counts for the
-    /// topology (TopoOffsetTetMesh::face_is_on_surface()).
+    /// The engine's passes, on num_threads threads. After a kept pass from I: splits, collapses and
+    /// swaps, one smoothing pass after each; the first time, collapses of edges of any length and
+    /// swaps before them. After an undone pass: splits and swaps only. After the splits
+    /// place_split_vertices() moves the vertices they made on the front. This is
+    /// mesh_improvement()'s order with interleaved_smoothing on; that key and the two numbers of
+    /// smoothing passes are not read. The rest of Growth uses those threads only to read
+    /// (read_ahead(), read_f()), and what it does is the same on any number of them. The rules are
+    /// TetWild's and three of ours: no operation folds the front
+    /// (TopoOffsetTetMesh::tracked_surface_after()), no swap changes it (swap_before_surface()),
+    /// and move_allowed(). The boundary of the domain counts for the topology
+    /// (TopoOffsetTetMesh::face_is_on_surface()).
     void remesh();
-    /// The settings of the passes, for remesh() alone: TetWild's rules, no collapse of an edge that
-    /// is long enough, no fold of the front, the front in an envelope of width l; one thread but
-    /// for `all`.
+    /// One smoothing pass, each vertex by move_allowed().
+    void smooth();
+    /// The settings of the passes, for remesh() alone: TetWild's rules, no collapse that leaves an
+    /// edge longer than 4/3 of its target length, no fold of the front, the front in an envelope of
+    /// width l; one thread but for `all`.
     void set_remeshing(bool all);
     /// The front a tracked surface within l of where it is now, as the remesh pass of the
     /// offset without Growth has it (TopoOffsetTetMesh::optimize_construction_pass()).
@@ -530,6 +536,7 @@ private:
     FrontCounts m_front; // places_off()'s
     double m_stall_worst = 0.; // the worst AMIPS when it was last above stop_energy
     int m_stall_cooldown = 0; // the rounds the stall refinement still waits
+    bool m_coarsened = false; // remesh() has made its opening collapses
 
     // ---- the pass from I
 
