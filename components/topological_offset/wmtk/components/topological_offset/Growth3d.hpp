@@ -210,6 +210,12 @@ private:
     /// Whether the edge or triangle x was a simplex of the front before the trial.
     template <size_t N>
     bool was_on_front(const std::array<size_t, N>& x);
+    /// grow_front() in a trial, then cut_at_new_folds() and grow_front() while there is such a cut.
+    void grow_trial();
+    /// Makes the max_tol cuts due on the edges of the front triangles at the folds that the trial
+    /// made; whether there was one. Only edges that the front had before the trial, so each is cut
+    /// at most once.
+    bool cut_at_new_folds();
     /// The tets at the vertices vs, now and before the trial.
     std::vector<size_t> trial_tets(const std::vector<size_t>& vs);
     /// Ends the trial; whether it was kept.

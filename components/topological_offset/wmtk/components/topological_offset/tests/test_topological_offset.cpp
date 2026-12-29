@@ -9842,6 +9842,90 @@ TEST_CASE("growth-settings", "[offset][3d][growth]" + release_only)
     check_growth_settings(box_grid({{"a", {{2, 4, 2, 4, 2, 4}}}}), cells_tagged);
 }
 
+TEST_CASE("growth-cuts-two-front-edges", "[offset][3d][growth]" + release_only)
+{
+    // Two front edges leave one vertex almost in line, 1 tau apart at their middles, where both are
+    // 14.6 tau inside the level set, with a front vertex beside the middle of each. The max_tol cut
+    // of either alone folds the front at the other, so one trial makes both cuts. It does not free
+    // every such pair: with the vertices beside them at 0.04 instead of 0.06 a fold is left at an
+    // edge that the trial itself made, which it does not cut, and only the remeshing goes on there.
+    const double r = 0.01, distance = 0.1, max_tol = 0.01;
+    const auto d = [&](const Vector3d& p) {
+        return (p.cwiseAbs().array() - r).max(0.).matrix().norm();
+    };
+    // One triangulation of the surface of [-1, 1]^3: the corners, on top the vertex 8, the other
+    // ends 9 and 10 and the two beside the edges, and the middles of the other sides.
+    Eigen::Matrix<double, 18, 3, Eigen::RowMajor> P;
+    P << -1, -1, -1, 1, -1, -1, -1, 1, -1, 1, 1, -1, -1, -1, 1, 1, -1, 1, -1, 1, 1, 1, 1, 1, -0.65,
+        0, 1, 0.65, -0.01, 1, 0.65, 0.01, 1, 0, 0.06, 1, 0, -0.06, 1, 0, 0, -1, -1, 0, 0, 1, 0, 0,
+        0, -1, 0, 0, 1, 0;
+    Eigen::Matrix<int, 32, 3, Eigen::RowMajor> F;
+    F << 8, 9, 10, 8, 10, 11, 8, 12, 9, 8, 11, 6, 11, 7, 6, 11, 10, 7, 8, 4, 12, 12, 4, 5, 12, 5, 9,
+        8, 6, 4, 9, 10, 5, 10, 5, 7, 13, 0, 2, 13, 2, 3, 13, 3, 1, 13, 1, 0, 14, 0, 4, 14, 4, 6, 14,
+        6, 2, 14, 2, 0, 15, 1, 3, 15, 3, 7, 15, 7, 5, 15, 5, 1, 16, 0, 1, 16, 1, 5, 16, 5, 4, 16, 4,
+        0, 17, 2, 6, 17, 6, 7, 17, 7, 3, 17, 3, 2;
+    // The body is [-r, r]^3, a cone over it; around it two layers of cells, to the same
+    // triangulation with its vertices on the level set and from there to the box.
+    const int n = int(P.rows());
+    Eigen::MatrixXd V = Eigen::MatrixXd::Zero(1 + 3 * n, 3);
+    for (int i = 0; i < n; ++i) {
+        double in = 0., out = 1.;
+        for (int k = 0; k < 60; ++k) {
+            const double t = (in + out) / 2.;
+            (d(t * P.row(i).transpose()) < distance ? in : out) = t;
+        }
+        V.row(1 + i) = r * P.row(i);
+        V.row(1 + n + i) = out * P.row(i);
+        V.row(1 + 2 * n + i) = P.row(i);
+    }
+    Eigen::MatrixXi T(7 * F.rows(), 4);
+    for (Eigen::Index i = 0; i < F.rows(); ++i) {
+        std::array<int, 3> f = {{F(i, 0) + 1, F(i, 1) + 1, F(i, 2) + 1}};
+        std::sort(f.begin(), f.end());
+        T.row(i) << 0, f[0], f[1], f[2];
+        for (const int k : {0, 1}) {
+            const int in = k * n, out = in + n;
+            const Eigen::Index at = F.rows() + 6 * i + 3 * k;
+            T.row(at) << in + f[0], in + f[1], in + f[2], out + f[2];
+            T.row(at + 1) << in + f[0], in + f[1], out + f[1], out + f[2];
+            T.row(at + 2) << in + f[0], out + f[0], out + f[1], out + f[2];
+        }
+    }
+    for (Eigen::Index i = 0; i < T.rows(); ++i) {
+        Eigen::Matrix3d e;
+        for (int k = 0; k < 3; ++k) e.row(k) = V.row(T(i, k + 1)) - V.row(T(i, 0));
+        if (e.determinant() < 0) std::swap(T(i, 2), T(i, 3));
+    }
+    DataMatrix<uint8_t> tags = DataMatrix<uint8_t>::Zero(T.rows(), 2);
+    tags.col(0).head(F.rows()).setOnes();
+    tags.col(1).tail(T.rows() - F.rows()).setOnes();
+    MeshData m = io::geometry_data(V, T, CellType::Tetrahedron);
+    m.cells.at(CellType::Tetrahedron).attributes["tags"] = {
+        tags,
+        std::vector<std::string>{"a", "ambient"}};
+
+    const MeshData grown = grow_offsets(
+        m,
+        nlohmann::json::array(
+            {{{"selection", "a"}, {"output_tags", {"new"}}, {"target_distance", distance}}}),
+        {{"EXPERIMENTAL_t_ops_grow_max_tol", max_tol},
+         {"remeshing_during_optim", false},
+         {"max_rounds", 1}});
+    // The front: the faces of one cell of the offset that are not on the body.
+    std::map<std::array<std::array<double, 3>, 3>, int> cells_at;
+    for (const CellCorners& c : cells_tagged(grown, "new"))
+        for (size_t i = 0; i < 4; ++i)
+            ++cells_at[{{c[i == 0 ? 1 : 0], c[i < 2 ? 2 : 1], c[i < 3 ? 3 : 2]}}];
+    size_t n_front = 0;
+    for (const auto& [f, count] : cells_at) {
+        const auto x = [&f = f](const size_t i) { return Vector3d(f[i][0], f[i][1], f[i][2]); };
+        if (count != 1 || d((x(0) + x(1) + x(2)) / 3.) < 1e-12) continue;
+        ++n_front;
+        for (size_t i = 0; i < 3; ++i) CHECK(d((x(i) + x((i + 1) % 3)) / 2.) >= distance - max_tol);
+    }
+    CHECK(n_front > 0);
+}
+
 TEST_CASE("growth-several-offsets", "[offset][3d][growth]" + release_only)
 {
     const std::array<int, 6> a = {{1, 2, 3, 4, 3, 4}};

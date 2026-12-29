@@ -582,6 +582,50 @@ bool Growth3d::trial_ok()
     return true;
 }
 
+void Growth3d::grow_trial()
+{
+    grow_front();
+    while (!m_stopped && cut_at_new_folds()) grow_front();
+}
+
+// Two long front edges from one vertex, almost in line, both past max_tol: the cut of either alone
+// folds the front at the other. In the aeropress model at 10 tau two such edges, 0.03 tau apart
+// where both are 17 tau inside, stayed uncut in every round, and the vertices that the remeshing
+// then made on them stayed off the level set: 4,303 of them after 17 rounds. Only edges that the
+// front had before the trial: with its own too, a trial of the first round made 83 cuts and more.
+// In 2D no two cuts wait for each other so: at a front vertex both turn its two front edges towards
+// each other, or both away.
+bool Growth3d::cut_at_new_folds()
+{
+    for (size_t v = m_trial.first_vertex; v < m_mesh.vert_capacity(); ++v)
+        m_trial.changed.insert(v);
+    std::vector<size_t> vs;
+    for (const size_t v : m_trial.changed)
+        if (is_live(v)) vs.push_back(v);
+    m_gap_memo.clear();
+    std::vector<E2> due;
+    for (const E2& fold : reachable_folds(front_simplices(vs).first)) {
+        if (m_folds_before.count(fold)) continue;
+        for (const F3& f : faces_at_edge(fold[0], fold[1]))
+            if (front_face(f))
+                for (const E2& e : edges_of_face(f))
+                    if (past_max_tol(edge_rule(e)) && was_on_front(e)) due.push_back(e);
+    }
+    m_gap_memo.clear();
+    vector_unique(due);
+    for (const E2& e : due) {
+        for (const size_t t : tids_at_edge(e[0], e[1]))
+            for (const size_t v : m_mesh.oriented_tet_vids(t)) {
+                m_trial.changed.insert(v);
+                m_trial.around.insert(v);
+            }
+        const size_t m = cut_edge(e);
+        if (on_front(m)) queue1(m);
+    }
+    m_stopped = !positively_oriented();
+    return !due.empty();
+}
+
 std::vector<size_t> Growth3d::trial_tets(const std::vector<size_t>& vs)
 {
     std::vector<size_t> ts;
@@ -649,7 +693,7 @@ bool Growth3d::try_vertex(const size_t v, const bool all)
     m_trial.takes_all = all;
     m_trial.taken = {v};
     queue1(v);
-    grow_front();
+    grow_trial();
     if (trial_end()) return true;
     for (const size_t w : m_trial.taken) m_undone_cuts[id(w)] = cells_around(id(w));
     return false;
@@ -746,7 +790,7 @@ bool Growth3d::max_tol_cut(const std::vector<size_t>& x)
     m_stopped = !positively_oriented();
     if (!m_stopped) {
         if (on_front(m)) queue1(m);
-        grow_front();
+        grow_trial();
     }
     if (trial_end()) return true;
     m_undone_cuts[x] = cells_around(x);
