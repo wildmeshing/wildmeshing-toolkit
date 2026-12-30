@@ -213,7 +213,10 @@ class ExtrusionDirections(unittest.TestCase):
         self.assertGreaterEqual(report["extrusion_pinched_vertices"], 1)
         self.assertLess(report["#iterations"], 80)
         bad = np.where(ok == 0)[0]
-        self.assertTrue(np.all(np.linalg.norm(V[bad], axis=1) < 1e-9))
+        # It is the touching vertex. tetwild does not pin such a vertex (holds_touching_sheets()):
+        # it can slide along the spheres by about 0.035 before a face leaves the envelope. The
+        # other input vertices are 0.27 or more from the origin.
+        self.assertTrue(np.all(np.linalg.norm(V[bad], axis=1) < 0.05))
         self.assertTrue(np.all(M[bad] < EPS))
         with self.assertRaisesRegex(RuntimeError, "no feasible extrusion direction"):
             run(*touching_spheres(), throw_on_fail=True)
