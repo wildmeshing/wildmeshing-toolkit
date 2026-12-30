@@ -32,6 +32,7 @@ namespace wmtk::python {
 namespace {
 
 using components::tracking::CollapsePatch;
+using components::tracking::CurveAnchors;
 using components::tracking::CurveMapOptions;
 using components::tracking::CurveMapWarnings;
 using components::tracking::CurveTracking;
@@ -56,6 +57,13 @@ std::vector<uint8_t> bytes_of(const py::bytes& history)
 {
     const std::string data = history;
     return {data.begin(), data.end()};
+}
+
+CurveAnchors anchors_of(const std::string& anchors)
+{
+    if (anchors == "arc_length") return CurveAnchors::arc_length;
+    if (anchors == "nearest") return CurveAnchors::nearest;
+    throw py::value_error("anchors is 'arc_length' or 'nearest', not '" + anchors + "'");
 }
 
 Smoothing smoothing_of(const std::string& smoothing)
@@ -1051,10 +1059,13 @@ void bind_tracking(py::module_& module)
         "-- and points on the output by the two vertices of a tracked edge of the output mesh "
         "(output_by_vertices). Mapping never changes the object.")
         .def(
-            py::init([](const py::bytes& history, const std::string& smoothing) {
+            py::init([](const py::bytes& history,
+                        const std::string& smoothing,
+                        const std::string& anchors) {
                 const std::vector<uint8_t> bytes = bytes_of(history);
                 CurveMapOptions options;
                 options.smoothing = smoothing_of(smoothing);
+                options.anchors = anchors_of(anchors);
                 require_kind(bytes, 2);
                 return built<CurveTracking>([&] {
                     return std::make_unique<CurveTracking>(
@@ -1064,13 +1075,20 @@ void bind_tracking(py::module_& module)
             }),
             "history"_a,
             "smoothing"_a = "flatten",
+            "anchors"_a = "arc_length",
             "Build the map from the bytes of a curve history. smoothing: 'flatten' or "
-            "'barycentric'.")
+            "'barycentric'. anchors: 'arc_length' or 'nearest', how the map follows an operation "
+            "that moves a junction, an end or a feature point, welds two places on the curves, or "
+            "folds a chain back on itself -- nearest where input curves lie on each other within "
+            "the envelope (strokes drawn twice), which arc length maps far along the curve.")
         .def_static(
             "load",
-            [](const std::filesystem::path& path, const std::string& smoothing) {
+            [](const std::filesystem::path& path,
+               const std::string& smoothing,
+               const std::string& anchors) {
                 CurveMapOptions options;
                 options.smoothing = smoothing_of(smoothing);
+                options.anchors = anchors_of(anchors);
                 require_kind(history::read_history(path), 2);
                 return built<CurveTracking>([&] {
                     return std::make_unique<CurveTracking>(
@@ -1080,6 +1098,7 @@ void bind_tracking(py::module_& module)
             },
             "path"_a,
             "smoothing"_a = "flatten",
+            "anchors"_a = "arc_length",
             "Build the map from a curve history file, as from its bytes.")
         .def(
             "to_output",
@@ -1101,10 +1120,9 @@ void bind_tracking(py::module_& module)
             "warnings"_a = false,
             "bary_lo"_a = py::none(),
             "with_lo"_a = false,
-            (std::string(
-                 "Points on the output curves, to the input: the inverse map. The two "
-                 "vertices may be given in either order, the coordinates following "
-                 "them. ") +
+            (std::string("Points on the output curves, to the input: the inverse map. The two "
+                         "vertices may be given in either order, the coordinates following "
+                         "them. ") +
              kIds +
              " bary_lo: float64 (n, 2) or None, the low parts of bary in double-double. "
              "with_lo=True: returns (ids, bary, bary_lo), or with warnings appended.")

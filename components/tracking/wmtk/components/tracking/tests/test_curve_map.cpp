@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <random>
@@ -400,6 +401,75 @@ TEST_CASE("curve-map-junction-moves-along-a-branch", "[tracking][curves]")
     CHECK(
         (at(q, map.output_vertices(), map.output_segments()) - Eigen::Vector3d(1, 0, 0)).norm() <
         1e-12);
+}
+
+namespace {
+/// The largest distance, over points spread along the output, between a point and where the map
+/// sends it on the input.
+double largest_offset(const CurveMap& map)
+{
+    const auto pts = random_points(map, false, 400);
+    const auto there = map.to_input(pts);
+    double worst = 0;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        REQUIRE(there[i].segment != kNoVertex);
+        worst = std::max(
+            worst,
+            (at(there[i], map.input_vertices(), map.input_segments()) -
+             at(pts[i], map.output_vertices(), map.output_segments()))
+                .norm());
+    }
+    return worst;
+}
+} // namespace
+
+TEST_CASE("curve-map-anchors-junction-slides-along-an-overlap", "[tracking][curves]")
+{
+    // Two curves lying on each other, 0.01 apart at most, crossing at a grazing angle at the
+    // junction 1 = (5, 0) -- a stroke drawn twice -- and the junction collapses into 2 = (8, 0):
+    // within any envelope wider than 0.01, as the operations allow. Arc length maps each branch
+    // at the junction onto what it became, so the branches it did not move along stretch: a
+    // point near the new junction maps back near the old one, 3 away. Nearest keeps every point
+    // where it is, up to the gap between the curves.
+    CurveHistory h;
+    h.vertices = {
+        Eigen::Vector3d(0, 0, 0),
+        Eigen::Vector3d(5, 0, 0),
+        Eigen::Vector3d(8, 0, 0),
+        Eigen::Vector3d(10, 0, 0),
+        Eigen::Vector3d(0, -0.01, 0),
+        Eigen::Vector3d(10, 0.01, 0)};
+    h.vertex_alive.assign(6, 1);
+    h.faces = {{{0, 1}}, {{1, 2}}, {{2, 3}}, {{4, 1}}, {{1, 5}}};
+    h.face_alive.assign(5, 1);
+    h.edits.push_back({EditKind::collapse_edge, {1, 2}, {}, {}});
+    CHECK(largest_offset(CurveMap(h)) > 1);
+    tracking::CurveMapOptions options;
+    options.anchors = tracking::CurveAnchors::nearest;
+    CHECK(largest_offset(CurveMap(h, options)) < 0.011);
+}
+
+TEST_CASE("curve-map-anchors-stroke-folded-back", "[tracking][curves]")
+{
+    // A stroke runs out to the tip 2 = (4, 0) and back 0.01 above itself, and the tip collapses
+    // into 1 = (2, 0): the chain 0-1-3-4 now turns back at 1. Arc length spreads the way out and
+    // back (8 long) over the 4 the chain became: a point on the way back maps a whole unit along
+    // it. Nearest keeps every point where it is, up to the gap.
+    CurveHistory h;
+    h.vertices = {
+        Eigen::Vector3d(0, 0, 0),
+        Eigen::Vector3d(2, 0, 0),
+        Eigen::Vector3d(4, 0, 0),
+        Eigen::Vector3d(2, 0.01, 0),
+        Eigen::Vector3d(0, 0.01, 0)};
+    h.vertex_alive.assign(5, 1);
+    h.faces = {{{0, 1}}, {{1, 2}}, {{2, 3}}, {{3, 4}}};
+    h.face_alive.assign(4, 1);
+    h.edits.push_back({EditKind::collapse_edge, {2, 1}, {}, {}});
+    CHECK(largest_offset(CurveMap(h)) > 0.5);
+    tracking::CurveMapOptions options;
+    options.anchors = tracking::CurveAnchors::nearest;
+    CHECK(largest_offset(CurveMap(h, options)) < 0.011);
 }
 
 TEST_CASE("curve-map-end-erodes", "[tracking][curves]")

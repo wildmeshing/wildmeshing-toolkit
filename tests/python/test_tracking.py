@@ -532,6 +532,44 @@ class Classes(unittest.TestCase):
         self.assertEqual(t.build_warnings, info["build_warnings"])
         self.assertEqual(info["midpoints"], len(t.output_segments))
 
+    def test_curve_anchors_on_a_stroke_drawn_twice(self):
+        # One drawing: a frame and a line drawn twice, the second stroke from x = 8 back to 3 with
+        # other vertex spacing. triwild merges the two strokes where they lie on each other; with
+        # anchors="arc_length" points on the merged curve map far along it (hundreds of eps),
+        # with "nearest" each maps within the envelope of where it is.
+        x, x2 = np.linspace(2, 8, 400), np.linspace(8, 3, 37)
+        strokes = [np.array([[0, 0], [10, 0], [10, 6], [0, 6], [0, 0]], float),
+                   np.c_[x, np.full(400, 3.0)], np.c_[x2, np.full(37, 3.0)]]
+        start = np.cumsum([0] + [len(p) for p in strokes])
+        V_in = np.concatenate(strokes)
+        E_in = np.concatenate([np.c_[np.arange(len(p) - 1), np.arange(1, len(p))] + o
+                               for p, o in zip(strokes, start)]).astype(np.int64)
+        drawing = {"curves": {"V": np.c_[V_in, np.zeros(len(V_in))],
+                              "cells": {"edge": {"connectivity": E_in}}}}
+        options = {"input": ["curves"], "history_output": "x", "eps_rel": 2.5e-4,
+                   "eps_simplify_rel": 1.25e-4, "length_rel": 0.05, "num_threads": 1,
+                   "skip_winding_number": True}
+        out, report = wm.triwild(options, drawing)
+        V = out["mesh"]["V"][:, :2]
+        E = out["mesh"]["cells"]["edge"]["connectivity"].astype(np.int64)
+        t = np.arange(5) / 4
+        ids, bary = np.repeat(E, 5, axis=0), np.tile(np.c_[1 - t, t], (len(E), 1))
+        P = bary[:, :1] * V[ids[:, 0]] + bary[:, 1:] * V[ids[:, 1]]
+        a, d = V_in[E_in[:, 0]], V_in[E_in[:, 1]] - V_in[E_in[:, 0]]
+        u = np.clip(((P[:, None] - a) * d).sum(2) / np.maximum((d * d).sum(1), 1e-300), 0, 1)
+        nearest = np.linalg.norm(a + u[..., None] * d - P[:, None], axis=2).min(1)
+
+        def offset(anchors):
+            seg, b = wm.CurveTracking(report["history"], anchors=anchors).to_input(ids, bary)
+            self.assertTrue((seg >= 0).all())
+            T = b[:, :1] * V_in[E_in[seg, 0]] + b[:, 1:] * V_in[E_in[seg, 1]]
+            return (np.linalg.norm(T - P, axis=1) - nearest).max() / report["eps"]
+
+        self.assertGreater(offset("arc_length"), 100)
+        self.assertLess(offset("nearest"), 1)
+        with self.assertRaisesRegex(ValueError, "anchors"):
+            wm.CurveTracking(report["history"], anchors="both")
+
     def test_curve_low_parts(self):
         t = wm.CurveTracking(self.curves)
         n = 200

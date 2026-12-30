@@ -49,6 +49,29 @@ struct CurveMapWarnings
     size_t total() const { return topology + merged_segments + overlapping + unlocated + replaced; }
 };
 
+/**
+ * @brief How a local map follows an operation that moves a junction, an end or a feature point
+ * along the curves, welds two places on them into one, or folds a chain back on itself.
+ *
+ * - arc_length: as every other operation, chain by chain by arc length, one to one.
+ * - nearest: each point on the segments the operation changes goes to the nearest point of the
+ *   segments on the other side.
+ *
+ * Arc length assumes the chain before and the chain after run along the same curve. They do not
+ * where two input curves lie on each other within the envelope -- a stroke drawn twice, or two
+ * strokes crossing at a grazing angle -- and the operations slide a junction along the overlap,
+ * weld the two curves, or collapse the tip of a stroke that runs out and back: arc length then
+ * spreads the stretch the junction moved, or the way out and back, over what the curve became,
+ * and a point maps far along the curve from where it is, by up to the length of the overlap. A
+ * curve drawing whose strokes overlap shows it everywhere (hundreds of envelope widths); nearest
+ * keeps every point within the envelope of where it is. It gives up the one-to-one map there:
+ * where two curves became one, both map onto it and it maps back onto one of them.
+ */
+enum class CurveAnchors {
+    arc_length,
+    nearest,
+};
+
 /// How a CurveMap is built.
 struct CurveMapOptions
 {
@@ -57,6 +80,10 @@ struct CurveMapOptions
     /// flatten keeps it where it was along the curve, by arc length between the vertices that
     /// stay, as every other operation is mapped.
     Smoothing smoothing = Smoothing::flatten;
+    /// How the map follows an operation that moves a junction, an end or a feature point, welds
+    /// two places on the curves into one, or leaves a chain folded back on itself (a turn of
+    /// more than 120 degrees between consecutive segments): see CurveAnchors.
+    CurveAnchors anchors = CurveAnchors::arc_length;
 };
 
 /**
@@ -113,6 +140,8 @@ public:
 
     /// How many operations needed a local map, by kind (index: history::EditKind).
     const std::array<size_t, 16>& steps_by_kind() const { return m_steps_by_kind; }
+    /// How many local maps went by nearest point (Step::near_before).
+    size_t nearest_steps() const { return m_nearest_steps; }
 
 private:
     /// A polyline: segments end to end, each run from its first corner to its second or back.
@@ -162,9 +191,19 @@ private:
         /// Their low parts (history::VertexMove::lo); empty when all zero.
         std::vector<std::array<Eigen::Vector3d, 2>> before_lo, after_lo;
         std::vector<std::vector<uint64_t>> to_after, to_before;
+        /// CurveAnchors::nearest, where an operation moves a junction, an end or a feature point,
+        /// welds two places on the curves or folds a chain back: the changed segments before and
+        /// after, by segment, with their corners' positions. A point on one goes to the nearest
+        /// point of the other side, instead of along the chains.
+        std::vector<std::pair<uint64_t, std::array<Eigen::Vector3d, 2>>> near_before, near_after;
     };
 
-    void build_local(history::CurveReplay& r, const history::Edit& e, Step& step, bool flatten);
+    void build_local(
+        history::CurveReplay& r,
+        const history::Edit& e,
+        Step& step,
+        bool flatten,
+        bool nearest);
     void build_renumbering(history::CurveReplay& r, const history::Edit& e, Step& step);
     void build_embed(history::CurveReplay& r, const history::Edit& e, Step& step);
     void build_replace(history::CurveReplay& r, const history::Edit& e, Step& step);
@@ -193,6 +232,7 @@ private:
     std::vector<std::array<uint64_t, 2>> m_features;
     std::vector<uint64_t> m_out_features;
     std::array<size_t, 16> m_steps_by_kind = {};
+    size_t m_nearest_steps = 0;
 };
 
 } // namespace wmtk::components::tracking
