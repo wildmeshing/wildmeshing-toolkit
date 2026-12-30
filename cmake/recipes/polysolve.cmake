@@ -30,8 +30,7 @@ include(CPM)
 # Since 1b01e6c (the Eigen 5 fix) main also gained an MPI option that defaults to ON off Windows,
 # hence POLYSOLVE_WITH_MPI OFF below.
 #
-# polyfem (uday/imagesim) pins 621e8fb3, 6 commits before this one: with WMTK_WITH_POLYFEM it
-# builds on this one.
+# polyfem pins f0e4b059, 23 commits after this one: with WMTK_WITH_POLYFEM it builds on this one.
 #
 # wmtk alone solves only small dense systems (DenseNewton with Eigen::LDLT, optimization/solver.hpp),
 # so every sparse solver is off. polyfem's simulations need them (polyfem_sim asks for
