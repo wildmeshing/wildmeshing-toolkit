@@ -13,6 +13,19 @@ set(SRC_FILES
 	Optimize3d.cpp
 	FrontSmooth3d.cpp
 	Optimize2d.cpp
+	GrowthShared.hpp
+	GrowthShared.cpp
+	Growth2d.hpp
+	Growth2d.cpp
+	GrowthScaffold2d.cpp
+	GrowthOperation2d.cpp
+	GrowthRemesh2d.cpp
+	Growth3d.hpp
+	Growth3d.cpp
+	GrowthScaffold3d.cpp
+	GrowthOperation3d.cpp
+	GrowthRemesh3d.cpp
+	TrackedFeatures.hpp
 
 	TopoOffsetTriMesh.h
 	TopoOffsetTriMesh.cpp
@@ -30,6 +43,8 @@ set(SRC_FILES
 	ExactBandIntegral.cpp
 	ExactBandIntegral2D.hpp
 	ExactBandIntegral2D.cpp
+	GrowthExact.hpp
+	GrowthExact.cpp
 
 	topological_offset.hpp
 	topological_offset.cpp

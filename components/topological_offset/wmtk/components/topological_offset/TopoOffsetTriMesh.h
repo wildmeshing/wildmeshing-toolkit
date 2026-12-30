@@ -20,10 +20,13 @@
 #include "OffsetPotential.hpp"
 #include "Parameters.h"
 #include "SimplicialComplexBVH.hpp"
+#include "TrackedFeatures.hpp"
 
 using CellTag = std::set<int64_t>;
 
 namespace wmtk::components::topological_offset {
+
+class Growth2d;
 
 
 const int64_t TEMP_OFFSET_TRI_TAG = -1;
@@ -103,6 +106,7 @@ class EdgeExtra2d
 public:
     /// The construction label, as VertexExtra2d::label; not carried by the optimization's
     /// operations, so read only before it (and by the label clean-up's flips, which rewrite it).
+    /// Growth's remeshing carries the whole record (TopoOffsetTriMesh::m_carried_edges).
     int label = 0;
     /// The edge lies on the input's curve group (within its envelope): selectable as the complex
     /// by name, held in that group's tube. Re-derived by classify_curve_edges(); nothing
@@ -141,7 +145,8 @@ public: // mode for splitting in marching tets
         SphereTrace = 1, // marching_tris (construction_mode): sphere tracing along the edge to
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
-        Optimization = 2 // the optimization phase; the shared engine places the vertex
+        Optimization = 2, // the optimization phase; the shared engine places the vertex
+        TSplit = 3 // Growth's split: at m_t_split's fraction from its end
     };
 
 public:
@@ -374,6 +379,12 @@ public:
     bool offset_curves(const size_t k) const
     {
         return k < m_offset_curves.size() ? m_offset_curves[k] : m_phi_F.rows() == 0;
+    }
+    /// Whether hold_curves_and_points() holds entry k's own isolated points: only an entry's
+    /// without faces; Growth's every entry's, whose complex can have them beside its faces. As 3D's.
+    bool holds_curves(const size_t k) const
+    {
+        return m_offset_params.t_ops_grow || offset_curves(k);
     }
     /// The entry of Parameters::offsets a complex vertex (label 1) is on: 0 when there is one, so
     /// that a complex labelled by hand (the unit tests) is that entry's. As in 3D.
@@ -626,6 +637,8 @@ public:
     /// m_offset_envelope (containment_for()); without m_final_front_tube front vertices are not
     /// smoothed either (smooth_before()). The name is the removed final pass's.
     bool m_freeze_front = false;
+    /// Whether Growth remeshes (Growth2d::remesh()), which holds the front as a remesh pass does.
+    bool growth_remeshes() const { return m_offset_params.t_ops_grow && m_freeze_front; }
     /// A remesh pass with the front in its tube (every remesh pass sets it): a front vertex is
     /// smoothed like a vertex held on a region boundary, pulled to and kept in m_offset_envelope
     /// (smoothing_energy_envelope(), smoothing_containment_envelope()), under TriWild's rules
@@ -746,7 +759,8 @@ public:
      * TriWild's own rules (m_op_rules), as 3D's pass follows TetWild's.
      */
     bool optimize_construction_pass(const std::string& front_envelope);
-    /// The front's tube eps while optimize_construction_pass() runs; 0 at every other time. As 3D.
+    /// The front's tube eps while optimize_construction_pass() runs, and l while Growth remeshes; 0
+    /// at every other time. As 3D.
     double m_construction_envelope_eps = 0.;
     /// Which tube that is, for the log: "half_traced_distance", "envelope_size", "front_conv".
     std::string m_construction_envelope_name;
@@ -1037,6 +1051,18 @@ public:
         const LabelIds& l = m_edge_attribute[eid].labels();
         return !l.none() && size_t(*l.begin()) < m_edge_tag_names.size();
     }
+    /// The tags edge `e` carries itself: the curve group (on_curve) and its edge tags
+    /// (edge_has_tag()), as edge_bounds_regions() reads them.
+    CellTag edge_own_tags_held(const Tuple& e) const;
+    /// The tracked feature of a simplex, for Growth, read from all the input's tags, before Growth
+    /// writes the output tags. Each simplex lies in exactly one. A region: the triangles of one tag
+    /// set. An edge is tracked if it has an edge tag or its two sides differ; a curve: the tracked
+    /// edges with the same sides and edge tags. A point has a point tag, one, three or more, or two
+    /// different tracked edges at it. 3D's (TopoOffsetTetMesh), one dimension down.
+    using TrackedFeatures = topological_offset::TrackedFeatures;
+    int tracked_feature_f(TrackedFeatures& tf, size_t fid);
+    int tracked_feature_e(TrackedFeatures& tf, size_t a, size_t b);
+    int tracked_feature_v(TrackedFeatures& tf, size_t v);
     /// Point labels, the input points' (a tagged mesh's point block): bit j is the base's
     /// m_point_names[j], each name a tag id a selection (offsets) can name (m_point_tag_bit: id ->
     /// bit), past every other tag and with no boundary label (m_tag_label), an edge tag's id where the two
@@ -1738,6 +1764,9 @@ public:
         bool on_in_complex = false;
         /// The split edge's construction label, for its two halves (split_adjust_position()).
         int split_edge_label = 0;
+        /// Growth only: the EdgeExtra2d of the split edge and of the parents' other edges, for
+        /// split_adjust_position() to restore.
+        std::map<simplex::Edge, EdgeExtra2d> edge_extra;
     };
     wmtk::threading::enumerable_thread_specific<OptSplitCache2d> m_opt_split_cache;
 
@@ -2188,6 +2217,11 @@ public:
      * gone by collapse_after_vertex(), which is where the refresh runs. As in 3D.
      */
     mutable wmtk::threading::enumerable_thread_specific<std::vector<size_t>> m_collapse_edge_link;
+    /// Growth's edge labels (EdgeExtra2d) through a collapse or a swap: the edges whose slot or
+    /// ends it changes, each with its record, read before it and written after.
+    wmtk::threading::enumerable_thread_specific<std::vector<std::pair<simplex::Edge, EdgeExtra2d>>>
+        m_carried_edges;
+    void write_carried_edges();
     /// The swap energy rule's before-half: the sum of tri_energy() over the two faces the flip
     /// replaces, cached by swap_edge_before() and compared by swap_edge_after(). A face's energy
     /// is its own corners' and label's, so no face outside the two changes energy. 3D's
@@ -2205,6 +2239,11 @@ public:
     /// Every live offset-boundary edge as a sorted vertex pair. The 3D twin is
     /// offset_surface_faces().
     std::vector<std::array<size_t, 2>> offset_surface_edges() const;
+    /// Every live offset edge at vid, from vid's own face list alone: fn({vid, other end}, its band
+    /// face) for each, until fn returns true; returns whether one did. As 3D's
+    /// for_each_live_offset_face_at().
+    template <typename F>
+    bool for_each_live_offset_edge_at(size_t vid, F&& fn) const;
     /// Whether ANY live offset-boundary edge is incident to vid; reads only vid's own faces.
     bool vertex_has_live_offset_edge(size_t vid) const;
     /// Whether ANY tracked edge (m_is_surface_fs: a region boundary or the offset boundary) is
@@ -2273,13 +2312,25 @@ public:
     /// folds, and the ridge vertices with the largest field angle among their edges.
     /// `fold_vertices`, when given, receives every fold's vertex. 3D's count_folds(), whose
     /// folds are edges with two offset faces; as there, an offset edge on the domain boundary is
-    /// left out (3D's offset_face_normal_out_of_band() reads a face's two cells).
+    /// read only with `domain_boundary` (Growth, whose front goes on along it).
     struct FoldCount
     {
         size_t folds = 0, ridge_vertices = 0;
         double ridge_max_angle = 0.;
     };
-    FoldCount count_folds(std::vector<size_t>* fold_vertices = nullptr) const;
+    FoldCount count_folds(
+        std::vector<size_t>* fold_vertices = nullptr,
+        bool domain_boundary = false) const;
+    /// Whether vertex v is a fold (fold_test()), from v's triangles alone.
+    bool vertex_is_fold(size_t v) const;
+    /// Growth's check of the front, for which 2D's engine has no hooks (3D's
+    /// tracked_surface_before()): a collapse removing v, or a move of v, is refused if it makes a
+    /// fold of v or a neighbour that was none before. A split moves nothing and is not checked; no
+    /// swap changes the front.
+    void front_folds_before(size_t v);
+    bool front_folds_after() const;
+    /// v and its neighbours that are no fold before the operation.
+    mutable wmtk::threading::enumerable_thread_specific<std::vector<size_t>> m_unfolded_before;
     /// The band face carrying offset edge (a, b); -1 for none. 3D's front_face_band_cell().
     int64_t front_edge_band_face(size_t a, size_t b) const;
     /// Offset edge (a, b)'s unit normal in `n`, turned out of its band face (away from the face's
@@ -3089,12 +3140,18 @@ public:
      * energy decides in its place -- the sum of tri_energy() over the faces the collapse changes,
      * before (collapse_rules_and_state()) against after (collapse_edge_after()). The AMIPS bound
      * cannot refuse early: the energy is a sum, and a face's AMIPS term can rise while the sum
-     * falls. Under TriWild's rules (a remesh pass), the base's. As 3D's.
+     * falls. Under TriWild's rules, in a remesh pass the base's, for a rounded v1 q <= stop_energy
+     * or q <= ring_max; in Growth's remeshing q <= ring_max alone, the engine's rule in 3D,
+     * whatever stop_energy is. With 1e30 the base's rule let a collapse make any shape: on a mesh
+     * of 17000 triangles the remeshing raised the largest energy from 527 to 4506; with this rule
+     * it lowers it to 79.
      */
     bool collapse_quality_allowed(size_t v1, size_t v2, double q, double ring_max) const override
     {
-        // TriWild's rules (m_op_rules): the base's, q <= ring_max for a rounded v1.
-        return !triwild_rules() || TriOptimizerMesh::collapse_quality_allowed(v1, v2, q, ring_max);
+        if (!triwild_rules()) return true;
+        if (m_offset_params.t_ops_grow)
+            return !m_vertex_attribute.at(v1).m_is_rounded || q <= ring_max;
+        return TriOptimizerMesh::collapse_quality_allowed(v1, v2, q, ring_max);
     }
 
     /**
@@ -3343,6 +3400,26 @@ public:
     bool invariants(const std::vector<Tuple>& tris) override;
     //// overriden splits/invariants
 
+    /// Growth: O, the claimed region, grows from the input to the level set and the mesh is remeshed
+    /// around it, in place of the march, label growth and the optimization (Growth2d.hpp). The labels
+    /// say what is in O: 1 on the input, 2 on the rest of O, 0 off O.
+    void t_ops_grow();
+    friend class Growth2d; // it calls the engine's protected functions
+    /// Set around the smoothing of Growth's remeshing, which asks it about the level set
+    /// (Growth2d::move_allowed()); null elsewhere. As 3D's.
+    Growth2d* m_growth = nullptr;
+    /// Turns g, the direction toward the input at x, toward the forbidden set where that is nearer.
+    std::function<void(const Vector2d&, Vector2d&)> m_t_ops_grow_toward_forbidden;
+    /// The place of a split made by Growth (EdgeSplitMode::TSplit): at `fraction` of the edge from
+    /// its end `from`, exactly. new_vertex is the vertex the split made.
+    struct TSplitPlacement
+    {
+        size_t from = 0;
+        Rational fraction = Rational(0.5);
+        size_t new_vertex = size_t(-1);
+    };
+    wmtk::threading::enumerable_thread_specific<TSplitPlacement> m_t_split;
+
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// hold_curves_and_points(), repulsion_smoothing() when asked for, marching_tris() and the
     /// offset tagging. The optimization is optimize_offset(), which the driver calls afterwards.
@@ -3353,7 +3430,8 @@ public:
     /// (init_surfaces_and_boundaries(); the curve group among them), so what 3D tags and holds in
     /// tubes here -- its order-2 edges and feature curves, codimension 2 -- is in 2D a point,
     /// held by an anchor (the base's anchor_feature_points()): every vertex where the tracked
-    /// curves end (one tracked segment) or three or more meet, at order2_envelope_ratio x
+    /// curves end (one tracked segment), three or more meet, or one input's curve ends against
+    /// another's (some label on exactly one of its tracked segments), at order2_envelope_ratio x
     /// envelope_size, 3D's order-2 edges; every input point (a point block,
     /// VertexExtra2d::point_inputs), selected or not, with its label, at feature_envelope_ratio x
     /// envelope_size, 3D's feature curves and points; and the isolated points of a complex
@@ -3394,8 +3472,9 @@ public:
     void relabel_input_complex();
 
     /// Label connected simplicial complex components (simplices labelled 1 or 2) and return
-    /// their number. The driver compares the count before and after construction. As in 3D.
-    size_t flood_fill();
+    /// their number, and in `piece`, if given, the component of each such vertex. The driver
+    /// compares the count before and after construction. As in 3D.
+    size_t flood_fill(std::vector<size_t>* piece = nullptr);
     /// All one-ring vertices through input / offset edges (labelled 1 or 2).
     std::vector<size_t> connected_components_helper(const size_t v_id) const
     {
@@ -3428,9 +3507,9 @@ public:
 
     /**
      * @brief update 'tags' data for triangles in the offset region (tris labelled 2) based on
-     * the given offset tag values in m_offset_params.offset_tag_value
+     * the given offset tag values in m_offset_params.offset_tag_value. `entries` as in 3D.
      */
-    void set_offset_tri_tags();
+    void set_offset_tri_tags(const std::vector<size_t>& entries = {});
     /// The edges the band covers (band triangles on both sides), not of the input complex: their
     /// edge tags and the curve group give way unless protected_tags keeps them. Run after
     /// set_offset_tri_tags() and by label growth after each flip pass. 3D's

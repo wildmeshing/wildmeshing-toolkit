@@ -79,6 +79,18 @@ bool TopoOffsetTriMesh::split_edge_before(const Tuple& t)
             c.parent_q_max = std::max(c.parent_q_max, get_quality(fid));
             c.parent_flatness = std::min(c.parent_flatness, face_flatness(fid));
         }
+        // Growth: the EdgeExtra2d of the parents' edges, the split edge's among them, for
+        // split_adjust_position(). 3D's edge labels are captured too (edge_label_capture()).
+        c.edge_extra.clear();
+        if (m_offset_params.t_ops_grow) {
+            for (const size_t fid : parents) {
+                const auto vs = oriented_tri_vids(fid);
+                for (size_t j = 0; j < 3; ++j) {
+                    const simplex::Edge pe(vs[j], vs[(j + 1) % 3]);
+                    c.edge_extra[pe] = m_edge_extra[edge_id_from_simplex(pe)];
+                }
+            }
+        }
         // An In entry's complex has no face to carry it: read it here, on the parents. 3D's
         // faces there carry their 1 through the operations (swap_before_surface()).
         c.on_in_complex = false;
@@ -150,6 +162,18 @@ bool TopoOffsetTriMesh::marching_split_edge_before(const Tuple& t)
             cache.split_fraction = Rational(0.5);
             ++m_marching_midpoint_splits;
         }
+    } else if (m_edge_split_mode == EdgeSplitMode::TSplit) {
+        // Growth's split: at the fraction m_t_split holds, from the end it names.
+        const TSplitPlacement& placement = m_t_split.local();
+        const size_t from = placement.from;
+        if (from != cache.v1_id && from != cache.v2_id) {
+            log_and_throw_error("t_split: vertex {} is no end of the edge split", from);
+        }
+        const size_t to = from == cache.v1_id ? cache.v2_id : cache.v1_id;
+        const Vector2d& pf = m_vertex_attribute[from].m_posf;
+        p_new = pf + placement.fraction.to_double() * (m_vertex_attribute[to].m_posf - pf);
+        cache.split_from = from;
+        cache.split_fraction = placement.fraction;
     } else {
         log_and_throw_error("Invalid edge split mode.");
     }
@@ -290,6 +314,7 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
     // size undercounts once a collapse has run without a consolidate in between.
     const size_t v_id = t.switch_vertex(*this).vid(*this);
     m_vertex_extra[v_id] = cache.new_v_extra;
+    if (m_edge_split_mode == EdgeSplitMode::TSplit) m_t_split.local().new_vertex = v_id;
     // At the double point marching_split_edge_before() computed if it inverts no child, else at
     // the exact point of the edge it stands for, un-rounded (place_split_vertex_at()): an end
     // handed on in V_rational can make the double one invert a child, which invariants() then
@@ -301,6 +326,21 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
         cache.split_fraction,
         get_one_ring_tris_for_vertex(t.switch_vertex(*this)),
         &cache.new_v_pos);
+    // Growth: the engine's per-vertex state, as TriOptimizerMesh::split_edge_after() sets it. The
+    // march runs before that state exists; Growth splits through here after. The engine's collapse
+    // checks a vertex's tracked edges against their envelopes only where m_is_on_surface is set.
+    if (m_offset_params.t_ops_grow) {
+        VertexAttributes& va = m_vertex_attribute[v_id];
+        const VertexAttributes& a1 = m_vertex_attribute[cache.v1_id];
+        const VertexAttributes& a2 = m_vertex_attribute[cache.v2_id];
+        va.on_bbox_faces = wmtk::set_intersection(a1.on_bbox_faces, a2.on_bbox_faces);
+        va.m_is_on_surface = cache.split_eattr.tags.m_is_surface_fs;
+        va.m_sizing_scalar = (a1.m_sizing_scalar + a2.m_sizing_scalar) / 2;
+        va.partition_id = a1.partition_id;
+        if (m_track_feature_points) {
+            m_feature_point_attribute[v_id].m_feature_point_id = NO_FEATURE_POINT;
+        }
+    }
 
     // split edge attributes: (v1, v2) -> (v1, v) + (v, v2), each half carrying the parent's
     // direction, its orientation converted as the engine's split converts it
@@ -354,6 +394,17 @@ bool TopoOffsetTriMesh::marching_split_edge_after(const Tuple& t)
         m_edge_attribute[new_e_id].reset();
         m_edge_extra[new_e_id] = EdgeExtra2d();
         m_edge_extra[new_e_id].label = f_attr.extra.label;
+    }
+    // Growth: the state the engine's rules read, as the engine's split writes it: the new vertex on
+    // the input complex iff its label is 1, and each new triangle's stored quality; and the new
+    // vertex's entry of offsets, that of the simplex it is on. As 3D's.
+    if (m_offset_params.t_ops_grow) {
+        m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
+        m_vertex_extra[v_id].offset =
+            m_vertex_extra[v_id].label != 0 ? m_vertex_extra[cache.v1_id].offset : -1;
+        for (const Tuple& f : get_one_ring_tris_for_vertex(t.switch_vertex(*this))) {
+            m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+        }
     }
 
     return true;
@@ -416,6 +467,22 @@ bool TopoOffsetTriMesh::split_face_after(const Tuple& t)
             3,
         get_one_ring_tris_for_vertex(v_tuple),
         &cache.new_v_pos);
+    // Growth: the engine's per-vertex state, as marching_split_edge_after() sets it: a face's
+    // interior is on no wall and no tracked edge; the sizing scalar is the mean of the three
+    // corners'.
+    if (m_offset_params.t_ops_grow) {
+        VertexAttributes& va = m_vertex_attribute[v_id];
+        va.on_bbox_faces.clear();
+        va.m_is_on_surface = false;
+        va.m_sizing_scalar = (m_vertex_attribute[cache.v1_id].m_sizing_scalar +
+                              m_vertex_attribute[cache.v2_id].m_sizing_scalar +
+                              m_vertex_attribute[cache.v3_id].m_sizing_scalar) /
+                             3;
+        va.partition_id = m_vertex_attribute[cache.v1_id].partition_id;
+        if (m_track_feature_points) {
+            m_feature_point_attribute[v_id].m_feature_point_id = NO_FEATURE_POINT;
+        }
+    }
 
     // existing edges
     for (const auto& pair : cache.existing_eattr) {
@@ -436,6 +503,15 @@ bool TopoOffsetTriMesh::split_face_after(const Tuple& t)
         // face
         size_t f_id = tuple_from_simplex(simplex::Face(vs[i], vs[(i + 1) % 3], v_id)).fid(*this);
         restore_face(f_id, cache.split_fattr);
+    }
+    // Growth: as marching_split_edge_after().
+    if (m_offset_params.t_ops_grow) {
+        m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
+        m_vertex_extra[v_id].offset =
+            m_vertex_extra[v_id].label != 0 ? m_vertex_extra[cache.v1_id].offset : -1;
+        for (const Tuple& f : get_one_ring_tris_for_vertex(v_tuple)) {
+            m_face_attribute[f.fid(*this)].m_quality = get_quality(f);
+        }
     }
 
     return true;

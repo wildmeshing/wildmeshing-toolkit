@@ -8,6 +8,7 @@
 #include <wmtk/utils/SimplicialEmbedding.hpp>
 #include <wmtk/utils/WindingNumber.hpp>
 #include <wmtk/utils/predicates.hpp>
+#include "Growth2d.hpp"
 
 
 namespace wmtk::components::topological_offset {
@@ -538,6 +539,8 @@ bool TopoOffsetTriMesh::smoothing_position_is_allowed(const size_t vid, const Ve
 {
     // See the declaration. The excess where the move started, recorded by smooth_before().
     if (!TriOptimizerMesh::smoothing_position_is_allowed(vid, p)) return false;
+    // Growth's remeshing: the level set; the move started where smooth_before() recorded.
+    if (m_growth && !m_growth->move_allowed(vid, m_needle_pre.local().second, p)) return false;
     if (m_region_sides.empty()) return true;
     if (region_excess(vid, p) > std::max(0., m_region_excess_pre.local())) {
         ++m_region_side_refused;
@@ -688,7 +691,36 @@ void TopoOffsetTriMesh::label_input_complex()
         for (const Tuple& f : faces) m_face_extra[f.fid(*this)].label = 0;
         for (const Tuple& e : edges) m_edge_extra[e.eid(*this)].label = 0;
         for (const Tuple& v : verts) m_vertex_extra[v.vid(*this)].label = 0;
-        label_offset(k);
+        if (offsets[k].feature_selection) {
+            // Growth: the input is the tracked features the selection names, with their faces; the
+            // forbidden features alone say where it may grow.
+            const std::set<std::string> names = names_in_selection(offsets[k].selection);
+            TrackedFeatures tf;
+            const auto named = [&](const int id) { return names.count(tf.names[size_t(id)]) > 0; };
+            for (const Tuple& f : faces) {
+                const size_t fid = f.fid(*this);
+                if (!named(tracked_feature_f(tf, fid))) continue;
+                m_face_extra[fid].label = 1;
+                m_edge_extra[f.eid(*this)].label = 1;
+                m_edge_extra[f.switch_edge(*this).eid(*this)].label = 1;
+                m_edge_extra[f.switch_vertex(*this).switch_edge(*this).eid(*this)].label = 1;
+                for (const size_t v : oriented_tri_vids(fid)) m_vertex_extra[v].label = 1;
+            }
+            for (const Tuple& e : edges) {
+                const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
+                if (!named(tracked_feature_e(tf, a, b))) continue;
+                m_edge_extra[e.eid(*this)].label = 1;
+                m_vertex_extra[a].label = 1;
+                m_vertex_extra[b].label = 1;
+            }
+            for (const Tuple& v : verts) {
+                const size_t vid = v.vid(*this);
+                if (named(tracked_feature_v(tf, vid))) m_vertex_extra[vid].label = 1;
+            }
+            check_feature_names(fmt::format("offsets[{}]", k), tf, names);
+        } else {
+            label_offset(k);
+        }
         for (const Tuple& f : faces) {
             if (m_face_extra[f.fid(*this)].label != 0) m_offset_has_faces[k] = true;
         }
@@ -1755,18 +1787,25 @@ void TopoOffsetTriMesh::construct_offset(const std::filesystem::path& output_fil
     // The held curves' patches, before the repulsion and the march. As in 3D.
     if (m_offset_params.optimize_offset) record_held_patches();
 
-    // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
-    repulsion_smoothing();
+    // Growth starts from the input alone: no march, and no repulsion pass, which pushes the marched
+    // edges' outer ends out.
+    if (m_offset_params.t_ops_grow) {
+        logger().info(
+            "\t[construction] EXPERIMENTAL_t_ops_grow: no march; O starts as the input complex");
+    } else {
+        // repulsion_smoothing_passes: push the marched edges' outer ends out before the march.
+        repulsion_smoothing();
 
-    // initialize offset
-    logger().info("Initializing offset...");
-    // marching_tris() chooses the placement itself (construction_mode) and leaves the split mode
-    // at Midpoint.
-    marching_tris();
-    m_edge_split_mode = TopoOffsetTriMesh::EdgeSplitMode::Midpoint;
-    consolidate_mesh();
-    if (m_offset_params.debug_output) {
-        write_debug_frame("marching");
+        // initialize offset
+        logger().info("Initializing offset...");
+        // marching_tris() chooses the placement itself (construction_mode) and leaves the split
+        // mode at Midpoint.
+        marching_tris();
+        m_edge_split_mode = TopoOffsetTriMesh::EdgeSplitMode::Midpoint;
+        consolidate_mesh();
+        if (m_offset_params.debug_output) {
+            write_debug_frame("marching");
+        }
     }
 
     // Must stay outside the branch above and unconditional: consolidating renumbers, which
@@ -1816,11 +1855,12 @@ void TopoOffsetTriMesh::hold_curves_and_points()
     }
     m_input_point_labels = point_labels;
     size_t n_anchors = anchor_feature_points(point_vids, order2_eps, feature_eps);
-    if (m_phi_F.rows() == 0 || m_offset_params.offsets.size() > 1) {
+    if (m_offset_params.t_ops_grow || m_phi_F.rows() == 0 || m_offset_params.offsets.size() > 1) {
         // A complex's isolated points, its vertices on none of its edges, that are no input
         // point: anchored where they are, at an input point's radius, as in 3D (an order-2 vertex
         // among them keeps the smaller radius, anchor_feature_point()). Per entry of offsets: the
-        // isolated points of every entry without faces (offset_curves()). As in 3D.
+        // isolated points of every entry without faces (offset_curves()); Growth: of every entry.
+        // As in 3D.
         std::vector<char> on_edge(vert_capacity(), 0);
         for (const Tuple& e : get_edges()) {
             if (m_edge_extra[e.eid(*this)].label != 1) continue;
@@ -1829,7 +1869,7 @@ void TopoOffsetTriMesh::hold_curves_and_points()
         for (const Tuple& t : get_vertices()) {
             const size_t vid = t.vid(*this);
             if (m_vertex_extra[vid].label != 1 || on_edge[vid] || is_input_point[vid]) continue;
-            if (!offset_curves(offset_of(vid))) continue;
+            if (!holds_curves(offset_of(vid))) continue;
             enable_feature_point_tracking();
             n_anchors += anchor_feature_point(vid, feature_eps);
         }
@@ -1891,9 +1931,10 @@ void TopoOffsetTriMesh::audit_input_curves() const
         worst);
 }
 
-size_t TopoOffsetTriMesh::flood_fill()
+size_t TopoOffsetTriMesh::flood_fill(std::vector<size_t>* piece)
 {
     size_t current_id = 0;
+    if (piece) piece->assign(vert_capacity(), size_t(-1));
     std::vector<char> visited(vert_capacity(), 0);
     for (const Tuple& v : get_vertices()) {
         const size_t v_id = v.vid(*this);
@@ -1901,6 +1942,7 @@ size_t TopoOffsetTriMesh::flood_fill()
         if (visited[v_id]) continue; // vertex already visited
 
         visited[v_id] = 1;
+        if (piece) (*piece)[v_id] = current_id;
         std::queue<size_t> bfs_queue;
         for (const size_t other_v_id : connected_components_helper(v_id)) {
             if (!visited[other_v_id]) bfs_queue.push(other_v_id);
@@ -1910,6 +1952,7 @@ size_t TopoOffsetTriMesh::flood_fill()
             bfs_queue.pop();
             if (visited[curr_vid]) continue;
             visited[curr_vid] = 1;
+            if (piece) (*piece)[curr_vid] = current_id;
             for (const size_t other_v_id : connected_components_helper(curr_vid)) {
                 if (!visited[other_v_id]) bfs_queue.push(other_v_id);
             }
@@ -2534,7 +2577,7 @@ size_t TopoOffsetTriMesh::band_face_entry(const size_t fid) const
     return candidates.empty() ? 0 : *candidates.begin();
 }
 
-void TopoOffsetTriMesh::set_offset_tri_tags()
+void TopoOffsetTriMesh::set_offset_tri_tags(const std::vector<size_t>& entries)
 {
     // Each entry's output tags, by id: init_from_image() added the new ones to the mesh. As in 3D.
     const std::vector<Parameters::Offset>& offsets = m_offset_params.offsets;
@@ -2562,7 +2605,7 @@ void TopoOffsetTriMesh::set_offset_tri_tags()
             // one, the frontier vertex it was taken around -- or, at a vertex two In entries
             // share, the one whose selection holds it). No entry (a Parameters built by hand, the
             // unit tests): ambient. As in 3D.
-            const size_t k = band_face_entry(f_id);
+            const size_t k = entries.empty() ? band_face_entry(f_id) : entries[f_id];
             const CellTag ids = k < output_ids.size() ? output_ids[k] : CellTag{0};
             new_tag.insert(ids.begin(), ids.end());
             // ... and the face's overlays: a band keeps them, as it keeps protected tags, laid
@@ -2622,6 +2665,18 @@ void TopoOffsetTriMesh::release_covered_edge_tags()
         }
         if (m_curve_tag >= 0 && !kept.count(m_curve_tag)) m_edge_extra[eid].on_curve = false;
     }
+}
+
+CellTag TopoOffsetTriMesh::edge_own_tags_held(const Tuple& e) const
+{
+    // See the declaration.
+    const size_t eid = e.eid(*this);
+    CellTag own;
+    if (m_curve_tag >= 0 && m_edge_extra[eid].on_curve) own.insert(m_curve_tag);
+    for (const auto& [id, bit] : m_edge_tag_bit) {
+        if (edge_has_tag(eid, bit)) own.insert(id);
+    }
+    return own;
 }
 
 void TopoOffsetTriMesh::untrack_covered_boundaries()
@@ -3031,8 +3086,18 @@ void TopoOffsetTriMesh::write_vtu(const std::string& path, MeshMap* output, cons
         std::vector<std::array<int, 2>> fe;
         std::vector<double> fe_term, fe_len;
         std::vector<char> fe_front;
+        // Growth's front is the boundary of the claimed region, which is every simplex with a label
+        // (1 on the input): also an edge between a labelled triangle and an unlabelled one, and a
+        // labelled edge on no labelled triangle. As 3D's.
+        const auto grow_front = [&](const Tuple& e) {
+            const bool a = m_face_extra[e.fid(*this)].label != 0;
+            const std::optional<Tuple> opp = e.switch_face(*this);
+            const bool b = opp && m_face_extra[opp->fid(*this)].label != 0;
+            return (opp && a != b) || (!a && !b && m_edge_extra[e.eid(*this)].label != 0);
+        };
         for (const Tuple& e : get_edges()) {
-            if (!edge_is_offset_surface_live(e)) continue;
+            if (!edge_is_offset_surface_live(e) && !(m_offset_params.t_ops_grow && grow_front(e)))
+                continue;
             const size_t va = e.vid(*this), vb = e.switch_vertex(*this).vid(*this);
             if (packed[va] < 0 || packed[vb] < 0) continue;
             fe.push_back({packed[va], packed[vb]});

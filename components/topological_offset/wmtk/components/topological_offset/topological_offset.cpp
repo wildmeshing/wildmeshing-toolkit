@@ -14,6 +14,7 @@
 #include <wmtk/io/tagged_mesh_data.hpp>
 #include <wmtk/utils/Logger.hpp>
 #include <wmtk/utils/resolve_path.hpp>
+#include "GrowthShared.hpp"
 #include "Parameters.h"
 #include "TopoOffsetTetMesh.h"
 #include "TopoOffsetTriMesh.h"
@@ -22,6 +23,42 @@ using namespace wmtk::components::simwild;
 
 
 namespace wmtk::components::topological_offset {
+
+/// Whether a selection names tracked features (read by label_input_complex()), not tags: only with
+/// EXPERIMENTAL_t_ops_grow. 2D has no surfaces.
+static bool names_features(const std::string& selection, const int dim)
+{
+    return selection.starts_with("region ") || selection.starts_with("curve ") ||
+           selection.starts_with("point ") || (dim == 3 && selection.starts_with("surface "));
+}
+
+/// The checks on the constructed offset, again on Growth's result: before Growth O is the input
+/// alone. An error in the log and no throw, as after the optimization. Parts of O that may touch
+/// can join, so their number is then not checked.
+template <typename OffsetMesh>
+static void
+check_grown_offset(OffsetMesh& mesh, const bool check_manifoldness, const size_t initial_num_comps)
+{
+    if (check_manifoldness) {
+        if (mesh.offset_is_manifold()) {
+            logger().info("Offset region manifold check passed after Growth.");
+        } else {
+            logger().error("Offset region is NOT manifold after Growth!");
+        }
+    }
+    if (may_touch_itself(mesh.m_offset_params)) return;
+    const size_t final_num_comps = mesh.flood_fill();
+    if (final_num_comps != initial_num_comps) {
+        logger().error(
+            "# CONNECTED COMPONENTS MISMATCH after Growth: {} before, {} after",
+            initial_num_comps,
+            final_num_comps);
+    } else {
+        logger().info(
+            "connected components check passed after Growth. (# components={})",
+            initial_num_comps);
+    }
+}
 
 static void run(nlohmann::json json_params, io::ComponentIO& component_io)
 {
@@ -212,8 +249,11 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // region meets the offset. See TopoOffsetTriMesh::init_surfaces_and_boundaries().
 
         // label input complex
-        for (Parameters::Offset& o : mesh.m_offset_params.offsets)
-            o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
+        for (Parameters::Offset& o : mesh.m_offset_params.offsets) {
+            o.feature_selection = mesh.m_offset_params.t_ops_grow && names_features(o.selection, 2);
+            if (!o.feature_selection)
+                o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
+        }
         mesh.m_offset_params.parse_protected_tags(mesh.m_tag_name_to_id);
         mesh.label_input_complex();
 
@@ -290,6 +330,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // execute offset
         igl::Timer timer;
         timer.start();
+        // Growth (EXPERIMENTAL_t_ops_grow) in place of label growth and the optimization.
+        const bool t_ops = mesh.m_offset_params.t_ops_grow;
         mesh.construct_offset(output_filename);
 
         // checks, on the offset as constructed and, under label_growth, as grown
@@ -324,11 +366,18 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
+        // It reads the distance through what init_offset_potential() builds.
+        if (t_ops) {
+            mesh.init_offset_potential();
+            mesh.t_ops_grow();
+            check_grown_offset(mesh, check_manifoldness, initial_num_comps);
+        }
+
         // label_growth (json, default true; see the spec): the band grown toward the level set
         // by label flips and level-set splits, after construction and before the optimization.
         // It reads d through the exact band integral, which init_offset_potential() builds; with
         // optimize_offset false the grown band is the result.
-        if (mesh.m_offset_params.label_growth) {
+        if (!t_ops && mesh.m_offset_params.label_growth) {
             mesh.init_offset_potential();
             mesh.label_growth();
             offset_checks();
@@ -338,7 +387,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // background-cell boundaries, so skipping the optimization does not yield a coarser
         // offset but one whose defining property is unmet at an error set by the input mesh's
         // resolution; false is for inspecting the constructed offset.
-        if (mesh.m_offset_params.optimize_offset) {
+        if (!t_ops && mesh.m_offset_params.optimize_offset) {
             // The potential, against the constructed offset. Only the optimization reads it, so
             // a construction-only run builds none. As in 3D. label_growth built it already.
             if (!mesh.m_offset_params.label_growth) mesh.init_offset_potential();
@@ -358,7 +407,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                     logger().error("Offset region is NOT manifold after optimization!");
                 }
             }
-        } else {
+        } else if (!t_ops) {
             logger().info(
                 "optimize_offset false: the optimization is skipped, the offset as constructed "
                 "is the result");
@@ -442,6 +491,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["loop_turns"] = mesh.m_loop_turns;
                 report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
                 report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
+            }
+            if (t_ops) {
+                report["converged"] = mesh.m_converged;
+                report["loop_turns"] = mesh.m_loop_turns;
             }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
@@ -529,9 +582,12 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 input_data.reference_point_labels);
         }
 
-        // label input complex
-        for (Parameters::Offset& o : mesh.m_offset_params.offsets)
-            o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
+        // label input complex, as in 2D
+        for (Parameters::Offset& o : mesh.m_offset_params.offsets) {
+            o.feature_selection = mesh.m_offset_params.t_ops_grow && names_features(o.selection, 3);
+            if (!o.feature_selection)
+                o.expression = expression_parser::parse(o.selection, mesh.m_tag_name_to_id);
+        }
         mesh.m_offset_params.parse_protected_tags(mesh.m_tag_name_to_id);
         mesh.label_input_complex();
 
@@ -609,6 +665,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // execute offset
         igl::Timer timer;
         timer.start();
+        // Growth (EXPERIMENTAL_t_ops_grow) in place of label growth and the optimization.
+        const bool t_ops = mesh.m_offset_params.t_ops_grow;
         mesh.construct_offset(output_filename);
 
         // checks, on the offset as constructed and, under label_growth, as grown. As in 2D.
@@ -643,9 +701,16 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         };
         offset_checks();
 
+        // It reads the distance through what init_offset_potential() builds. As in 2D.
+        if (t_ops) {
+            mesh.init_offset_potential();
+            mesh.t_ops_grow();
+            check_grown_offset(mesh, check_manifoldness, initial_num_comps);
+        }
+
         // label_growth (json, default true; see the spec), as in 2D: the band grown toward the
         // level set before the optimization, then the checks again on the grown band.
-        if (mesh.m_offset_params.label_growth) {
+        if (!t_ops && mesh.m_offset_params.label_growth) {
             mesh.init_offset_potential();
             mesh.label_growth();
             offset_checks();
@@ -655,7 +720,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         // boundary on background-cell boundaries, so skipping the optimization does not yield a
         // coarser offset but one whose defining property is unmet at an error set by the input
         // mesh's resolution; false is for inspecting the constructed offset.
-        if (mesh.m_offset_params.optimize_offset) {
+        if (!t_ops && mesh.m_offset_params.optimize_offset) {
             // The potential, against the constructed offset. Only the optimization reads it, so
             // a construction-only run builds none. label_growth built it already.
             if (!mesh.m_offset_params.label_growth) mesh.init_offset_potential();
@@ -679,7 +744,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                     logger().error("Offset region is NOT manifold after optimization!");
                 }
             }
-        } else {
+        } else if (!t_ops) {
             logger().info(
                 "optimize_offset false: the optimization is skipped, the offset as constructed "
                 "is the result");
@@ -764,6 +829,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 report["loop_turns"] = mesh.m_loop_turns;
                 report["remesh_pass_before_growth"] = mesh.m_remesh_pass_before_growth_ran;
                 report["remesh_pass_after_growth"] = mesh.m_remesh_pass_after_growth_ran;
+            }
+            if (t_ops) {
+                report["converged"] = mesh.m_converged;
+                report["loop_turns"] = mesh.m_loop_turns;
             }
             report["all_rounded"] = unrounded == 0;
             report["#unrounded"] = unrounded;
