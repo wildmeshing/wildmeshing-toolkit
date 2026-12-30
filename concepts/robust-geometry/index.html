@@ -3467,8 +3467,7 @@ reads, and as rationals (GMP, <code>wmtk::Rational</code>), which the exact test
   a vertex. A collapse tries to round the vertex it keeps, smoothing the vertex it moves, and a
   sweep tries every remaining rational vertex after each smoothing pass.</li>
 <li><strong>At the end.</strong> The optimization does not stop at its energy target while a vertex is still
-  rational (the log says <code>energy target reached, but ... vertices are still un-rounded;
-  continuing</code>). The output is written in doubles; tetwild logs <code>Not all vertices rounded!</code> when
+  rational (the log says <code>energy target reached, but ... vertices are still un-rounded; continuing</code>). The output is written in doubles; tetwild logs <code>Not all vertices rounded!</code> when
   the run ends with rational vertices left. simwild's
   <a href="../../reference/simwild/#stop_at_float"><code>stop_at_float</code></a> stops as soon as every vertex is
   rounded, regardless of the energy.</li>

@@ -3672,8 +3672,7 @@ regions that touch only along an edge or at a vertex, use
 optimization.</p>
 <div class="admonition note">
 <p class="admonition-title">What runs in this version</p>
-<p>The component runs on tet meshes only: a triangle mesh stops with <code>2D input refused: the 2D
-offset is not up to date</code>. The optimization is under active development; many of its options
+<p>The component runs on tet meshes only: a triangle mesh stops with <code>2D input refused: the 2D offset is not up to date</code>. The optimization is under active development; many of its options
 are marked <code>EXPERIMENTAL_</code> in the reference and change often. This page covers the stable
 options.</p>
 </div>
@@ -4000,8 +3999,7 @@ counted before and after the construction, and a change stops the run
   (<code>wmtk_app</code> logs <code>topological_offset has no option ...</code> first). Configurations written for
   earlier versions, with <code>front_conv_criterion</code>, <code>offset_gradient_rel</code> or <code>offset_residual_rel</code>,
   fail this way. Start from the <a href="../../reference/topological_offset/">reference</a>.</li>
-<li><strong>The run does not converge.</strong> The result is written anyway, with a warning <code>Optimization did
-  not converge</code> and <code>converged</code> false in the report; check it before using the offset.
+<li><strong>The run does not converge.</strong> The result is written anyway, with a warning <code>Optimization did not converge</code> and <code>converged</code> false in the report; check it before using the offset.
   <a href="../../reference/topological_offset/#throw_on_nonconvergence"><code>throw_on_nonconvergence</code></a> makes it
   an error instead.</li>
 <li><strong>The target is beyond the cells.</strong> When the log says the march traces to half of the maximum

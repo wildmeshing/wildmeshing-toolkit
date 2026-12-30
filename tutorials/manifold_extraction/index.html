@@ -3868,8 +3868,7 @@ changes nothing: the cut never reaches beyond the cells that touch the contact.<
 <h3 id="output-files-write_surface">Output files: <code>write_surface</code><a class="headerlink" href="#output-files-write_surface" title="Permanent link">&para;</a></h3>
 <p><a href="../../reference/manifold_extraction/#write_surface"><code>write_surface</code></a> writes the boundary of the
 selection after the repair as <code>&lt;output&gt;.obj</code>: triangles in 3D, polylines in 2D. The component checks
-it before writing and logs <code>Vertex manifoldness check passed.</code> and <code>Edge manifoldness check
-passed.</code> (in 2D, <code>Curve manifoldness check passed.</code>), or a warning.</p>
+it before writing and logs <code>Vertex manifoldness check passed.</code> and <code>Edge manifoldness check passed.</code> (in 2D, <code>Curve manifoldness check passed.</code>), or a warning.</p>
 <h2 id="outputs">Outputs<a class="headerlink" href="#outputs" title="Permanent link">&para;</a></h2>
 <ul>
 <li>The repaired mesh: <code>output</code> on the command line (default <code>out</code>, written as <code>out.msh</code>),
@@ -3892,8 +3891,7 @@ passed.</code> (in 2D, <code>Curve manifoldness check passed.</code>), or a warn
 <li><strong>The radius is not a distance guarantee.</strong> See <a href="#the-size-of-the-cut-radius_rel-radius">the size of the cut</a>:
   the cut stays within one ring of cells.</li>
 <li><strong>A selection that reaches the mesh boundary.</strong> Vertices on the mesh boundary are judged with the
-  outside of the mesh as one more cell; the log warns <code>Vertex of offset input complex lies on mesh
-  boundary</code>, and the final check may report a non-manifold surface, which it attributes to that.
+  outside of the mesh as one more cell; the log warns <code>Vertex of offset input complex lies on mesh boundary</code>, and the final check may report a non-manifold surface, which it attributes to that.
   Keep the selection inside the domain, with background cells around it.</li>
 <li><strong>Tagged faces, curves and points go through.</strong> A mesh's tagged faces (simwild's <code>input_type</code>
   <code>surface</code>, tetwild's output), in 2D its tagged edges (simwild's <code>input_type</code> <code>curve</code>, triwild's
