@@ -163,6 +163,22 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>throw_on_nonconvergen
 <tr class="separator:a952bf15651085cd44b09b9fb2db09bf8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8b37b231a8be898c4d663dd03e5e3b45" id="r_a8b37b231a8be898c4d663dd03e5e3b45"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#a8b37b231a8be898c4d663dd03e5e3b45">label_growth</a> = true</td></tr>
 <tr class="separator:a8b37b231a8be898c4d663dd03e5e3b45"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:adb1d54d0d28a4c045f5bc31c1619932d" id="r_adb1d54d0d28a4c045f5bc31c1619932d"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#adb1d54d0d28a4c045f5bc31c1619932d">t_ops_grow</a> = false</td></tr>
+<tr class="separator:adb1d54d0d28a4c045f5bc31c1619932d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab1b2a5b2203a0af5fd3d72e939778aaa" id="r_ab1b2a5b2203a0af5fd3d72e939778aaa"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::array&lt; std::string, 3 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#ab1b2a5b2203a0af5fd3d72e939778aaa">t_ops_allow_contact</a></td></tr>
+<tr class="separator:ab1b2a5b2203a0af5fd3d72e939778aaa"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ac39ebc9091b04c04c07958d09e2ef1ab" id="r_ac39ebc9091b04c04c07958d09e2ef1ab"><td class="memItemLeft" align="right" valign="top"><a id="ac39ebc9091b04c04c07958d09e2ef1ab" name="ac39ebc9091b04c04c07958d09e2ef1ab"></a>
+double&#160;</td><td class="memItemRight" valign="bottom"><b>t_ops_growth_termination_len</b> = 0</td></tr>
+<tr class="memdesc:ac39ebc9091b04c04c07958d09e2ef1ab"><td class="mdescLeft">&#160;</td><td class="mdescRight">The smallest target length of Growth, absolute, &gt; 0: nothing below it is refined. <br /></td></tr>
+<tr class="separator:ac39ebc9091b04c04c07958d09e2ef1ab"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:afb4d9c73599d2ad736b22dd5fe4d2d71" id="r_afb4d9c73599d2ad736b22dd5fe4d2d71"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_parameters.html#afb4d9c73599d2ad736b22dd5fe4d2d71">t_ops_grow_tau</a> = 0</td></tr>
+<tr class="separator:afb4d9c73599d2ad736b22dd5fe4d2d71"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa7f1ab5668a406564edea8144f05dacd" id="r_aa7f1ab5668a406564edea8144f05dacd"><td class="memItemLeft" align="right" valign="top"><a id="aa7f1ab5668a406564edea8144f05dacd" name="aa7f1ab5668a406564edea8144f05dacd"></a>
+double&#160;</td><td class="memItemRight" valign="bottom"><b>t_ops_grow_max_tol</b> = -1</td></tr>
+<tr class="separator:aa7f1ab5668a406564edea8144f05dacd"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a08d870a136c568c1a6534bcf4fb91556" id="r_a08d870a136c568c1a6534bcf4fb91556"><td class="memItemLeft" align="right" valign="top"><a id="a08d870a136c568c1a6534bcf4fb91556" name="a08d870a136c568c1a6534bcf4fb91556"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>remeshing_during_optim</b> = true</td></tr>
+<tr class="separator:a08d870a136c568c1a6534bcf4fb91556"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a6db4c8e99e2ce0aa24e1f03ec905c264" id="r_a6db4c8e99e2ce0aa24e1f03ec905c264"><td class="memItemLeft" align="right" valign="top"><a id="a6db4c8e99e2ce0aa24e1f03ec905c264" name="a6db4c8e99e2ce0aa24e1f03ec905c264"></a>
 double&#160;</td><td class="memItemRight" valign="bottom"><b>envelope_size</b> = -1.0</td></tr>
 <tr class="separator:a6db4c8e99e2ce0aa24e1f03ec905c264"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1020,6 +1036,51 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
       </table>
 </div><div class="memdoc">
 <p>EXPERIMENTAL_stencil_type (3D, 2026-10-28): which points stencil_order's face stencil holds. "subdivision" (the default): the lattice above, subdivision_face_stencil(). "interior": interior_face_stencil(), (i, j, l) / (k + 2), i, j, l &gt;= 1. "fem": fem_face_stencil(), the degree-k Lagrange nodes (i, j, l) / k, i, j, l &gt;= 0 (order 1 the corners, 2 + the edge midpoints, 3 + two per edge and the centroid), weighted by their lumped area weights (fem_face_stencil_weights()). "interior" and "fem" need stencil_order &gt;= 1. See the spec doc. 2D does not read it. </p>
+
+</div>
+</div>
+<a id="ab1b2a5b2203a0af5fd3d72e939778aaa" name="ab1b2a5b2203a0af5fd3d72e939778aaa"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ab1b2a5b2203a0af5fd3d72e939778aaa">&#9670;&#160;</a></span>t_ops_allow_contact</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;std::array&lt;std::string, 3&gt; &gt; wmtk::components::topological_offset::Parameters::t_ops_allow_contact</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Pairs of names, each with "forbid" or an empty string: what Growth may touch (EXPERIMENTAL_t_ops_allow_contact, see the spec). </p>
+
+</div>
+</div>
+<a id="adb1d54d0d28a4c045f5bc31c1619932d" name="adb1d54d0d28a4c045f5bc31c1619932d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#adb1d54d0d28a4c045f5bc31c1619932d">&#9670;&#160;</a></span>t_ops_grow</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::topological_offset::Parameters::t_ops_grow = false</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Growth (EXPERIMENTAL_t_ops_grow, see the spec) in place of the march, label growth and the optimization. </p>
+
+</div>
+</div>
+<a id="afb4d9c73599d2ad736b22dd5fe4d2d71" name="afb4d9c73599d2ad736b22dd5fe4d2d71"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#afb4d9c73599d2ad736b22dd5fe4d2d71">&#9670;&#160;</a></span>t_ops_grow_tau</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double wmtk::components::topological_offset::Parameters::t_ops_grow_tau = 0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The tolerances of Growth, absolute: tau at the front vertices, max_tol on the front between them (&lt;= 0: init() sets 10 tau). init() refuses the run unless 0 &lt; tau &lt; max_tol. </p>
 
 </div>
 </div>

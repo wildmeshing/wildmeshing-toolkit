@@ -82,6 +82,7 @@ $(function() {
 <a href="#pub-static-attribs">Static Public Attributes</a> &#124;
 <a href="#pri-methods">Private Member Functions</a> &#124;
 <a href="#pri-attribs">Private Attributes</a> &#124;
+<a href="#friends">Friends</a> &#124;
 <a href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh-members.html">List of all members</a>  </div>
   <div class="headertitle"><div class="title">wmtk::components::topological_offset::TopoOffsetTetMesh Class Reference</div></div>
 </div><!--header-->
@@ -168,6 +169,8 @@ Classes</h2></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_tet_split_cache.html">TetSplitCache</a></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_t_split_placement.html">TSplitPlacement</a></td></tr>
+<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_turned_face_census.html">TurnedFaceCensus</a></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_vtu_frame.html">VtuFrame</a></td></tr>
@@ -178,6 +181,7 @@ Public Types</h2></td></tr>
 <tr class="memitem:a8447ef01e5a45efb44e580a73495cb3f" id="r_a8447ef01e5a45efb44e580a73495cb3f"><td class="memItemLeft" align="right" valign="top"><a id="a8447ef01e5a45efb44e580a73495cb3f" name="a8447ef01e5a45efb44e580a73495cb3f"></a>enum class &#160;</td><td class="memItemRight" valign="bottom"><b>EdgeSplitMode</b> { <b>Midpoint</b> = 0
 , <b>SphereTrace</b> = 1
 , <b>Optimization</b> = 5
+, <b>TSplit</b> = 6
  }</td></tr>
 <tr class="separator:a8447ef01e5a45efb44e580a73495cb3f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ae9bacc1cd13c8725d23dca4877591049" id="r_ae9bacc1cd13c8725d23dca4877591049"><td class="memItemLeft" align="right" valign="top">enum class &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ae9bacc1cd13c8725d23dca4877591049">OpRules</a> { <b>Loop</b>
@@ -196,6 +200,8 @@ Public Types</h2></td></tr>
 , <b>fold</b>
  }</td></tr>
 <tr class="separator:aaed714d99fe6cb040cfe5fafba6b56b2"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a95c36bbcb1d3c9cb400853487bb335a0" id="r_a95c36bbcb1d3c9cb400853487bb335a0"><td class="memItemLeft" align="right" valign="top">using&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a95c36bbcb1d3c9cb400853487bb335a0">TrackedFeatures</a> = <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_tracked_features.html">topological_offset::TrackedFeatures</a></td></tr>
+<tr class="separator:a95c36bbcb1d3c9cb400853487bb335a0"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8f39efe7e13669b14201341fe018ca71" id="r_a8f39efe7e13669b14201341fe018ca71"><td class="memItemLeft" align="right" valign="top"><a id="a8f39efe7e13669b14201341fe018ca71" name="a8f39efe7e13669b14201341fe018ca71"></a>
 using&#160;</td><td class="memItemRight" valign="bottom"><b>VertexExtraCol</b> = <a class="el" href="structwmtk_1_1_attribute_collection.html">wmtk::AttributeCollection</a>&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html">VertexExtra</a> &gt;</td></tr>
 <tr class="separator:a8f39efe7e13669b14201341fe018ca71"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -292,6 +298,31 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_sheet_tag</b> (int
 <tr class="separator:a1bf5b8c06b26e578cb0945b3c02ec854"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8121fe2f6b24c6dc38df54f5e0bdf733" id="r_a8121fe2f6b24c6dc38df54f5e0bdf733"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a8121fe2f6b24c6dc38df54f5e0bdf733">vertex_has_point</a> (size_t vid, int bit) const</td></tr>
 <tr class="separator:a8121fe2f6b24c6dc38df54f5e0bdf733"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:adc6b739046ec1e475c1e45b0be53228e" id="r_adc6b739046ec1e475c1e45b0be53228e"><td class="memItemLeft" align="right" valign="top"><a id="adc6b739046ec1e475c1e45b0be53228e" name="adc6b739046ec1e475c1e45b0be53228e"></a>
+int&#160;</td><td class="memItemRight" valign="bottom"><b>tracked_feature_t</b> (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a95c36bbcb1d3c9cb400853487bb335a0">TrackedFeatures</a> &amp;tf, size_t tid)</td></tr>
+<tr class="separator:adc6b739046ec1e475c1e45b0be53228e"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a08487ecab6cd3cadd781a8aa502b383d" id="r_a08487ecab6cd3cadd781a8aa502b383d"><td class="memItemLeft" align="right" valign="top"><a id="a08487ecab6cd3cadd781a8aa502b383d" name="a08487ecab6cd3cadd781a8aa502b383d"></a>
+int&#160;</td><td class="memItemRight" valign="bottom"><b>tracked_feature_f</b> (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a95c36bbcb1d3c9cb400853487bb335a0">TrackedFeatures</a> &amp;tf, const std::array&lt; size_t, 3 &gt; &amp;f)</td></tr>
+<tr class="separator:a08487ecab6cd3cadd781a8aa502b383d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a8a378b7603f50918548536cc6cfaf2e7" id="r_a8a378b7603f50918548536cc6cfaf2e7"><td class="memItemLeft" align="right" valign="top"><a id="a8a378b7603f50918548536cc6cfaf2e7" name="a8a378b7603f50918548536cc6cfaf2e7"></a>
+int&#160;</td><td class="memItemRight" valign="bottom"><b>tracked_feature_e</b> (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a95c36bbcb1d3c9cb400853487bb335a0">TrackedFeatures</a> &amp;tf, size_t a, size_t b)</td></tr>
+<tr class="separator:a8a378b7603f50918548536cc6cfaf2e7"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a47afdada3ae4ceefb5d10869fc03fc40" id="r_a47afdada3ae4ceefb5d10869fc03fc40"><td class="memItemLeft" align="right" valign="top"><a id="a47afdada3ae4ceefb5d10869fc03fc40" name="a47afdada3ae4ceefb5d10869fc03fc40"></a>
+int&#160;</td><td class="memItemRight" valign="bottom"><b>tracked_feature_v</b> (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a95c36bbcb1d3c9cb400853487bb335a0">TrackedFeatures</a> &amp;tf, size_t v)</td></tr>
+<tr class="separator:a47afdada3ae4ceefb5d10869fc03fc40"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a210133b1250d82deed428c666d1c9e7d" id="r_a210133b1250d82deed428c666d1c9e7d"><td class="memItemLeft" align="right" valign="top"><a id="a210133b1250d82deed428c666d1c9e7d" name="a210133b1250d82deed428c666d1c9e7d"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>one_tag_set</b> (const std::vector&lt; size_t &gt; &amp;tids) const</td></tr>
+<tr class="memdesc:a210133b1250d82deed428c666d1c9e7d"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the tets have one tag set. <br /></td></tr>
+<tr class="separator:a210133b1250d82deed428c666d1c9e7d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a865de4d0118a5552f1aa817fe643fb3a" id="r_a865de4d0118a5552f1aa817fe643fb3a"><td class="memItemLeft" align="right" valign="top"><a id="a865de4d0118a5552f1aa817fe643fb3a" name="a865de4d0118a5552f1aa817fe643fb3a"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>face_has_own_tag</b> (const std::array&lt; size_t, 3 &gt; &amp;f) const</td></tr>
+<tr class="memdesc:a865de4d0118a5552f1aa817fe643fb3a"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the face has a face tag of its own. <br /></td></tr>
+<tr class="separator:a865de4d0118a5552f1aa817fe643fb3a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a724c95633f76f1db15c5b0a45a7dc9d3" id="r_a724c95633f76f1db15c5b0a45a7dc9d3"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a724c95633f76f1db15c5b0a45a7dc9d3">plain_tet_at_edge</a> (size_t a, size_t b) const</td></tr>
+<tr class="separator:a724c95633f76f1db15c5b0a45a7dc9d3"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a3af94b58924e1e24e210cd44321c7134" id="r_a3af94b58924e1e24e210cd44321c7134"><td class="memItemLeft" align="right" valign="top"><a id="a3af94b58924e1e24e210cd44321c7134" name="a3af94b58924e1e24e210cd44321c7134"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>plain_tet_at_vertex</b> (size_t v) const</td></tr>
+<tr class="separator:a3af94b58924e1e24e210cd44321c7134"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af97d751e6c2267f59dabceb9c0af97d5" id="r_af97d751e6c2267f59dabceb9c0af97d5"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#af97d751e6c2267f59dabceb9c0af97d5">classify_sheet_faces</a> ()</td></tr>
 <tr class="memdesc:af97d751e6c2267f59dabceb9c0af97d5"><td class="mdescLeft">&#160;</td><td class="mdescRight">Mark the mesh faces that lie on the input's envelope surface group (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_face_extra.html#a8836b69b09aa0fa9a19a71328f1f0a95">FaceExtra::on_sheet</a>).  <br /></td></tr>
 <tr class="separator:af97d751e6c2267f59dabceb9c0af97d5"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -323,6 +354,8 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_sheet_tag</b> (int
 <tr class="memitem:a53da65d645395e1a46b66a3b12f6e0c6" id="r_a53da65d645395e1a46b66a3b12f6e0c6"><td class="memItemLeft" align="right" valign="top"><a id="a53da65d645395e1a46b66a3b12f6e0c6" name="a53da65d645395e1a46b66a3b12f6e0c6"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>offset_curves</b> (const size_t k) const</td></tr>
 <tr class="separator:a53da65d645395e1a46b66a3b12f6e0c6"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ad35128d96f508881887d31902f461c6f" id="r_ad35128d96f508881887d31902f461c6f"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ad35128d96f508881887d31902f461c6f">holds_curves</a> (const size_t k) const</td></tr>
+<tr class="separator:ad35128d96f508881887d31902f461c6f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a1b27eab1802abe8eec8f5a7a2d093f7c" id="r_a1b27eab1802abe8eec8f5a7a2d093f7c"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a1b27eab1802abe8eec8f5a7a2d093f7c">offset_of</a> (const size_t vid) const</td></tr>
 <tr class="separator:a1b27eab1802abe8eec8f5a7a2d093f7c"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a60ec12fa11138e0d6da0408b391a0656" id="r_a60ec12fa11138e0d6da0408b391a0656"><td class="memItemLeft" align="right" valign="top"><a id="a60ec12fa11138e0d6da0408b391a0656" name="a60ec12fa11138e0d6da0408b391a0656"></a>
@@ -341,6 +374,8 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>front_vertex_residu
 <tr class="memitem:ac65cb67c4515e1625cd2abce72f0a80a" id="r_ac65cb67c4515e1625cd2abce72f0a80a"><td class="memItemLeft" align="right" valign="top"><a id="ac65cb67c4515e1625cd2abce72f0a80a" name="ac65cb67c4515e1625cd2abce72f0a80a"></a>
 Vector3d&#160;</td><td class="memItemRight" valign="bottom"><b>front_vertex_field_gradient</b> (size_t vid) const</td></tr>
 <tr class="separator:ac65cb67c4515e1625cd2abce72f0a80a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aefea6bcf42cf885a3efa1e6b1f611dd2" id="r_aefea6bcf42cf885a3efa1e6b1f611dd2"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aefea6bcf42cf885a3efa1e6b1f611dd2">edge_tags_off_input</a> () const</td></tr>
+<tr class="separator:aefea6bcf42cf885a3efa1e6b1f611dd2"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a68abb4cd90dcf398edf0c2e5e4c611ea" id="r_a68abb4cd90dcf398edf0c2e5e4c611ea"><td class="memItemLeft" align="right" valign="top"><a id="a68abb4cd90dcf398edf0c2e5e4c611ea" name="a68abb4cd90dcf398edf0c2e5e4c611ea"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>init_region_potentials</b> (double delta)</td></tr>
 <tr class="separator:a68abb4cd90dcf398edf0c2e5e4c611ea"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -428,6 +463,10 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>build_region_sides</b
 <tr class="memitem:a9748216b85d26bce962efb78cad7160f" id="r_a9748216b85d26bce962efb78cad7160f"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9748216b85d26bce962efb78cad7160f">optimize_construction_pass</a> (const std::string &amp;front_envelope)</td></tr>
 <tr class="memdesc:a9748216b85d26bce962efb78cad7160f"><td class="mdescLeft">&#160;</td><td class="mdescRight">The remesh pass (remesh_pass_before_growth, remesh_pass_after_growth): TetWild on the mesh as constructed, before the loop. Called by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ad38dcc49b6fae22d2cef0f82f66f890c" title="The 3D optimization phase: split / collapse / swap / smooth on the shared driver.">optimize_offset()</a> after the "construction" frame.  <br /></td></tr>
 <tr class="separator:a9748216b85d26bce962efb78cad7160f"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af1c31f8eb451671b687a5dbf19d29b74" id="r_af1c31f8eb451671b687a5dbf19d29b74"><td class="memItemLeft" align="right" valign="top"><a id="af1c31f8eb451671b687a5dbf19d29b74" name="af1c31f8eb451671b687a5dbf19d29b74"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>growth_remeshes</b> () const</td></tr>
+<tr class="memdesc:af1c31f8eb451671b687a5dbf19d29b74"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether Growth remeshes (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a3dbfbd023992794b55ad9b945ea23f5a">Growth3d::remesh()</a>), which holds the front as a TetWild pass does. <br /></td></tr>
+<tr class="separator:af1c31f8eb451671b687a5dbf19d29b74"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a24ba67817e76990b7852d08900c4781f" id="r_a24ba67817e76990b7852d08900c4781f"><td class="memItemLeft" align="right" valign="top"><a id="a24ba67817e76990b7852d08900c4781f" name="a24ba67817e76990b7852d08900c4781f"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>tetwild_rules</b> () const</td></tr>
 <tr class="separator:a24ba67817e76990b7852d08900c4781f"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -603,9 +642,21 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>log_worst_dist_vertex
 <tr class="separator:af171e890974afc46711edb41af0029f8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a3b04e3168501a3285d807485a4d21e1a" id="r_a3b04e3168501a3285d807485a4d21e1a"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3b04e3168501a3285d807485a4d21e1a">offset_face_normal_out_of_band</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;f, Vector3d &amp;n) const</td></tr>
 <tr class="separator:a3b04e3168501a3285d807485a4d21e1a"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1564a3a933cbdde7d61c4df0da4c6586" id="r_a1564a3a933cbdde7d61c4df0da4c6586"><td class="memItemLeft" align="right" valign="top"><a id="a1564a3a933cbdde7d61c4df0da4c6586" name="a1564a3a933cbdde7d61c4df0da4c6586"></a>
-<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_fold_count.html">FoldCount</a>&#160;</td><td class="memItemRight" valign="bottom"><b>count_folds</b> (std::vector&lt; std::array&lt; size_t, 3 &gt; &gt; *fold_faces=nullptr) const</td></tr>
-<tr class="separator:a1564a3a933cbdde7d61c4df0da4c6586"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:afc63da861363edb861d43b3a227c70c4" id="r_afc63da861363edb861d43b3a227c70c4"><td class="memItemLeft" align="right" valign="top"><a id="afc63da861363edb861d43b3a227c70c4" name="afc63da861363edb861d43b3a227c70c4"></a>
+<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_fold_count.html">FoldCount</a>&#160;</td><td class="memItemRight" valign="bottom"><b>count_folds</b> (std::vector&lt; std::array&lt; size_t, 3 &gt; &gt; *fold_faces=nullptr, bool domain_boundary=false) const</td></tr>
+<tr class="separator:afc63da861363edb861d43b3a227c70c4"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aba24b4f2c2f17c856075d3545d838ed6" id="r_aba24b4f2c2f17c856075d3545d838ed6"><td class="memItemLeft" align="right" valign="top"><a id="aba24b4f2c2f17c856075d3545d838ed6" name="aba24b4f2c2f17c856075d3545d838ed6"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>edge_is_fold</b> (size_t a, size_t b) const</td></tr>
+<tr class="memdesc:aba24b4f2c2f17c856075d3545d838ed6"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether edge (a, b) is a fold (fold_test()), from a's tets alone. <br /></td></tr>
+<tr class="separator:aba24b4f2c2f17c856075d3545d838ed6"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a324f8be8e897ae2f357b4b518b738c82" id="r_a324f8be8e897ae2f357b4b518b738c82"><td class="memItemLeft" align="right" valign="top"><a id="a324f8be8e897ae2f357b4b518b738c82" name="a324f8be8e897ae2f357b4b518b738c82"></a>
+std::vector&lt; std::array&lt; size_t, 2 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>folds_around</b> (const std::vector&lt; size_t &gt; &amp;vs) const</td></tr>
+<tr class="memdesc:a324f8be8e897ae2f357b4b518b738c82"><td class="mdescLeft">&#160;</td><td class="mdescRight">The edges of the tracked faces with a corner among vs that are folds. <br /></td></tr>
+<tr class="separator:a324f8be8e897ae2f357b4b518b738c82"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a78f333ff848033aed924aa89ffca92f4" id="r_a78f333ff848033aed924aa89ffca92f4"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a78f333ff848033aed924aa89ffca92f4">tracked_surface_before</a> (const std::vector&lt; size_t &gt; &amp;vs, bool all) override</td></tr>
+<tr class="separator:a78f333ff848033aed924aa89ffca92f4"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae6b566473c263eabc74b745a751a1467" id="r_ae6b566473c263eabc74b745a751a1467"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ae6b566473c263eabc74b745a751a1467">tracked_surface_after</a> (const std::vector&lt; size_t &gt; &amp;vs, bool all) override</td></tr>
+<tr class="separator:ae6b566473c263eabc74b745a751a1467"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ab9d724e0267b20d90c530fd8ef81d84d" id="r_ab9d724e0267b20d90c530fd8ef81d84d"><td class="memItemLeft" align="right" valign="top"><a id="ab9d724e0267b20d90c530fd8ef81d84d" name="ab9d724e0267b20d90c530fd8ef81d84d"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>edge_is_offset_surface_live</b> (size_t a, size_t b) const</td></tr>
 <tr class="memdesc:ab9d724e0267b20d90c530fd8ef81d84d"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether edge (a, b) lies on the band's outer surface: some incident face does. <br /></td></tr>
@@ -727,6 +778,8 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>init_surfaces_and_bou
 <tr class="separator:af73224d67c178a003138208607dd62be"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a40eb6a59343aa75d7b7ef31a772a79be" id="r_a40eb6a59343aa75d7b7ef31a772a79be"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a40eb6a59343aa75d7b7ef31a772a79be">face_is_tag_boundary</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;f) const</td></tr>
 <tr class="separator:a40eb6a59343aa75d7b7ef31a772a79be"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ade1657999f4728fb46e9c1cc9cb605ef" id="r_ade1657999f4728fb46e9c1cc9cb605ef"><td class="memItemLeft" align="right" valign="top">CellTag&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ade1657999f4728fb46e9c1cc9cb605ef">face_own_tags_held</a> (size_t fid) const</td></tr>
+<tr class="separator:ade1657999f4728fb46e9c1cc9cb605ef"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a80a495adc59ffb61e404dcde756884fc" id="r_a80a495adc59ffb61e404dcde756884fc"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a80a495adc59ffb61e404dcde756884fc">is_edge_on_region</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;loc)</td></tr>
 <tr class="separator:a80a495adc59ffb61e404dcde756884fc"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:afa172d775441a60691bd862a9dd171ed" id="r_afa172d775441a60691bd862a9dd171ed"><td class="memItemLeft" align="right" valign="top"><a id="afa172d775441a60691bd862a9dd171ed" name="afa172d775441a60691bd862a9dd171ed"></a>
@@ -986,10 +1039,8 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>init_input_complex_bv
 <tr class="separator:a4b09d70be55f32e4dd935084dbefafa3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8db50e531c320f1bc0d1457cc272093c" id="r_a8db50e531c320f1bc0d1457cc272093c"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a8db50e531c320f1bc0d1457cc272093c">init_band_exact</a> ()</td></tr>
 <tr class="separator:a8db50e531c320f1bc0d1457cc272093c"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a38ec47f3edbe7a73169bc448ff40523a" id="r_a38ec47f3edbe7a73169bc448ff40523a"><td class="memItemLeft" align="right" valign="top"><a id="a38ec47f3edbe7a73169bc448ff40523a" name="a38ec47f3edbe7a73169bc448ff40523a"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>flood_fill</b> ()</td></tr>
-<tr class="memdesc:a38ec47f3edbe7a73169bc448ff40523a"><td class="mdescLeft">&#160;</td><td class="mdescRight">label connected simplicial complex components (simplices labelled 1 or 2) <br /></td></tr>
-<tr class="separator:a38ec47f3edbe7a73169bc448ff40523a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a94482e3ada48f14673872bbe5a03549a" id="r_a94482e3ada48f14673872bbe5a03549a"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a94482e3ada48f14673872bbe5a03549a">flood_fill</a> (std::vector&lt; size_t &gt; *piece=nullptr)</td></tr>
+<tr class="separator:a94482e3ada48f14673872bbe5a03549a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a4a5c571718072187a20d3f1897000cb2" id="r_a4a5c571718072187a20d3f1897000cb2"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4a5c571718072187a20d3f1897000cb2">split_edge_before</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;t) override</td></tr>
 <tr class="memdesc:a4a5c571718072187a20d3f1897000cb2"><td class="mdescLeft">&#160;</td><td class="mdescRight">User specified preparations and desideratas for an edge split before changing the connectivity.  <br /></td></tr>
 <tr class="separator:a4a5c571718072187a20d3f1897000cb2"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1010,6 +1061,8 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>flood_fill</b> ()</
 <tr class="separator:a4be55e8088b395f5f6285a30e721e969"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abeaef293c4a15ce1927d949960438847" id="r_abeaef293c4a15ce1927d949960438847"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#abeaef293c4a15ce1927d949960438847">invariants</a> (const std::vector&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &gt; &amp;tets) override</td></tr>
 <tr class="separator:abeaef293c4a15ce1927d949960438847"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a05d750192e320c99f8f044883968a844" id="r_a05d750192e320c99f8f044883968a844"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a05d750192e320c99f8f044883968a844">t_ops_grow</a> ()</td></tr>
+<tr class="separator:a05d750192e320c99f8f044883968a844"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:afed322b62cb7a70307e3e90ed31be0fc" id="r_afed322b62cb7a70307e3e90ed31be0fc"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#afed322b62cb7a70307e3e90ed31be0fc">construct_offset</a> (const std::filesystem::path &amp;output_file)</td></tr>
 <tr class="separator:afed322b62cb7a70307e3e90ed31be0fc"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a4898de71f1b7b8f2159cea5d8b6a2458" id="r_a4898de71f1b7b8f2159cea5d8b6a2458"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4898de71f1b7b8f2159cea5d8b6a2458">marching_tets</a> ()</td></tr>
@@ -1024,10 +1077,10 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_simplicially_embed
 <tr class="memitem:a9688ebac1bedbe9dca10fe215e67362b" id="r_a9688ebac1bedbe9dca10fe215e67362b"><td class="memItemLeft" align="right" valign="top"><a id="a9688ebac1bedbe9dca10fe215e67362b" name="a9688ebac1bedbe9dca10fe215e67362b"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>simplicial_embedding</b> ()</td></tr>
 <tr class="separator:a9688ebac1bedbe9dca10fe215e67362b"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a4b23409ad659285c4687b18215074546" id="r_a4b23409ad659285c4687b18215074546"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags</a> ()</td></tr>
-<tr class="separator:a4b23409ad659285c4687b18215074546"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2e23a5034eb1e1c32409fcb7f0dde241" id="r_a2e23a5034eb1e1c32409fcb7f0dde241"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2e23a5034eb1e1c32409fcb7f0dde241">set_offset_tet_tags</a> (const std::vector&lt; size_t &gt; &amp;entries={})</td></tr>
+<tr class="separator:a2e23a5034eb1e1c32409fcb7f0dde241"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8193b9a479d2d24e73eef9d4983e9738" id="r_a8193b9a479d2d24e73eef9d4983e9738"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a8193b9a479d2d24e73eef9d4983e9738">untrack_covered_boundaries</a> ()</td></tr>
-<tr class="memdesc:a8193b9a479d2d24e73eef9d4983e9738"><td class="mdescLeft">&#160;</td><td class="mdescRight">After <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a>: a tracked face stays tracked iff it still passes the load-time rule (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a40eb6a59343aa75d7b7ef31a772a79be">face_is_tag_boundary()</a>) or is the input complex's (below); any other is untracked as a face that never was (SurfaceTagAttributes::reset()): no flag, and none of the labels <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac201fb46150e9c4b66ccdb2496f74650">assign_face_labels()</a> gave it, which a collapse would unite into the tracked face it merges it with (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html#adf84bb5ec5482935240c5e24711adc30">SurfaceTagAttributes::merge()</a> takes the union, tracked or not).  <br /></td></tr>
+<tr class="memdesc:a8193b9a479d2d24e73eef9d4983e9738"><td class="mdescLeft">&#160;</td><td class="mdescRight">After <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2e23a5034eb1e1c32409fcb7f0dde241">set_offset_tet_tags()</a>: a tracked face stays tracked iff it still passes the load-time rule (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a40eb6a59343aa75d7b7ef31a772a79be">face_is_tag_boundary()</a>) or is the input complex's (below); any other is untracked as a face that never was (SurfaceTagAttributes::reset()): no flag, and none of the labels <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac201fb46150e9c4b66ccdb2496f74650">assign_face_labels()</a> gave it, which a collapse would unite into the tracked face it merges it with (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html#adf84bb5ec5482935240c5e24711adc30">SurfaceTagAttributes::merge()</a> takes the union, tracked or not).  <br /></td></tr>
 <tr class="separator:a8193b9a479d2d24e73eef9d4983e9738"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aace4eb3b555f294f11a896aba3a5746e" id="r_aace4eb3b555f294f11a896aba3a5746e"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aace4eb3b555f294f11a896aba3a5746e">face_bounds_regions</a> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;f) const</td></tr>
 <tr class="separator:aace4eb3b555f294f11a896aba3a5746e"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1042,8 +1095,8 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>write_input_complex</
 <tr class="separator:a77a39f92a3faaf35b7fe27bd3c16af0c"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a2492c1263e043ada31cc5c5444b44ee6" id="r_a2492c1263e043ada31cc5c5444b44ee6"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2492c1263e043ada31cc5c5444b44ee6">write_vtu</a> (const std::string &amp;path, MeshMap *output=nullptr, bool result=false)</td></tr>
 <tr class="separator:a2492c1263e043ada31cc5c5444b44ee6"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a3aa538f9b83dc3574ae46620da3fb7ca" id="r_a3aa538f9b83dc3574ae46620da3fb7ca"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_vtu_frame.html">VtuFrame</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3aa538f9b83dc3574ae46620da3fb7ca">gather_vtu_frame</a> (const std::string &amp;path)</td></tr>
-<tr class="separator:a3aa538f9b83dc3574ae46620da3fb7ca"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a27054fcad2751eb06c1896fd60e5aa53" id="r_a27054fcad2751eb06c1896fd60e5aa53"><td class="memItemLeft" align="right" valign="top"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_vtu_frame.html">VtuFrame</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a27054fcad2751eb06c1896fd60e5aa53">gather_vtu_frame</a> (const std::string &amp;path, bool result=false)</td></tr>
+<tr class="separator:a27054fcad2751eb06c1896fd60e5aa53"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a5ff859a7565abddca8e623c8e5b86efc" id="r_a5ff859a7565abddca8e623c8e5b86efc"><td class="memItemLeft" align="right" valign="top"><a id="a5ff859a7565abddca8e623c8e5b86efc" name="a5ff859a7565abddca8e623c8e5b86efc"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_order_2_edge</b> (const <a class="el" href="classwmtk_1_1_tet_mesh_1_1_tuple.html">Tuple</a> &amp;e) const</td></tr>
 <tr class="separator:a5ff859a7565abddca8e623c8e5b86efc"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1255,10 +1308,6 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>sizing_mesh_allows_st
 <tr class="memitem:a29f5c6f5944b374b10ad5fe53ef6b4e9 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a29f5c6f5944b374b10ad5fe53ef6b4e9"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a29f5c6f5944b374b10ad5fe53ef6b4e9">checks_tracked_surface</a> () const override</td></tr>
 <tr class="memdesc:a29f5c6f5944b374b10ad5fe53ef6b4e9 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="mdescLeft">&#160;</td><td class="mdescRight">m_params.check_surface_folds or m_params.check_extrusion_directions; see there.  <br /></td></tr>
 <tr class="separator:a29f5c6f5944b374b10ad5fe53ef6b4e9 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a5fa75ad57545232424d1f22394e2f241 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a5fa75ad57545232424d1f22394e2f241"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a5fa75ad57545232424d1f22394e2f241">tracked_surface_before</a> (const std::vector&lt; size_t &gt; &amp;vs, bool all) override</td></tr>
-<tr class="separator:a5fa75ad57545232424d1f22394e2f241 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a9c84cd54bd8f5a78ad688891d2026230 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_a9c84cd54bd8f5a78ad688891d2026230"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a9c84cd54bd8f5a78ad688891d2026230">tracked_surface_after</a> (const std::vector&lt; size_t &gt; &amp;vs, bool all) override</td></tr>
-<tr class="separator:a9c84cd54bd8f5a78ad688891d2026230 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af77873f8444773ad1656089d39202796 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh" id="r_af77873f8444773ad1656089d39202796"><td class="memItemLeft" align="right" valign="top">
 <a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_extrusion_directions.html">ExtrusionDirections</a>&#160;</td><td class="memItemRight" valign="bottom"><b>extrusion_directions</b> () const</td></tr>
 <tr class="separator:af77873f8444773ad1656089d39202796 inherit pub_methods_classwmtk_1_1_tet_optimizer_mesh"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -1883,6 +1932,9 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>cell_storage_capaci
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-static-methods" name="pub-static-methods"></a>
 Static Public Member Functions</h2></td></tr>
+<tr class="memitem:a602514dd41c805c50f28e40bff1bd90f" id="r_a602514dd41c805c50f28e40bff1bd90f"><td class="memItemLeft" align="right" valign="top"><a id="a602514dd41c805c50f28e40bff1bd90f" name="a602514dd41c805c50f28e40bff1bd90f"></a>
+static bool&#160;</td><td class="memItemRight" valign="bottom"><b>held_by_edge_tag</b> (const <a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a> &amp;tags, const <a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a> &amp;off)</td></tr>
+<tr class="separator:a602514dd41c805c50f28e40bff1bd90f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a8bfe9d5e6a707a6ffab1c763a3227c7c" id="r_a8bfe9d5e6a707a6ffab1c763a3227c7c"><td class="memTemplParams" colspan="2"><a id="a8bfe9d5e6a707a6ffab1c763a3227c7c" name="a8bfe9d5e6a707a6ffab1c763a3227c7c"></a>
 template&lt;typename FieldAngle &gt; </td></tr>
 <tr class="memitem:a8bfe9d5e6a707a6ffab1c763a3227c7c"><td class="memTemplItemLeft" align="right" valign="top">static <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aaed714d99fe6cb040cfe5fafba6b56b2">FoldTest</a>&#160;</td><td class="memTemplItemRight" valign="bottom"><b>fold_test</b> (const Vector3d &amp;n0, const Vector3d &amp;n1, const FieldAngle &amp;field_angle, const double angle)</td></tr>
@@ -2170,6 +2222,9 @@ std::atomic&lt; int &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m
 <tr class="separator:a8c271158e88528b0de7b5af91fab693f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a168206f57a3caf216ca33a9fce623a65" id="r_a168206f57a3caf216ca33a9fce623a65"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a168206f57a3caf216ca33a9fce623a65">m_worst_dist_vid</a> = static_cast&lt;size_t&gt;(-1)</td></tr>
 <tr class="separator:a168206f57a3caf216ca33a9fce623a65"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ac7f4ccca841e7673a63db768db1125b6" id="r_ac7f4ccca841e7673a63db768db1125b6"><td class="memItemLeft" align="right" valign="top"><a id="ac7f4ccca841e7673a63db768db1125b6" name="ac7f4ccca841e7673a63db768db1125b6"></a>
+<a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt; std::vector&lt; std::array&lt; size_t, 2 &gt; &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_folds_before</b></td></tr>
+<tr class="separator:ac7f4ccca841e7673a63db768db1125b6"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:adbe772260a42d885f79d3287df4597b8" id="r_adbe772260a42d885f79d3287df4597b8"><td class="memItemLeft" align="right" valign="top">std::atomic&lt; long long &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#adbe772260a42d885f79d3287df4597b8">m_offset_face_lookup_misses</a> {0}</td></tr>
 <tr class="memdesc:adbe772260a42d885f79d3287df4597b8"><td class="mdescLeft">&#160;</td><td class="mdescRight">Faces that <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a530ac37963ebd7ac130a9523e225dcf9" title="The live offset-surface faces incident to vid.">offset_surface_faces_live_at()</a> asked for and the connectivity did not have.  <br /></td></tr>
 <tr class="separator:adbe772260a42d885f79d3287df4597b8"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -2410,8 +2465,17 @@ MatrixXi&#160;</td><td class="memItemRight" valign="bottom"><b>m_phi_F</b></td><
 <tr class="memitem:a0f0f3bce6aef20f7e63cbc695a79b5e3" id="r_a0f0f3bce6aef20f7e63cbc695a79b5e3"><td class="memItemLeft" align="right" valign="top"><a id="a0f0f3bce6aef20f7e63cbc695a79b5e3" name="a0f0f3bce6aef20f7e63cbc695a79b5e3"></a>
 std::vector&lt; int &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_phi_P</b></td></tr>
 <tr class="separator:a0f0f3bce6aef20f7e63cbc695a79b5e3"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a234f5e88e4ebd838c200156fd9514f13" id="r_a234f5e88e4ebd838c200156fd9514f13"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html">Growth3d</a> *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a234f5e88e4ebd838c200156fd9514f13">m_growth</a> = nullptr</td></tr>
+<tr class="separator:a234f5e88e4ebd838c200156fd9514f13"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4bf7a0e270af01311ae32cfb3951fa2a" id="r_a4bf7a0e270af01311ae32cfb3951fa2a"><td class="memItemLeft" align="right" valign="top"><a id="a4bf7a0e270af01311ae32cfb3951fa2a" name="a4bf7a0e270af01311ae32cfb3951fa2a"></a>
+<a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt; <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_t_split_placement.html">TSplitPlacement</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_t_split</b></td></tr>
+<tr class="separator:a4bf7a0e270af01311ae32cfb3951fa2a"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab3fe79edaa983243b0e107f371d9befd" id="r_ab3fe79edaa983243b0e107f371d9befd"><td class="memItemLeft" align="right" valign="top"><a id="ab3fe79edaa983243b0e107f371d9befd" name="ab3fe79edaa983243b0e107f371d9befd"></a>
+std::function&lt; void(const Vector3d &amp;, Vector3d &amp;)&gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_t_ops_grow_toward_forbidden</b></td></tr>
+<tr class="memdesc:ab3fe79edaa983243b0e107f371d9befd"><td class="mdescLeft">&#160;</td><td class="mdescRight">Turns g, the direction toward the input at x, toward the forbidden set where that is nearer. <br /></td></tr>
+<tr class="separator:ab3fe79edaa983243b0e107f371d9befd"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a790bbb922faf02cd343633a46ea7a39f" id="r_a790bbb922faf02cd343633a46ea7a39f"><td class="memItemLeft" align="right" valign="top">std::set&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a790bbb922faf02cd343633a46ea7a39f">m_frame_label_bits_logged</a></td></tr>
-<tr class="memdesc:a790bbb922faf02cd343633a46ea7a39f"><td class="mdescLeft">&#160;</td><td class="mdescRight">Everything <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2492c1263e043ada31cc5c5444b44ee6">write_vtu()</a> writes, as arrays: the mesh is read once, by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3aa538f9b83dc3574ae46620da3fb7ca">gather_vtu_frame()</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4ae7e8af456c632f8e68e3efaff8e657">write_vtu_frame()</a> reads this and nothing else &ndash; so a debug frame's encoding and writing can run on another thread while the loop goes on (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2ed9c2fef267afad56672bd1dbe9a9f8" title="One frame of the run&#39;s single debug timeline: &lt;output&gt;_NNNNN.vtu with the next sequence number,...">write_debug_frame()</a>). Point arrays are <a class="el" href="classwmtk_1_1_tet_mesh.html#a204a973795d87f3b69a06cf699b400f2" title="get the current largest global vid">vert_capacity()</a> rows, indexed by vid; see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3aa538f9b83dc3574ae46620da3fb7ca">gather_vtu_frame()</a> for what each field is. tags[i] is named tag_names[i]; the last entry of tags is offset_tag.  <br /></td></tr>
+<tr class="memdesc:a790bbb922faf02cd343633a46ea7a39f"><td class="mdescLeft">&#160;</td><td class="mdescRight">Everything <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2492c1263e043ada31cc5c5444b44ee6">write_vtu()</a> writes, as arrays: the mesh is read once, by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a27054fcad2751eb06c1896fd60e5aa53">gather_vtu_frame()</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4ae7e8af456c632f8e68e3efaff8e657">write_vtu_frame()</a> reads this and nothing else &ndash; so a debug frame's encoding and writing can run on another thread while the loop goes on (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2ed9c2fef267afad56672bd1dbe9a9f8" title="One frame of the run&#39;s single debug timeline: &lt;output&gt;_NNNNN.vtu with the next sequence number,...">write_debug_frame()</a>). Point arrays are <a class="el" href="classwmtk_1_1_tet_mesh.html#a204a973795d87f3b69a06cf699b400f2" title="get the current largest global vid">vert_capacity()</a> rows, indexed by vid; see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a27054fcad2751eb06c1896fd60e5aa53">gather_vtu_frame()</a> for what each field is. tags[i] is named tag_names[i]; the last entry of tags is offset_tag.  <br /></td></tr>
 <tr class="separator:a790bbb922faf02cd343633a46ea7a39f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="inherit_header pub_attribs_classwmtk_1_1_tet_optimizer_mesh"><td colspan="2" onclick="javascript:toggleInherit('pub_attribs_classwmtk_1_1_tet_optimizer_mesh')"><img src="closed.png" alt="-"/>&#160;Public Attributes inherited from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a></td></tr>
 <tr class="memitem:a5607980de1eaf3792c8efbc86ef5e9e8 inherit pub_attribs_classwmtk_1_1_tet_optimizer_mesh" id="r_a5607980de1eaf3792c8efbc86ef5e9e8"><td class="memItemLeft" align="right" valign="top">
@@ -2750,6 +2814,12 @@ Private Attributes</h2></td></tr>
 <tr class="memitem:a32431a76cc2ea20a98e048be251aab2d" id="r_a32431a76cc2ea20a98e048be251aab2d"><td class="memItemLeft" align="right" valign="top"><a id="a32431a76cc2ea20a98e048be251aab2d" name="a32431a76cc2ea20a98e048be251aab2d"></a>
 <a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt; <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_swap_record.html">SwapRecord</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_swap_record</b></td></tr>
 <tr class="separator:a32431a76cc2ea20a98e048be251aab2d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="friends" name="friends"></a>
+Friends</h2></td></tr>
+<tr class="memitem:a953de536341b3c486f7bb44522444051" id="r_a953de536341b3c486f7bb44522444051"><td class="memItemLeft" align="right" valign="top"><a id="a953de536341b3c486f7bb44522444051" name="a953de536341b3c486f7bb44522444051"></a>
+class&#160;</td><td class="memItemRight" valign="bottom"><b>Growth3d</b></td></tr>
+<tr class="separator:a953de536341b3c486f7bb44522444051"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader">m_face_extra through the optimization's operations</h2></td></tr>
 <tr><td class="ititle" colspan="2"><p>Carried exactly as the base carries m_face_attribute (TetOptimizerMeshSplit.cpp, TetOptimizerMeshCollapse.cpp, TetOptimizerMeshSwaps.cpp), at the canonical face id, which is where every reader looks:</p><ul>
@@ -3160,7 +3230,23 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
 <div class="textblock"><p>The offset's tet mesh, on the shared 3D optimizer. </p>
 <p>Mirrors <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html" title="The offset&#39;s 2D mesh, on the shared 2D optimizer.">TopoOffsetTriMesh</a> one dimension up: the construction phase (simplicial embedding, marching tets, growing the band) is entirely its own, and the optimization phase that follows is <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html" title="What tetwild and simwild&#39;s 3D mesh share.">wmtk::TetOptimizerMesh</a>'s, with the offset supplying only policy through the hooks.</p>
 <p>Two surfaces are tracked. Every tag-region boundary (the input complex's included) keeps the primary class 0; the offset surface is OFFSET_SURFACE_CLASS, the faces across which the incident tet labels differ. The domain wall is not tracked: the box rule holds it, as in tetwild and simwild. Which class-0 faces an envelope holds is <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a59fda2963e3ce48edb6a8c482784bf4c" title="THE ENVELOPES, as in tetwild and simwild. m_envelope (the base&#39;s pointer): an Envelope of half-width ...">face_is_held()</a>'s; only the offset surface is driven toward target_distance. </p>
-</div><h2 class="groupheader">Member Enumeration Documentation</h2>
+</div><h2 class="groupheader">Member Typedef Documentation</h2>
+<a id="a95c36bbcb1d3c9cb400853487bb335a0" name="a95c36bbcb1d3c9cb400853487bb335a0"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a95c36bbcb1d3c9cb400853487bb335a0">&#9670;&#160;</a></span>TrackedFeatures</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">using <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a95c36bbcb1d3c9cb400853487bb335a0">wmtk::components::topological_offset::TopoOffsetTetMesh::TrackedFeatures</a> =  <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_tracked_features.html">topological_offset::TrackedFeatures</a></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The tracked feature of a simplex, for Growth, read from all the input's tags, before Growth writes the output tags. Each simplex lies in exactly one. A region: the tets of one tag set. A face is tracked if it has a face tag or its two sides differ; a surface: the tracked faces with the same sides and face tags. A curve edge has an edge tag, or one, three or more, or two tracked faces of different surfaces at it; a curve: the curve edges with the same tags around them. A point has a point tag, one, three or more, or two different curve edges at it, or none and tracked faces of several surfaces. 2D's (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html" title="The offset&#39;s 2D mesh, on the shared 2D optimizer.">TopoOffsetTriMesh</a>), one dimension up. </p>
+
+</div>
+</div>
+<h2 class="groupheader">Member Enumeration Documentation</h2>
 <a id="a4b678a24094129bf62de0a1964011291" name="a4b678a24094129bf62de0a1964011291"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a4b678a24094129bf62de0a1964011291">&#9670;&#160;</a></span>FlipSide</h2>
 
@@ -3400,7 +3486,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_coarsen_mode</b> = 
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The entry of a band cell (label 2): its complex vertex's (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#ab37230f34910f554db301fe1a9561bae">VertexExtra::offset</a>), or, at a vertex several entries share, the In one whose selection holds the cell &ndash; by its tags before <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a> overwrites them; after it, by the output tags it wrote (m_band_tags_entry), else by the winding number of the selection as captured (m_offset_queries) &ndash; and else the Out or Both one whose level set holds its centroid most deeply, (d - target) / target least. 0 with one entry. </p>
+<p>The entry of a band cell (label 2): its complex vertex's (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#ab37230f34910f554db301fe1a9561bae">VertexExtra::offset</a>), or, at a vertex several entries share, the In one whose selection holds the cell &ndash; by its tags before <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2e23a5034eb1e1c32409fcb7f0dde241">set_offset_tet_tags()</a> overwrites them; after it, by the output tags it wrote (m_band_tags_entry), else by the winding number of the selection as captured (m_offset_queries) &ndash; and else the Out or Both one whose level set holds its centroid most deeply, (d - target) / target least. 0 with one entry. </p>
 
 </div>
 </div>
@@ -4687,7 +4773,7 @@ template&lt;typename F &gt; </div>
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Run fn(begin, end) over [0, n) in chunks of <code>chunk</code> items handed out on demand (wmtk::threading::dynamic_parallel_for) on the mesh's NUM_THREADS threads; a serial run (NUM_THREADS &lt;= 1) runs fn(0, n) on the calling thread. For the read-only diagnostics (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a18894cbb1dea427014465aa64efc8e6d">energy_parts()</a>, <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3aa538f9b83dc3574ae46620da3fb7ca">gather_vtu_frame()</a>), called between passes: every item must read the mesh only and write its own slots, so what they compute does not depend on the thread count. </p>
+<p>Run fn(begin, end) over [0, n) in chunks of <code>chunk</code> items handed out on demand (wmtk::threading::dynamic_parallel_for) on the mesh's NUM_THREADS threads; a serial run (NUM_THREADS &lt;= 1) runs fn(0, n) on the calling thread. For the read-only diagnostics (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a18894cbb1dea427014465aa64efc8e6d">energy_parts()</a>, <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a27054fcad2751eb06c1896fd60e5aa53">gather_vtu_frame()</a>), called between passes: every item must read the mesh only and write its own slots, so what they compute does not depend on the thread count. </p>
 
 </div>
 </div>
@@ -4795,6 +4881,24 @@ template&lt;typename F &gt; </div>
       </table>
 </div><div class="memdoc">
 <p>The edges of <code>tids</code> by sorted vertices; <code>from</code>, when given, renamed <code>to</code> first (a collapse's v1 -&gt; v2). Two edges meeting at one key combine by closed_label(). </p>
+
+</div>
+</div>
+<a id="aefea6bcf42cf885a3efa1e6b1f611dd2" name="aefea6bcf42cf885a3efa1e6b1f611dd2"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aefea6bcf42cf885a3efa1e6b1f611dd2">&#9670;&#160;</a></span>edge_tags_off_input()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="classwmtk_1_1_label_ids.html">LabelIds</a> wmtk::components::topological_offset::TopoOffsetTetMesh::edge_tags_off_input </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Growth: the edge tags with an edge off the input complex (label 1), by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_edge_attributes.html#aa0ed5e32cadf8f01a29e3d3249e25678">EdgeAttributes::feature_inputs</a>; empty without Growth. And whether one of <code>tags</code> is none of them, so that its tube lies around the complex. </p>
 
 </div>
 </div>
@@ -5053,6 +5157,25 @@ template&lt;typename F &gt; </div>
 
 </div>
 </div>
+<a id="ade1657999f4728fb46e9c1cc9cb605ef" name="ade1657999f4728fb46e9c1cc9cb605ef"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ade1657999f4728fb46e9c1cc9cb605ef">&#9670;&#160;</a></span>face_own_tags_held()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">CellTag wmtk::components::topological_offset::TopoOffsetTetMesh::face_own_tags_held </td>
+          <td>(</td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>fid</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>The tags face <code>fid</code> (Tuple::fid()) carries itself: the sheet group (on_sheet) and its face tags (their input-set bits), as <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a40eb6a59343aa75d7b7ef31a772a79be">face_is_tag_boundary()</a> reads them. 2D's edge_own_tags_held(). </p>
+
+</div>
+</div>
 <a id="a11c47b9d73c95067a78ae10eb169141f" name="a11c47b9d73c95067a78ae10eb169141f"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a11c47b9d73c95067a78ae10eb169141f">&#9670;&#160;</a></span>face_stencil()</h2>
 
@@ -5102,6 +5225,25 @@ template&lt;typename F &gt; </div>
 </table>
 </div><div class="memdoc">
 <p>The points' area weights beside <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a11c47b9d73c95067a78ae10eb169141f">face_stencil()</a>, in its order, as fractions of the face's area: fem_face_stencil_weights() (lumped, the composite trapezoid rule) under "fem"; null under "subdivision" and "interior", whose readers take the plain mean (the arithmetic they always had). </p>
+
+</div>
+</div>
+<a id="a94482e3ada48f14673872bbe5a03549a" name="a94482e3ada48f14673872bbe5a03549a"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a94482e3ada48f14673872bbe5a03549a">&#9670;&#160;</a></span>flood_fill()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::topological_offset::TopoOffsetTetMesh::flood_fill </td>
+          <td>(</td>
+          <td class="paramtype">std::vector&lt; size_t &gt; *&#160;</td>
+          <td class="paramname"><em>piece</em> = <code>nullptr</code></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>label connected simplicial complex components (simplices labelled 1 or 2); their number, and in <code>piece</code>, if given, the component of each such vertex </p>
 
 </div>
 </div>
@@ -5583,8 +5725,8 @@ template&lt;typename F &gt; </div>
 
 </div>
 </div>
-<a id="a3aa538f9b83dc3574ae46620da3fb7ca" name="a3aa538f9b83dc3574ae46620da3fb7ca"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a3aa538f9b83dc3574ae46620da3fb7ca">&#9670;&#160;</a></span>gather_vtu_frame()</h2>
+<a id="a27054fcad2751eb06c1896fd60e5aa53" name="a27054fcad2751eb06c1896fd60e5aa53"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a27054fcad2751eb06c1896fd60e5aa53">&#9670;&#160;</a></span>gather_vtu_frame()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -5593,12 +5735,22 @@ template&lt;typename F &gt; </div>
           <td class="memname"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_vtu_frame.html">TopoOffsetTetMesh::VtuFrame</a> wmtk::components::topological_offset::TopoOffsetTetMesh::gather_vtu_frame </td>
           <td>(</td>
           <td class="paramtype">const std::string &amp;&#160;</td>
-          <td class="paramname"><em>path</em></td><td>)</td>
+          <td class="paramname"><em>path</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
           <td></td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>result</em> = <code>false</code>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The mesh's part of <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2492c1263e043ada31cc5c5444b44ee6">write_vtu()</a>: every array of the four files. Does not change the mesh (the band-region map it re-derives is put back). </p>
+<p>The mesh's part of <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2492c1263e043ada31cc5c5444b44ee6">write_vtu()</a>: every array of the four files. Does not change the mesh (the band-region map it re-derives is put back). <code>result</code>: under Growth the per-cell energy fields, which a result does not keep, are left NaN. </p>
 
 </div>
 </div>
@@ -5899,7 +6051,34 @@ template&lt;typename F &gt; </div>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The held surfaces' curves and points, as tetwild and simwild hold theirs: the order-2 edges (rims, non-manifold edges where labelled regions meet) tagged and held in tubes around themselves, of half-width order2_envelope_ratio x envelope_size, one per label, and the curve ends and junctions anchored at that radius. After <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a59431ba8a452b5f2784fed374efa9381">build_envelopes()</a> and before the march, so the front, which the march makes, is never among them. Until 2026-11 the offset held no curve and no point; the surface envelope alone held them. With a reference, around its curves, as simwild's: the driver sets them (the base's <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a973e5b0ca0f5d6ca6159d3591013ca9e" title="Set m_input_curves from the input surface V, F, each face with its input set (F_inputs),...">set_input_curves()</a>), an order-2 edge in their tubes is held there, a curve end in reach of one of their ends anchored there, and an edge on none held around itself (<a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_input_curves.html" title="The input&#39;s own curves, when the envelopes are built around the input (envelope_reference &quot;input&quot;) an...">TetOptimizerMesh::InputCurves</a>). An input complex of segments and points (a curve offset's) is held as tetwild holds its feature curves: its edges tagged with the feature kind and held in the tube around the input's segments, of half-width feature_envelope_ratio x envelope_size, its curve ends, junctions and points anchored at that radius (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#afed322b62cb7a70307e3e90ed31be0fc">construct_offset()</a> checks the tags survive the march). Every input point (a point block, <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#a0401b2210a438869ee8c71bd35f30809">VertexExtra::point_inputs</a>), selected or not, is anchored at that radius with its label, as tetwild and simwild anchor theirs; with a reference, on the nearest of its points of its label (the base's <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aad17cde1e3cd3b57c70e14bc3baa4faf" title="Set m_reference_points from the reference&#39;s points P (rows, x y z) and their labels.">set_reference_points()</a>). </p>
+<p>The held surfaces' curves and points, as tetwild and simwild hold theirs: the order-2 edges (rims, non-manifold edges where labelled regions meet, edges where one input's surface ends against another's: the base's <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#af4c940b8e8b1657a1809b4189cf4a1d1" title="Does the application hold the edge vids as order-2, as it lies now?">holds_order2_edge_at()</a>) tagged and held in tubes around themselves, of half-width order2_envelope_ratio x envelope_size, one per label, and the curve ends and junctions anchored at that radius. After <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a59431ba8a452b5f2784fed374efa9381">build_envelopes()</a> and before the march, so the front, which the march makes, is never among them. Until 2026-11 the offset held no curve and no point; the surface envelope alone held them. With a reference, around its curves, as simwild's: the driver sets them (the base's <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#a973e5b0ca0f5d6ca6159d3591013ca9e" title="Set m_input_curves from the input surface V, F, each face with its input set (F_inputs),...">set_input_curves()</a>), an order-2 edge in their tubes is held there, a curve end in reach of one of their ends anchored there, and an edge on none held around itself (<a class="el" href="structwmtk_1_1_tet_optimizer_mesh_1_1_input_curves.html" title="The input&#39;s own curves, when the envelopes are built around the input (envelope_reference &quot;input&quot;) an...">TetOptimizerMesh::InputCurves</a>). An input complex of segments and points (a curve offset's) is held as tetwild holds its feature curves: its edges tagged with the feature kind and held in the tube around the input's segments, of half-width feature_envelope_ratio x envelope_size, its curve ends, junctions and points anchored at that radius (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#afed322b62cb7a70307e3e90ed31be0fc">construct_offset()</a> checks the tags survive the march). Every input point (a point block, <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#a0401b2210a438869ee8c71bd35f30809">VertexExtra::point_inputs</a>), selected or not, is anchored at that radius with its label, as tetwild and simwild anchor theirs; with a reference, on the nearest of its points of its label (the base's <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html#aad17cde1e3cd3b57c70e14bc3baa4faf" title="Set m_reference_points from the reference&#39;s points P (rows, x y z) and their labels.">set_reference_points()</a>). </p>
+
+</div>
+</div>
+<a id="ad35128d96f508881887d31902f461c6f" name="ad35128d96f508881887d31902f461c6f"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ad35128d96f508881887d31902f461c6f">&#9670;&#160;</a></span>holds_curves()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::topological_offset::TopoOffsetTetMesh::holds_curves </td>
+          <td>(</td>
+          <td class="paramtype">const size_t&#160;</td>
+          <td class="paramname"><em>k</em></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Whether <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#aec65bccae1d0a29e21d1c177fc4d2b11">hold_curves_and_points()</a> holds entry k's own curves and points: only an entry's without faces; Growth's every entry's, whose complex can have them beside its faces. </p>
 
 </div>
 </div>
@@ -6821,6 +7000,35 @@ template&lt;typename F &gt; </div>
 
 </div>
 </div>
+<a id="a724c95633f76f1db15c5b0a45a7dc9d3" name="a724c95633f76f1db15c5b0a45a7dc9d3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a724c95633f76f1db15c5b0a45a7dc9d3">&#9670;&#160;</a></span>plain_tet_at_edge()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">size_t wmtk::components::topological_offset::TopoOffsetTetMesh::plain_tet_at_edge </td>
+          <td>(</td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>a</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t&#160;</td>
+          <td class="paramname"><em>b</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td> const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>A tet at an edge, or at a vertex, inside one region with no tag of its own on any simplex there: that has the region's feature. -1 if there is none. Most simplices have one, and it is read without sets. </p>
+
+</div>
+</div>
 <a id="a1cb82cf88ca024d002fc9d73c303dda0" name="a1cb82cf88ca024d002fc9d73c303dda0"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a1cb82cf88ca024d002fc9d73c303dda0">&#9670;&#160;</a></span>potential_ptr_for()</h2>
 
@@ -6881,7 +7089,7 @@ template&lt;typename F &gt; </div>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The patches from the input as it is now (see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#abdd7e3813b203f7791829cb8a58c86a5" title="The level set out of reach on a held surface&#39;s patch (2026-11-26): run once by the driver,...">check_held_patches_reachable()</a>): called by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#afed322b62cb7a70307e3e90ed31be0fc">construct_offset()</a> before the march, when the faces are the input's and the tags are the input's (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a> retags the band, <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a8193b9a479d2d24e73eef9d4983e9738" title="After set_offset_tet_tags(): a tracked face stays tracked iff it still passes the load-time rule (fac...">untrack_covered_boundaries()</a> then drops the faces the band covers from both sides). Stores each patch's key and its faces' corner positions; d over them is asked by the check, of <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9833cb698a407ac59eb9586be242e962">envelope_for()</a>, which is never rebuilt, so it is the input's d either way. </p>
+<p>The patches from the input as it is now (see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#abdd7e3813b203f7791829cb8a58c86a5" title="The level set out of reach on a held surface&#39;s patch (2026-11-26): run once by the driver,...">check_held_patches_reachable()</a>): called by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#afed322b62cb7a70307e3e90ed31be0fc">construct_offset()</a> before the march, when the faces are the input's and the tags are the input's (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2e23a5034eb1e1c32409fcb7f0dde241">set_offset_tet_tags()</a> retags the band, <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a8193b9a479d2d24e73eef9d4983e9738" title="After set_offset_tet_tags(): a tracked face stays tracked iff it still passes the load-time rule (fac...">untrack_covered_boundaries()</a> then drops the faces the band covers from both sides). Stores each patch's key and its faces' corner positions; d over them is asked by the check, of <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9833cb698a407ac59eb9586be242e962">envelope_for()</a>, which is never rebuilt, so it is the input's d either way. </p>
 
 </div>
 </div>
@@ -7045,7 +7253,7 @@ template&lt;typename F &gt; </div>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The faces the band covers (band cells on both sides), not of the input complex: their face tags and the sheet group give way unless protected_tags keeps them. <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a>'s rule, also run by label growth after each flip pass, before <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a8193b9a479d2d24e73eef9d4983e9738" title="After set_offset_tet_tags(): a tracked face stays tracked iff it still passes the load-time rule (fac...">untrack_covered_boundaries()</a>, since a flip covers faces as the construction does. </p>
+<p>The faces the band covers (band cells on both sides), not of the input complex: their face tags and the sheet group give way unless protected_tags keeps them. <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2e23a5034eb1e1c32409fcb7f0dde241">set_offset_tet_tags()</a>'s rule, also run by label growth after each flip pass, before <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a8193b9a479d2d24e73eef9d4983e9738" title="After set_offset_tet_tags(): a tracked face stays tracked iff it still passes the load-time rule (fac...">untrack_covered_boundaries()</a>, since a flip covers faces as the construction does. </p>
 
 </div>
 </div>
@@ -7253,8 +7461,8 @@ template&lt;typename F &gt; </div>
 
 </div>
 </div>
-<a id="a4b23409ad659285c4687b18215074546" name="a4b23409ad659285c4687b18215074546"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a4b23409ad659285c4687b18215074546">&#9670;&#160;</a></span>set_offset_tet_tags()</h2>
+<a id="a2e23a5034eb1e1c32409fcb7f0dde241" name="a2e23a5034eb1e1c32409fcb7f0dde241"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a2e23a5034eb1e1c32409fcb7f0dde241">&#9670;&#160;</a></span>set_offset_tet_tags()</h2>
 
 <div class="memitem">
 <div class="memproto">
@@ -7262,12 +7470,13 @@ template&lt;typename F &gt; </div>
         <tr>
           <td class="memname">void wmtk::components::topological_offset::TopoOffsetTetMesh::set_offset_tet_tags </td>
           <td>(</td>
-          <td class="paramname"></td><td>)</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>entries</em> = <code>{}</code></td><td>)</td>
           <td></td>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>update 'tags' data for tets in the offset region (tets labelled 2), and on the faces it covers (both tets band, the input complex's own faces excepted) the face tags and the sheet group, by the same rule: each gives way unless the face is protected (its own tags satisfy protected_tags) and the expression names it. </p>
+<p>update 'tags' data for tets in the offset region (tets labelled 2), and on the faces it covers (both tets band, the input complex's own faces excepted) the face tags and the sheet group, by the same rule: each gives way unless the face is protected (its own tags satisfy protected_tags) and the expression names it. <code>entries</code>: per tet the entry of offsets whose output tags it takes; empty: <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9bcaf4eee0ef1f53f137cb8041902850">band_cell_entry()</a>, which holds only beside the march, where every band cell has a vertex on the input complex. </p>
 
 </div>
 </div>
@@ -8766,6 +8975,24 @@ split", turn 7). </p>
 
 </div>
 </div>
+<a id="a05d750192e320c99f8f044883968a844" name="a05d750192e320c99f8f044883968a844"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a05d750192e320c99f8f044883968a844">&#9670;&#160;</a></span>t_ops_grow()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::components::topological_offset::TopoOffsetTetMesh::t_ops_grow </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Growth: O, the claimed region, grows from the input to the level set and the mesh is remeshed around it, in place of the march, label growth and the optimization (<a class="el" href="_growth3d_8hpp_source.html">Growth3d.hpp</a>). The labels say what is in O: 1 on the input, 2 on the rest of O, 0 off O. </p>
+
+</div>
+</div>
 <a id="a2ddd53a17a5dd18fafbf086ad528d51f" name="a2ddd53a17a5dd18fafbf086ad528d51f"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a2ddd53a17a5dd18fafbf086ad528d51f">&#9670;&#160;</a></span>tag_boundary_labels()</h2>
 
@@ -8891,6 +9118,83 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
 
 </div>
 </div>
+<a id="ae6b566473c263eabc74b745a751a1467" name="ae6b566473c263eabc74b745a751a1467"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ae6b566473c263eabc74b745a751a1467">&#9670;&#160;</a></span>tracked_surface_after()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool wmtk::components::topological_offset::TopoOffsetTetMesh::tracked_surface_after </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>vs</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>all</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
+<a id="a78f333ff848033aed924aa89ffca92f4" name="a78f333ff848033aed924aa89ffca92f4"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a78f333ff848033aed924aa89ffca92f4">&#9670;&#160;</a></span>tracked_surface_before()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">void wmtk::components::topological_offset::TopoOffsetTetMesh::tracked_surface_before </td>
+          <td>(</td>
+          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
+          <td class="paramname"><em>vs</em>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">bool&#160;</td>
+          <td class="paramname"><em>all</em>&#160;</td>
+        </tr>
+        <tr>
+          <td></td>
+          <td>)</td>
+          <td></td><td></td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">override</span><span class="mlabel">virtual</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>Growth's check of the tracked surface (the engine's hooks): an operation is refused if it makes a fold that was not there before. A collapse carries a fold of the removed vertex to the kept one. Not asked of a split, which moves nothing, nor of a swap (<code>all</code>), since none changes the front (swap_before_surface()). </p>
+
+<p>Reimplemented from <a class="el" href="classwmtk_1_1_tet_optimizer_mesh.html">wmtk::TetOptimizerMesh</a>.</p>
+
+</div>
+</div>
 <a id="a8193b9a479d2d24e73eef9d4983e9738" name="a8193b9a479d2d24e73eef9d4983e9738"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a8193b9a479d2d24e73eef9d4983e9738">&#9670;&#160;</a></span>untrack_covered_boundaries()</h2>
 
@@ -8906,8 +9210,8 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
       </table>
 </div><div class="memdoc">
 
-<p>After <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a>: a tracked face stays tracked iff it still passes the load-time rule (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a40eb6a59343aa75d7b7ef31a772a79be">face_is_tag_boundary()</a>) or is the input complex's (below); any other is untracked as a face that never was (SurfaceTagAttributes::reset()): no flag, and none of the labels <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac201fb46150e9c4b66ccdb2496f74650">assign_face_labels()</a> gave it, which a collapse would unite into the tracked face it merges it with (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html#adf84bb5ec5482935240c5e24711adc30">SurfaceTagAttributes::merge()</a> takes the union, tracked or not). </p>
-<p>The retagging writes tags, not tracking flags, so a region boundary the band covers &ndash; another region's surface with band cells on both sides, one tag set now, as tag_1's surface next to the complex where the band takes tag_1's cells, or a face-tagged surface whose tag gave way there &ndash; kept its flag: a surface inside the band that bounds nothing, which the operations would keep and the loop would hold where it was, every tracked face being held (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a59fda2963e3ce48edb6a8c482784bf4c" title="THE ENVELOPES, as in tetwild and simwild. m_envelope (the base&#39;s pointer): an Envelope of half-width ...">face_is_held()</a>). A protected cell is never the band's (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4898de71f1b7b8f2159cea5d8b6a2458">marching_tets()</a>); a protected face the band covers keeps the face tags or sheet group protected_tags names, so such a boundary still carries its input and stays tracked. A face of the input complex (label 1) is never untracked, as <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a> never clears one: with output_tags naming the selection's own tag the complex and the band carry one tag set, and the complex's boundary stays tracked and held.</p>
+<p>After <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2e23a5034eb1e1c32409fcb7f0dde241">set_offset_tet_tags()</a>: a tracked face stays tracked iff it still passes the load-time rule (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a40eb6a59343aa75d7b7ef31a772a79be">face_is_tag_boundary()</a>) or is the input complex's (below); any other is untracked as a face that never was (SurfaceTagAttributes::reset()): no flag, and none of the labels <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ac201fb46150e9c4b66ccdb2496f74650">assign_face_labels()</a> gave it, which a collapse would unite into the tracked face it merges it with (<a class="el" href="classwmtk_1_1_surface_tag_attributes.html#adf84bb5ec5482935240c5e24711adc30">SurfaceTagAttributes::merge()</a> takes the union, tracked or not). </p>
+<p>The retagging writes tags, not tracking flags, so a region boundary the band covers &ndash; another region's surface with band cells on both sides, one tag set now, as tag_1's surface next to the complex where the band takes tag_1's cells, or a face-tagged surface whose tag gave way there &ndash; kept its flag: a surface inside the band that bounds nothing, which the operations would keep and the loop would hold where it was, every tracked face being held (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a59fda2963e3ce48edb6a8c482784bf4c" title="THE ENVELOPES, as in tetwild and simwild. m_envelope (the base&#39;s pointer): an Envelope of half-width ...">face_is_held()</a>). A protected cell is never the band's (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4898de71f1b7b8f2159cea5d8b6a2458">marching_tets()</a>); a protected face the band covers keeps the face tags or sheet group protected_tags names, so such a boundary still carries its input and stays tracked. A face of the input complex (label 1) is never untracked, as <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2e23a5034eb1e1c32409fcb7f0dde241">set_offset_tet_tags()</a> never clears one: with output_tags naming the selection's own tag the complex and the band carry one tag set, and the complex's boundary stays tracked and held.</p>
 <p>Only clears: the faces' flags and labels, and m_is_on_region of a corner left on no tracked face (a vertex of a curve complex the band surrounds). The front, whose two sides can carry one tag set (output_tags naming a tag already beyond it, or none), is tracked again from the cell labels by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a471bd494ce6922396d691062e5a08606" title="Tag the two tracked surfaces for the optimization phase.">label_offset_boundary()</a>. The envelopes built before the march (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a59431ba8a452b5f2784fed374efa9381">build_envelopes()</a>) still hold the untracked faces' geometry, which does no harm: an envelope refuses only what leaves it, so the extra triangles only let a held face of those labels within eps of where the covered part was. The 2D twin has no such step. </p>
 
 </div>
@@ -9398,7 +9702,7 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
   </tr>
 </table>
 </div><div class="memdoc">
-<p><code>tags</code> without the overlays (m_overlay_tag_ids): what a band writes, or a region is, beneath the overlays laid over it. A band cell keeps its overlays (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a>), and so does a cell the clean-up flips, so its entry and its region are read without them. </p>
+<p><code>tags</code> without the overlays (m_overlay_tag_ids): what a band writes, or a region is, beneath the overlays laid over it. A band cell keeps its overlays (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2e23a5034eb1e1c32409fcb7f0dde241">set_offset_tet_tags()</a>), and so does a cell the clean-up flips, so its entry and its region are read without them. </p>
 
 </div>
 </div>
@@ -9781,7 +10085,7 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
         </tr>
       </table>
 </div><div class="memdoc">
-<p>After <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4b23409ad659285c4687b18215074546">set_offset_tet_tags()</a>: each band cell's tag set as it wrote it (its entry's output tags), to that entry, for the tag sets exactly one entry writes. The operations carry the tags, so <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9bcaf4eee0ef1f53f137cb8041902850">band_cell_entry()</a> reads the entry exactly. MEASURED before (the winding number of the selection as captured; scan_1 frame 0, 48 touching In entries at 0.1 in an envelope of 0.124, 2026-11-17): after one collapse pass of the TetWild pass, band cells of cell_38 whose centroids no winding put inside any selection took a neighbour's entry, <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9aa83102392d98170a7c2440800af5e7">close_labels()</a> then labelled front faces as the complex, and the first swap pass threw "a tracked simplex has an empty input set". </p>
+<p>After <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2e23a5034eb1e1c32409fcb7f0dde241">set_offset_tet_tags()</a>: each band cell's tag set as it wrote it (its entry's output tags), to that entry, for the tag sets exactly one entry writes. The operations carry the tags, so <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9bcaf4eee0ef1f53f137cb8041902850">band_cell_entry()</a> reads the entry exactly. MEASURED before (the winding number of the selection as captured; scan_1 frame 0, 48 touching In entries at 0.1 in an envelope of 0.124, 2026-11-17): after one collapse pass of the TetWild pass, band cells of cell_38 whose centroids no winding put inside any selection took a neighbour's entry, <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9aa83102392d98170a7c2440800af5e7">close_labels()</a> then labelled front faces as the complex, and the first swap pass threw "a tracked simplex has an empty input set". </p>
 
 </div>
 </div>
@@ -9860,7 +10164,7 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
         </tr>
       </table>
 </div><div class="memdoc">
-<p>The offset surface's envelope eps while <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9748216b85d26bce962efb78cad7160f" title="The remesh pass (remesh_pass_before_growth, remesh_pass_after_growth): TetWild on the mesh as constru...">optimize_construction_pass()</a> runs: half the distance the march traced the front to, m_construction_distance / 2. 0 at every other time, when build_offset_envelope() takes envelope_size. </p>
+<p>The offset surface's envelope eps while <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a9748216b85d26bce962efb78cad7160f" title="The remesh pass (remesh_pass_before_growth, remesh_pass_after_growth): TetWild on the mesh as constru...">optimize_construction_pass()</a> runs: half the distance the march traced the front to, m_construction_distance / 2; and l while Growth remeshes. 0 at every other time, when build_offset_envelope() takes envelope_size. </p>
 
 </div>
 </div>
@@ -10035,7 +10339,7 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
 </table>
 </div><div class="memdoc">
 
-<p>Everything <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2492c1263e043ada31cc5c5444b44ee6">write_vtu()</a> writes, as arrays: the mesh is read once, by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3aa538f9b83dc3574ae46620da3fb7ca">gather_vtu_frame()</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4ae7e8af456c632f8e68e3efaff8e657">write_vtu_frame()</a> reads this and nothing else &ndash; so a debug frame's encoding and writing can run on another thread while the loop goes on (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2ed9c2fef267afad56672bd1dbe9a9f8" title="One frame of the run&#39;s single debug timeline: &lt;output&gt;_NNNNN.vtu with the next sequence number,...">write_debug_frame()</a>). Point arrays are <a class="el" href="classwmtk_1_1_tet_mesh.html#a204a973795d87f3b69a06cf699b400f2" title="get the current largest global vid">vert_capacity()</a> rows, indexed by vid; see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a3aa538f9b83dc3574ae46620da3fb7ca">gather_vtu_frame()</a> for what each field is. tags[i] is named tag_names[i]; the last entry of tags is offset_tag. </p>
+<p>Everything <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2492c1263e043ada31cc5c5444b44ee6">write_vtu()</a> writes, as arrays: the mesh is read once, by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a27054fcad2751eb06c1896fd60e5aa53">gather_vtu_frame()</a>, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a4ae7e8af456c632f8e68e3efaff8e657">write_vtu_frame()</a> reads this and nothing else &ndash; so a debug frame's encoding and writing can run on another thread while the loop goes on (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a2ed9c2fef267afad56672bd1dbe9a9f8" title="One frame of the run&#39;s single debug timeline: &lt;output&gt;_NNNNN.vtu with the next sequence number,...">write_debug_frame()</a>). Point arrays are <a class="el" href="classwmtk_1_1_tet_mesh.html#a204a973795d87f3b69a06cf699b400f2" title="get the current largest global vid">vert_capacity()</a> rows, indexed by vid; see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a27054fcad2751eb06c1896fd60e5aa53">gather_vtu_frame()</a> for what each field is. tags[i] is named tag_names[i]; the last entry of tags is offset_tag. </p>
 <p>Labels already named in the log's [frames] legend (held_by). </p>
 
 </div>
@@ -10067,6 +10371,21 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
       </table>
 </div><div class="memdoc">
 <p>The front veto (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#af7d3066b70bbb6fbb1c949646cc1433d" title="Every vertex the loop smooths outside TetWild&#39;s rules, front or not (front): the shared smoother with...">smooth_vertex_under_energy()</a> at a front vertex): moves whose Newton solve succeeded and reached the veto, and how many it refused for raising the ring's sum of <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a7cf44fe4ab8f1ac651b98ec63b8b961d" title="THE per-tet energy E(t), read from the mesh as it is – the cell&#39;s corners and its label,...">tet_energy()</a>. Reported and reset per pass beside the Newton counters. Kept apart from m_smooth_rejects.quality, which the non-front veto also counts. </p>
+
+</div>
+</div>
+<a id="a234f5e88e4ebd838c200156fd9514f13" name="a234f5e88e4ebd838c200156fd9514f13"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a234f5e88e4ebd838c200156fd9514f13">&#9670;&#160;</a></span>m_growth</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html">Growth3d</a>* wmtk::components::topological_offset::TopoOffsetTetMesh::m_growth = nullptr</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Set around the smoothing of Growth's remeshing, which asks it about the level set (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aa7ebeb2933df59f5f81f5d5f4ae9ebb8">Growth3d::move_allowed()</a>); null elsewhere. </p>
 
 </div>
 </div>
@@ -10801,6 +11120,8 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
 <li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_topo_offset_tet_mesh_8h_source.html">TopoOffsetTetMesh.h</a></li>
 <li>components/topological_offset/wmtk/components/topological_offset/<b>EdgeSplittingTet.cpp</b></li>
 <li>components/topological_offset/wmtk/components/topological_offset/<b>FrontSmooth3d.cpp</b></li>
+<li>components/topological_offset/wmtk/components/topological_offset/<b>Growth3d.cpp</b></li>
+<li>components/topological_offset/wmtk/components/topological_offset/<b>GrowthScaffold3d.cpp</b></li>
 <li>components/topological_offset/wmtk/components/topological_offset/<b>Optimize3d.cpp</b></li>
 <li>components/topological_offset/wmtk/components/topological_offset/<b>TopoOffsetTetMesh.cpp</b></li>
 </ul>

@@ -95,7 +95,7 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>ridge_max_angle</b>
 <tr class="separator:a958ef49ce598912e17478960e6c07181"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
-<div class="textblock"><p>The vertices of the offset curve with exactly two offset edges, sorted by fold_test(): the folds, and the ridge vertices with the largest field angle among their edges. <code>fold_vertices</code>, when given, receives every fold's vertex. 3D's count_folds(), whose folds are edges with two offset faces; as there, an offset edge on the domain boundary is left out (3D's offset_face_normal_out_of_band() reads a face's two cells). </p>
+<div class="textblock"><p>The vertices of the offset curve with exactly two offset edges, sorted by fold_test(): the folds, and the ridge vertices with the largest field angle among their edges. <code>fold_vertices</code>, when given, receives every fold's vertex. 3D's count_folds(), whose folds are edges with two offset faces; as there, an offset edge on the domain boundary is read only with <code>domain_boundary</code> (Growth, whose front goes on along it). </p>
 </div><hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_topo_offset_tri_mesh_8h_source.html">TopoOffsetTriMesh.h</a></li>
 </ul>

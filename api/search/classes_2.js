@@ -40,5 +40,8 @@ var searchData=
   ['curvemapwarnings_37',['CurveMapWarnings',['../structwmtk_1_1components_1_1tracking_1_1_curve_map_warnings.html',1,'wmtk::components::tracking']]],
   ['curvepoint_38',['CurvePoint',['../structwmtk_1_1components_1_1tracking_1_1_curve_point.html',1,'wmtk::components::tracking']]],
   ['curvetracking_39',['CurveTracking',['../classwmtk_1_1components_1_1tracking_1_1_curve_tracking.html',1,'wmtk::components::tracking']]],
-  ['cuttable_40',['CutTable',['../classwmtk_1_1_cut_table.html',1,'wmtk']]]
+  ['cut_40',['Cut',['../structwmtk_1_1components_1_1topological__offset_1_1grow__exact_1_1_cut.html',1,'wmtk::components::topological_offset::grow_exact']]],
+  ['cutparams_41',['CutParams',['../structwmtk_1_1components_1_1topological__offset_1_1grow__exact_1_1_cut_params.html',1,'wmtk::components::topological_offset::grow_exact']]],
+  ['cutpoints_42',['CutPoints',['../classwmtk_1_1components_1_1topological__offset_1_1_cut_points.html',1,'wmtk::components::topological_offset']]],
+  ['cuttable_43',['CutTable',['../classwmtk_1_1_cut_table.html',1,'wmtk']]]
 ];

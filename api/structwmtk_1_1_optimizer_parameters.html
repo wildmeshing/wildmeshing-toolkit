@@ -258,7 +258,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>perform_sanity_checks
 <p>Two things deliberately stay in the applications:</p>
 <ul>
 <li><b>The bounding box.</b> Its type differs by dimension (Vector3d / Vector2d / VectorXd) and, more importantly, so does its MEANING: tetwild's box_min/box_max are the <em>padded Delaunay box</em> while simwild's are the raw input bbox, and both are compared with <code>==</code> against vertex coordinates to tag bbox faces. Sharing one field would silently break the tagging in one of them. tetwild additionally keeps <code>min</code>/<code>max</code> for the input bbox.</li>
-<li>**<code>l_min</code>.** tetwild and triwild set it to <code>eps</code>, simwild to <code>0.5 * eps</code>.</li>
+<li>**<code>l_min</code>.** tetwild and triwild set it to <code>eps</code>, simwild to <code>0.5 * eps</code>, topological_offset with EXPERIMENTAL_t_ops_grow to its smallest target length.</li>
 </ul>
 <p>Defaults here are tetwild's and triwild's shared defaults; simwild overrides the four it deliberately differs on in its own struct, where the divergence is visible. </p>
 </div><h2 class="groupheader">Member Function Documentation</h2>

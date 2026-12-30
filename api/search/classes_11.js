@@ -23,5 +23,6 @@ var searchData=
   ['rodoptions_20',['RodOptions',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_rod_options.html',1,'wmtk::components::prismatic_mesh']]],
   ['rodtetgeometry_21',['RodTetGeometry',['../classwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_rod_tet_geometry.html',1,'wmtk::components::prismatic_mesh::quality']]],
   ['rodtetremeshingoptions_22',['RodTetRemeshingOptions',['../structwmtk_1_1components_1_1prismatic__mesh_1_1_rod_tet_remeshing_options.html',1,'wmtk::components::prismatic_mesh']]],
-  ['rules_23',['Rules',['../structwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_rules.html',1,'wmtk::components::prismatic_mesh::quality']]]
+  ['roundlog_23',['RoundLog',['../structwmtk_1_1components_1_1topological__offset_1_1_round_log.html',1,'wmtk::components::topological_offset']]],
+  ['rules_24',['Rules',['../structwmtk_1_1components_1_1prismatic__mesh_1_1quality_1_1_rules.html',1,'wmtk::components::prismatic_mesh::quality']]]
 ];
