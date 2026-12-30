@@ -4185,12 +4185,13 @@ void TopoOffsetTriMesh::refresh_offset_membership(const size_t vid)
         return;
     }
     // Growth tracks the front while it remeshes alone, by label_offset_boundary()'s test: an edge
-    // of label 2, not on the domain wall. The edge's slot is found in vid's own face list.
+    // of label 2, not on the domain wall. The edge's slot is found in vid's own face list, and its
+    // label is read through const access, as TopoOffsetTetMesh::refresh_offset_membership() does.
     m_vertex_extra[vid].m_is_on_offset =
         growth_remeshes() &&
         for_each_live_offset_edge_at(vid, [this](const std::array<size_t, 2>& e, size_t) {
             const auto& VA = m_vertex_attribute;
-            return m_edge_extra[std::get<1>(tuple_from_edge(e))].label == 2 &&
+            return std::as_const(m_edge_extra)[std::get<1>(tuple_from_edge(e))].label == 2 &&
                    wmtk::set_intersection(VA[e[0]].on_bbox_faces, VA[e[1]].on_bbox_faces).empty();
         });
 }

@@ -4788,12 +4788,19 @@ void TopoOffsetTetMesh::refresh_offset_membership(const size_t vid)
         m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_face(vid);
         return;
     }
-    // Growth tracks the front while it remeshes alone, by label_offset_boundary()'s test.
+    // Growth tracks the front while it remeshes alone, by label_offset_boundary()'s test. The
+    // labels are read through const access: a non-const read records the entry, and a refused
+    // operation writes it back (AttributeCollection::rollback()). A face or tet at vid can have
+    // corners that the operation has not locked, where vid is on the link of a collapsed edge or a
+    // corner of a swap, so two threads could write back one tet's tag, a std::set, and free it
+    // twice. t81363 (Thingi10K) on 16 threads aborted with "double free or corruption".
     const auto faces = growth_remeshes() ? faces_at_vertex(vid) : std::vector<VertexFace>();
+    const auto& FX = std::as_const(m_face_extra);
+    const auto& TA = std::as_const(m_tet_attribute);
     m_vertex_extra[vid].m_is_on_offset =
-        std::any_of(faces.begin(), faces.end(), [this](const VertexFace& f) {
-            return m_face_extra[f.fid].label == 2 && f.tets.size() == 2 &&
-                   m_tet_attribute[f.tets[0]].label != m_tet_attribute[f.tets[1]].label;
+        std::any_of(faces.begin(), faces.end(), [&](const VertexFace& f) {
+            return FX[f.fid].label == 2 && f.tets.size() == 2 &&
+                   TA[f.tets[0]].label != TA[f.tets[1]].label;
         });
 }
 
