@@ -89,10 +89,27 @@ $(function() {
 Public Attributes</h2></td></tr>
 <tr class="memitem:a0ba876b916c5275a78b1240ef221615b" id="r_a0ba876b916c5275a78b1240ef221615b"><td class="memItemLeft" align="right" valign="top">Smoothing&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_options.html#a0ba876b916c5275a78b1240ef221615b">smoothing</a> = Smoothing::flatten</td></tr>
 <tr class="separator:a0ba876b916c5275a78b1240ef221615b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6aedc520f8b47dd64b9f4395c637f5c1" id="r_a6aedc520f8b47dd64b9f4395c637f5c1"><td class="memItemLeft" align="right" valign="top">CurveAnchors&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_options.html#a6aedc520f8b47dd64b9f4395c637f5c1">anchors</a> = CurveAnchors::arc_length</td></tr>
+<tr class="separator:a6aedc520f8b47dd64b9f4395c637f5c1"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>How a <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_curve_map.html" title="The map between the first and the last state of a CurveHistory.">CurveMap</a> is built. </p>
 </div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="a6aedc520f8b47dd64b9f4395c637f5c1" name="a6aedc520f8b47dd64b9f4395c637f5c1"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a6aedc520f8b47dd64b9f4395c637f5c1">&#9670;&#160;</a></span>anchors</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">CurveAnchors wmtk::components::tracking::CurveMapOptions::anchors = CurveAnchors::arc_length</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>How the map follows an operation that moves a junction, an end or a feature point, welds two places on the curves into one, or leaves a chain folded back on itself (a turn of more than 120 degrees between consecutive segments): see CurveAnchors. A smoothing step only with Smoothing::flatten: barycentric keeps every point's coordinates, and a point then rides along with a junction that slides. </p>
+
+</div>
+</div>
 <a id="a0ba876b916c5275a78b1240ef221615b" name="a0ba876b916c5275a78b1240ef221615b"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a0ba876b916c5275a78b1240ef221615b">&#9670;&#160;</a></span>smoothing</h2>
 

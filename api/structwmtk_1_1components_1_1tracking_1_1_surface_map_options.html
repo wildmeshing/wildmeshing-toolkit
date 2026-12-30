@@ -96,6 +96,8 @@ Scaffold&#160;</td><td class="memItemRight" valign="bottom"><b>scaffold</b> = Sc
 <tr class="memitem:a626e1d02155adb78864cbfc2f0cd5d7e" id="r_a626e1d02155adb78864cbfc2f0cd5d7e"><td class="memItemLeft" align="right" valign="top"><a id="a626e1d02155adb78864cbfc2f0cd5d7e" name="a626e1d02155adb78864cbfc2f0cd5d7e"></a>
 CollapsePatch&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_patch</b> = CollapsePatch::both_stars</td></tr>
 <tr class="separator:a626e1d02155adb78864cbfc2f0cd5d7e"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aebdf353f309edc679a1c7f9775efaba6" id="r_aebdf353f309edc679a1c7f9775efaba6"><td class="memItemLeft" align="right" valign="top">CurveAnchors&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_options.html#aebdf353f309edc679a1c7f9775efaba6">anchors</a> = CurveAnchors::arc_length</td></tr>
+<tr class="separator:aebdf353f309edc679a1c7f9775efaba6"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a40cfed946c6fcef59333d2df0082bccb" id="r_a40cfed946c6fcef59333d2df0082bccb"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_options.html#a40cfed946c6fcef59333d2df0082bccb">certify</a> = true</td></tr>
 <tr class="separator:a40cfed946c6fcef59333d2df0082bccb"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a74a4163088b650d7bcbe05e600bb65eb" id="r_a74a4163088b650d7bcbe05e600bb65eb"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_surface_map_options.html#a74a4163088b650d7bcbe05e600bb65eb">source_accuracy</a> = 0x1p-50</td></tr>
@@ -104,6 +106,22 @@ CollapsePatch&#160;</td><td class="memItemRight" valign="bottom"><b>collapse_pat
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>How a <a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html" title="The map between the first and the last state of a SurfaceHistory.">SurfaceMap</a> is built. </p>
 </div><h2 class="groupheader">Member Data Documentation</h2>
+<a id="aebdf353f309edc679a1c7f9775efaba6" name="aebdf353f309edc679a1c7f9775efaba6"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aebdf353f309edc679a1c7f9775efaba6">&#9670;&#160;</a></span>anchors</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">CurveAnchors wmtk::components::tracking::SurfaceMapOptions::anchors = CurveAnchors::arc_length</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>How points follow an operation that moves a curve of the surface sideways, merges faces of two sheets, or whose patch is folded over or is not a disk: see CurveAnchors. With nearest, the other local maps change too, where the patch before and the patch after are both height fields over one plane, on the same outline: they are laid out by projection onto that plane instead of by SLIM. That is one to one as well, and a point moves along the plane's normal alone, so it does not drift along the surface &ndash; as it does under a flattening, by a fraction of a face at every step, which on the large flat faces of a simplified surface adds up to more than the overlaps do. A smoothing step only with Smoothing::flatten.</p>
+<p>Points only (to_input, to_output). At a step that takes points to the nearest place, curves (curves_to_input, curves_to_output) are mapped by the local maps arc_length builds, since the image of a segment has to be connected; a curve and the points on it then part there. certify is off for a map with such a step: a point does not map back to where it was. </p>
+
+</div>
+</div>
 <a id="a40cfed946c6fcef59333d2df0082bccb" name="a40cfed946c6fcef59333d2df0082bccb"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a40cfed946c6fcef59333d2df0082bccb">&#9670;&#160;</a></span>certify</h2>
 

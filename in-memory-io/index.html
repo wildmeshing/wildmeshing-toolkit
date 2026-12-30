@@ -3860,7 +3860,8 @@ meshes, as a memory call returns them:</p>
 <code>wm.VolumeTracking.load(...)</code> takes the four files instead.</p>
 <p><code>wm.CurveTracking</code> does the same for a curve history: segments of the input curve files <code>(n,)</code>
 and coordinates <code>(n, 2)</code> to two vertices of the output mesh <code>(n, 2)</code>, and back, and
-<code>feature_points()</code>. Ids are <code>(n,)</code> faces or segments, or <code>(n, 3)</code> / <code>(n, 2)</code> vertices on a side
+<code>feature_points()</code>. Both take <code>anchors="nearest"</code> for inputs that lie on themselves within the
+envelope. Ids are <code>(n,)</code> faces or segments, or <code>(n, 3)</code> / <code>(n, 2)</code> vertices on a side
 named by a mesh's vertices (<code>output_by_vertices</code>, <code>input_by_vertices</code>); <code>warnings=True</code> adds the
 call's warnings as a third element. Building a map holds the process-wide lock, as its loading
 logs; mapping releases the GIL and changes nothing -- a <code>VolumeTracking</code> only the operation maps

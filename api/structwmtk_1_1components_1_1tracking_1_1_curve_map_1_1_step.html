@@ -123,6 +123,11 @@ std::vector&lt; std::vector&lt; uint64_t &gt; &gt;&#160;</td><td class="memItemR
 <tr class="memitem:a6e187871df334d78bed4051d68547017" id="r_a6e187871df334d78bed4051d68547017"><td class="memItemLeft" align="right" valign="top"><a id="a6e187871df334d78bed4051d68547017" name="a6e187871df334d78bed4051d68547017"></a>
 std::vector&lt; std::vector&lt; uint64_t &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>to_before</b></td></tr>
 <tr class="separator:a6e187871df334d78bed4051d68547017"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a4bdd1f98693b3428e3f29255cfc27fa4" id="r_a4bdd1f98693b3428e3f29255cfc27fa4"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::pair&lt; uint64_t, std::array&lt; Eigen::Vector3d, 2 &gt; &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_step.html#a4bdd1f98693b3428e3f29255cfc27fa4">near_before</a></td></tr>
+<tr class="separator:a4bdd1f98693b3428e3f29255cfc27fa4"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6246453daea0dc71cd4b5e6f62b897fd" id="r_a6246453daea0dc71cd4b5e6f62b897fd"><td class="memItemLeft" align="right" valign="top"><a id="a6246453daea0dc71cd4b5e6f62b897fd" name="a6246453daea0dc71cd4b5e6f62b897fd"></a>
+std::vector&lt; std::pair&lt; uint64_t, std::array&lt; Eigen::Vector3d, 2 &gt; &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>near_after</b></td></tr>
+<tr class="separator:a6246453daea0dc71cd4b5e6f62b897fd"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <h2 class="groupheader">Member Data Documentation</h2>
 <a id="a2f849d2947fc3a4e99da70e286ecf792" name="a2f849d2947fc3a4e99da70e286ecf792"></a>
@@ -167,6 +172,21 @@ std::vector&lt; std::vector&lt; uint64_t &gt; &gt;&#160;</td><td class="memItemR
       </table>
 </div><div class="memdoc">
 <p>Local maps: segments mapped by relabelling, or to nothing, sorted by segment. Any other segment maps to itself. </p>
+
+</div>
+</div>
+<a id="a4bdd1f98693b3428e3f29255cfc27fa4" name="a4bdd1f98693b3428e3f29255cfc27fa4"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a4bdd1f98693b3428e3f29255cfc27fa4">&#9670;&#160;</a></span>near_before</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">std::vector&lt;std::pair&lt;uint64_t, std::array&lt;Eigen::Vector3d, 2&gt; &gt; &gt; wmtk::components::tracking::CurveMap::Step::near_before</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>CurveAnchors::nearest, where an operation moves a junction, an end or a feature point, welds two places on the curves or folds a chain back: the changed segments before and after, by segment, with their corners' positions. A point on one goes to the nearest point of the other side, instead of along the chains. near_after also holds the segments the operation left as they were that a changed one merged into: they are part of what it became; and, where the last segment of a curve goes, those of the other curves near it. Points on those stay where they are. </p>
 
 </div>
 </div>

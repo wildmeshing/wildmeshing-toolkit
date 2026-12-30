@@ -3284,6 +3284,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#inputs-that-lie-on-themselves-anchors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Inputs that lie on themselves: anchors
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-breaks-bijectivity" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3795,6 +3806,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#inputs-that-lie-on-themselves-anchors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Inputs that lie on themselves: anchors
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-breaks-bijectivity" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3974,16 +3996,18 @@ built from the history's bytes -- a memory call's <code>report["history"]</code>
 or from its file:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">outputs</span><span class="p">,</span> <span class="n">report</span> <span class="o">=</span> <span class="n">wm</span><span class="o">.</span><span class="n">isotropic_remeshing</span><span class="p">({</span><span class="s2">"input"</span><span class="p">:</span> <span class="s2">"in"</span><span class="p">,</span> <span class="s2">"history_output"</span><span class="p">:</span> <span class="s2">"x"</span><span class="p">},</span> <span class="p">{</span><span class="s2">"in"</span><span class="p">:</span> <span class="n">mesh</span><span class="p">})</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">t</span> <span class="o">=</span> <span class="n">wm</span><span class="o">.</span><span class="n">Tracking</span><span class="p">(</span><span class="n">report</span><span class="p">[</span><span class="s2">"history"</span><span class="p">])</span>          <span class="c1"># smoothing="flatten", scaffold="box",</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>                                            <span class="c1"># collapse_patch="both_stars"; or .load(path)</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">ids</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">to_output</span><span class="p">(</span><span class="n">faces</span><span class="p">,</span> <span class="n">bary</span><span class="p">)</span>        <span class="c1"># int64 (n,), float64 (n, 3) -&gt; the output's</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">faces</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">to_input</span><span class="p">(</span><span class="n">ids</span><span class="p">,</span> <span class="n">bary</span><span class="p">)</span>         <span class="c1"># and back</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">ids</span><span class="p">,</span> <span class="n">bary</span><span class="p">,</span> <span class="n">warnings</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">to_output</span><span class="p">(</span><span class="n">faces</span><span class="p">,</span> <span class="n">bary</span><span class="p">,</span> <span class="n">warnings</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>  <span class="c1"># what this call found</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">ids</span><span class="p">,</span> <span class="n">bary</span><span class="p">,</span> <span class="n">lo</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">to_output</span><span class="p">(</span><span class="n">faces</span><span class="p">,</span> <span class="n">bary</span><span class="p">,</span> <span class="n">with_lo</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>          <span class="c1"># and the low parts of bary</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="n">faces</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">to_input</span><span class="p">(</span><span class="n">ids</span><span class="p">,</span> <span class="n">bary</span><span class="p">,</span> <span class="n">bary_lo</span><span class="o">=</span><span class="n">lo</span><span class="p">)</span>                  <span class="c1"># a point given to 106 bits</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="n">c</span> <span class="o">=</span> <span class="n">wm</span><span class="o">.</span><span class="n">CurveTracking</span><span class="p">(</span><span class="n">triwild_report</span><span class="p">[</span><span class="s2">"history"</span><span class="p">])</span>   <span class="c1"># tetwild's: report["curve_history"]; or .load(path)</span>
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="n">pairs</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">c</span><span class="o">.</span><span class="n">to_output</span><span class="p">(</span><span class="n">segments</span><span class="p">,</span> <span class="n">bary</span><span class="p">)</span>   <span class="c1"># int64 (n,), float64 (n, 2) -&gt; (n, 2) vertex pairs</span>
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="n">c</span><span class="o">.</span><span class="n">feature_points</span><span class="p">()</span>                          <span class="c1"># int64 (p, 2): input vertex, output vertex</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>                                            <span class="c1"># collapse_patch="both_stars",</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>                                            <span class="c1"># anchors="arc_length"; or .load(path)</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">ids</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">to_output</span><span class="p">(</span><span class="n">faces</span><span class="p">,</span> <span class="n">bary</span><span class="p">)</span>        <span class="c1"># int64 (n,), float64 (n, 3) -&gt; the output's</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">faces</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">to_input</span><span class="p">(</span><span class="n">ids</span><span class="p">,</span> <span class="n">bary</span><span class="p">)</span>         <span class="c1"># and back</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">ids</span><span class="p">,</span> <span class="n">bary</span><span class="p">,</span> <span class="n">warnings</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">to_output</span><span class="p">(</span><span class="n">faces</span><span class="p">,</span> <span class="n">bary</span><span class="p">,</span> <span class="n">warnings</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>  <span class="c1"># what this call found</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="n">ids</span><span class="p">,</span> <span class="n">bary</span><span class="p">,</span> <span class="n">lo</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">to_output</span><span class="p">(</span><span class="n">faces</span><span class="p">,</span> <span class="n">bary</span><span class="p">,</span> <span class="n">with_lo</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>          <span class="c1"># and the low parts of bary</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="n">faces</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">to_input</span><span class="p">(</span><span class="n">ids</span><span class="p">,</span> <span class="n">bary</span><span class="p">,</span> <span class="n">bary_lo</span><span class="o">=</span><span class="n">lo</span><span class="p">)</span>                  <span class="c1"># a point given to 106 bits</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="n">c</span> <span class="o">=</span> <span class="n">wm</span><span class="o">.</span><span class="n">CurveTracking</span><span class="p">(</span><span class="n">triwild_report</span><span class="p">[</span><span class="s2">"history"</span><span class="p">])</span>   <span class="c1"># tetwild's: report["curve_history"]; or .load(path)</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>                                            <span class="c1"># anchors="nearest" for strokes drawn twice, below</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="n">pairs</span><span class="p">,</span> <span class="n">bary</span> <span class="o">=</span> <span class="n">c</span><span class="o">.</span><span class="n">to_output</span><span class="p">(</span><span class="n">segments</span><span class="p">,</span> <span class="n">bary</span><span class="p">)</span>   <span class="c1"># int64 (n,), float64 (n, 2) -&gt; (n, 2) vertex pairs</span>
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="n">c</span><span class="o">.</span><span class="n">feature_points</span><span class="p">()</span>                          <span class="c1"># int64 (p, 2): input vertex, output vertex</span>
 </code></pre></div>
 <ul>
 <li><strong>Ids.</strong> A face (segment) per point, <code>(n,)</code>, or a mesh's vertices, <code>(n, 3)</code> -- <code>(n, 2)</code> on
@@ -4559,6 +4583,18 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
       <code>preserve_topology</code>).
     - Where a vertex is removed on the outline, the after face is split virtually, so both
       sides keep their area.
+    - A collapse that also moves its survivor -- to the middle of the edge, as
+      <code>shortest_edge_collapse</code>, <code>isotropic_remeshing</code> and TetWild's simplification do -- is two
+      steps when the survivor is on a curve: the move, mapped as a vertex move (<code>flatten</code>, below,
+      whatever <code>Smoothing</code> says), then the collapse onto the survivor where it now is. The
+      survivor slides along the curve and the points stay. With <code>removed_star</code>, every survivor
+      that moves takes the two steps: the patch does not hold all of its faces.
+      - Until 2026-12 it was one step. The survivor was the same corner of the outline before and
+        after, wherever it went, and the points beside it rode along. A flat plate simplified by
+        tetwild (3,500 faces, relative eps 1e-3) drifted by up to 168 eps, half of its points by
+        more than 70; now by 3.
+      - A survivor on more than one curve, or whose sides are not disks, still moves in one step.
+      - It costs 1-2% of the time to build the map.
     - A vertex of one curve collapsed into a vertex off every curve slides along the curve, as
       a moved vertex does. The survivor takes its place on every side of the curve, and each
       side gets a virtual vertex at the two places, measured from the same end. The curve's
@@ -4648,6 +4684,8 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
     stays one to one at the cost of a billionth of their length. The embed maps a point of a
     segment of the input onto the segment of the arrangement whose projection onto it holds
     the point, the inverse of the map back, which projects onto the input's segment.
+  - <strong>An operation that slides a junction, welds or folds a chain</strong> can map by nearest point
+    instead, as an option: see "Inputs that lie on themselves" below.
   - <strong>Mapping points</strong> moves, per step, only the points on that step's segments (an index from
     segment to points), so it costs little more than the steps that touch them: 0.37 s for
     19,804 points through 520k edits.
@@ -5207,10 +5245,10 @@ the one it ends at.</p>
   the embed, the input simplification having cut the folds, it is of that order (a 99th
   percentile of 82 units, at most 220). At
   default topology the largest is 29 segment lengths (32% of the diagonal). <code>info</code> warns on
-  both (<code>drift.large</code>). A map of such a collapse by projection, each point of the fold onto
-  the nearest point of what is left, would keep the drift within eps but is not a monotone
-  map of the chain; not done.</li>
+  both (<code>drift.large</code>).</li>
 </ul>
+<p>Both distortions come from mapping by arc length what no longer runs along the same curve.
+<code>anchors: nearest</code> maps those operations by projection instead: see the next section.</p>
 <p>Measured 2026-10-22 on 24 networks of the 2D dataset (22 KB to 2.6 MB, 4 threads), <code>info</code>
 on each history:</p>
 <table>
@@ -5276,6 +5314,211 @@ where the input simplification without the link condition retires their vertices
 costs 2.6–4.0% instructions at default settings with junctions free (12 models, serial), with
 the output <code>.msh</code> byte-identical with recording off and on and to the parent commit's.
 Recording does not change the output.</p>
+<h3 id="inputs-that-lie-on-themselves-anchors">Inputs that lie on themselves: <code>anchors</code><a class="headerlink" href="#inputs-that-lie-on-themselves-anchors" title="Permanent link">&para;</a></h3>
+<p>A stroke drawn twice, two sheets that cross at a grazing angle, a thin gap between two solids:
+where the input lies on itself within the envelope, the operations may slide a junction (a seam,
+in 3D) along the overlap, weld or merge the two, or collapse the tip of a fold. The default,
+<code>anchors: arc_length</code>, still takes junctions onto junctions and curves onto curves, so the points
+are spread along the overlap -- by up to its length, hundreds of eps -- and the points of a face
+merged into another sheet's have no image.</p>
+<p><code>anchors: nearest</code> (<code>CurveAnchors::nearest</code>; <code>wm.CurveTracking</code>, <code>wm.Tracking</code> and the component
+take it) maps each such operation by projection: a point on a segment or face it changes goes to
+the nearest point of what they became, and back. The other operations keep their local maps. It
+is an option because it is not one to one at those steps, and nothing that stays near where it is
+could be: two sheets that became one both map onto it, and it maps back onto one of them.</p>
+<ul>
+<li><strong>On curves</strong> those operations are the ones that move a junction, an end or a feature point,
+  weld two places, or leave a turn of more than 120 degrees.</li>
+<li><strong>On surfaces</strong> they are the ones that</li>
+<li>move a curve of the surface -- the boundary, a feature edge, an edge where three or more
+    faces meet -- off itself by more than a thousandth of the length of its edges there, or cut
+    off a bend of it by as much, or move a vertex where curves meet;</li>
+<li>merge faces, or have a patch that is not a disk (<code>not_a_disk</code>);</li>
+<li>have a patch that is folded over (<code>folded_cells</code>).</li>
+<li><strong>What a changed segment or face became</strong> includes the one it merged into, though the operation
+  left that one as it was. Where a collapse removes all that is left of a piece -- a stroke, or a
+  scrap of a sheet cut off between two others -- its points go to the nearest place on the rest.</li>
+<li><strong>One other local map changes on surfaces</strong>, still one to one: a patch that is a height field
+  over one plane before and after is laid out by projection onto it, not by SLIM.</li>
+<li><strong>Not covered.</strong></li>
+<li>Curves and fields given to a surface map (<code>map_curves</code>; <code>transfer</code> maps points, so it is
+    covered) go through the local maps of <code>arc_length</code> at the projected steps: the image of a
+    segment has to stay connected. A curve and the points on it part there.</li>
+<li><code>smoothing: barycentric</code> keeps every point's coordinates, so a smoothing step that slides a
+    junction still carries its points along.</li>
+<li>A surface map with a projected step is not certified (<code>certify</code>).</li>
+<li>The volume map (<code>VolumeMap</code>) builds its surface map with the defaults.</li>
+<li><strong>It is no bound.</strong> What each step moves a point by adds up, and where the output lost a stretch
+  of the input -- a hairpin or the tip of a fold cut off -- its points have nowhere near to go.</li>
+</ul>
+<p>Measured 2026-12-30, how much further a point maps than the nearest point of the other side, in
+eps. Nine drawings of the 2D dataset (<code>challenging_triwild_*</code>), input to output, the maximum:</p>
+<table>
+<thead>
+<tr>
+<th>drawing</th>
+<th><code>arc_length</code></th>
+<th><code>nearest</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>184836</td>
+<td>38.8</td>
+<td>0.7</td>
+</tr>
+<tr>
+<td>191015</td>
+<td>54.4</td>
+<td>0.4</td>
+</tr>
+<tr>
+<td>193105</td>
+<td>331</td>
+<td>276</td>
+</tr>
+<tr>
+<td>166331</td>
+<td>169</td>
+<td>76.9</td>
+</tr>
+<tr>
+<td>196407</td>
+<td>699</td>
+<td>97.2</td>
+</tr>
+<tr>
+<td>202302</td>
+<td>209</td>
+<td>51</td>
+</tr>
+<tr>
+<td>193153</td>
+<td>458</td>
+<td>72</td>
+</tr>
+<tr>
+<td>189017</td>
+<td>1126</td>
+<td>741</td>
+</tr>
+<tr>
+<td>194286</td>
+<td>2.8</td>
+<td>2.1</td>
+</tr>
+</tbody>
+</table>
+<p>What is left there is hairpins cut off. In 3D, a flat sheet of 3,200 triangles and a second one
+of 792 (or two boxes, or one sheet folded back) in TetWild with <code>simplify: false</code>, the 99th
+percentile, and the share of input points with no image:</p>
+<table>
+<thead>
+<tr>
+<th>input</th>
+<th>to output, <code>arc_length</code></th>
+<th>lost</th>
+<th>to output, <code>nearest</code></th>
+<th>lost</th>
+<th>to input, <code>arc_length</code></th>
+<th>to input, <code>nearest</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>one sheet (control)</td>
+<td>0.60</td>
+<td>0</td>
+<td>0.29</td>
+<td>0</td>
+<td>1.8</td>
+<td>1.2</td>
+</tr>
+<tr>
+<td>two sheets, 0.1 eps apart</td>
+<td>10.6</td>
+<td>25%</td>
+<td>0.11</td>
+<td>0</td>
+<td>4.9</td>
+<td>1.2</td>
+</tr>
+<tr>
+<td>two sheets, 0.5 eps apart</td>
+<td>14.2</td>
+<td>32%</td>
+<td>0.12</td>
+<td>0</td>
+<td>7.6</td>
+<td>1.2</td>
+</tr>
+<tr>
+<td>two sheets, 0.9 eps apart</td>
+<td>23.3</td>
+<td>30%</td>
+<td>0.48</td>
+<td>0</td>
+<td>12.8</td>
+<td>1.6</td>
+</tr>
+<tr>
+<td>two noisy sheets, within 0.8 eps</td>
+<td>29.1</td>
+<td>60%</td>
+<td>2.5</td>
+<td>0</td>
+<td>13.5</td>
+<td>1.1</td>
+</tr>
+<tr>
+<td>two sheets crossing, 5 eps apart at the ends</td>
+<td>12.9</td>
+<td>8%</td>
+<td>0.46</td>
+<td>0</td>
+<td>6.6</td>
+<td>1.7</td>
+</tr>
+<tr>
+<td>two sheets crossing, 0.5 eps apart at the ends</td>
+<td>38.5</td>
+<td>44%</td>
+<td>8.1</td>
+<td>0</td>
+<td>10.0</td>
+<td>0.71</td>
+</tr>
+<tr>
+<td>one sheet folded back, 0.3 eps apart</td>
+<td>36.5</td>
+<td>52%</td>
+<td>23.1</td>
+<td>0</td>
+<td>12.3</td>
+<td>0.79</td>
+</tr>
+<tr>
+<td>two boxes, 0.2 eps apart</td>
+<td>29.5</td>
+<td>4%</td>
+<td>0.82</td>
+<td>0</td>
+<td>28.9</td>
+<td>1.9</td>
+</tr>
+<tr>
+<td>two boxes, 0.2 eps into each other</td>
+<td>14.6</td>
+<td>9%</td>
+<td>0.71</td>
+<td>0</td>
+<td>23.4</td>
+<td>2.2</td>
+</tr>
+</tbody>
+</table>
+<p>The fold loses its tip, which nothing replaces. Building the map with <code>nearest</code> took less time
+than by default on all of them, projection being cheaper than SLIM.</p>
 <h3 id="what-breaks-bijectivity">What breaks bijectivity<a class="headerlink" href="#what-breaks-bijectivity" title="Permanent link">&para;</a></h3>
 <p>Each of these shows up as warnings, never as a refusal to run:
 - topology changes: welds of two surface vertices along a non-surface edge, sheets merging,

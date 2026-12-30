@@ -119,6 +119,15 @@
         "removed_star"
       ]
     },
+    "anchors": {
+      "type": "string",
+      "description": "How the map follows an operation that moves a junction, an end or a feature point of the curves -- on a surface, one of its curves: the boundary, a feature edge, an edge where three or more faces meet -- or that merges two curves or sheets into one, or leaves them folded back. arc_length: as every other operation, junctions onto junctions and curves onto curves, one to one where the topology is kept. nearest: each point to the nearest place on what its segment or face became. For inputs that lie on themselves within the envelope (a stroke drawn twice, sheets crossing at a grazing angle, a thin gap between solids), where arc_length maps points far along the overlap, and loses the points of a sheet merged into another. nearest is not one to one at those steps, does not certify the map (certify), and maps points only: the edges and curves a surface is given are mapped as with arc_length. It follows a smoothing step only with smoothing flatten.",
+      "default": "arc_length",
+      "enum": [
+        "arc_length",
+        "nearest"
+      ]
+    },
     "certify": {
       "type": "boolean",
       "description": "map, map_curves: every mapped point, and every point of a mapped curve, is mapped back and must return to where it started, to within 2^-50 of the bounding box diagonal of the mesh it came from; one that does not is computed and stored more precisely (a further term, in the .tail file beside the output) until it does. This is what makes a round trip exact where the map is ill-conditioned (needle triangles squeezed by a local map), at about twice the cost of mapping. false: points are stored by an estimate of the map's conditioning alone. Ignored for a history with an embed (every tetwild and simwild history), which is not certified: imprecise is then always 0. volume, map_volume, map_volume_surfaces: the same for the volume map, to within source_accuracy of the diagonal of its operations' box, for every volume history; false maps each point once, at the precision it is given at, unchecked (VolumeMapOptions::certify).",

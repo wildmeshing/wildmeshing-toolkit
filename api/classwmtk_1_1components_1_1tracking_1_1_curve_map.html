@@ -148,6 +148,10 @@ const std::vector&lt; uint64_t &gt; &amp;&#160;</td><td class="memItemRight" val
 const std::array&lt; size_t, 16 &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>steps_by_kind</b> () const</td></tr>
 <tr class="memdesc:a00182cfb8fd8edcb1f840fec59206e75"><td class="mdescLeft">&#160;</td><td class="mdescRight">How many operations needed a local map, by kind (index: <a class="el" href="namespacewmtk_1_1history.html#a80245a4e38e1fedcc8865161400746e4" title="The kinds of edit a complex goes through.">history::EditKind</a>). <br /></td></tr>
 <tr class="separator:a00182cfb8fd8edcb1f840fec59206e75"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a944a135527333a762594bbf04a30a1cc" id="r_a944a135527333a762594bbf04a30a1cc"><td class="memItemLeft" align="right" valign="top"><a id="a944a135527333a762594bbf04a30a1cc" name="a944a135527333a762594bbf04a30a1cc"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>nearest_steps</b> () const</td></tr>
+<tr class="memdesc:a944a135527333a762594bbf04a30a1cc"><td class="mdescLeft">&#160;</td><td class="mdescRight">How many local maps went by nearest point (<a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_step.html#a4bdd1f98693b3428e3f29255cfc27fa4">Step::near_before</a>). <br /></td></tr>
+<tr class="separator:a944a135527333a762594bbf04a30a1cc"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-types" name="pri-types"></a>
 Private Types</h2></td></tr>
@@ -158,9 +162,9 @@ using&#160;</td><td class="memItemRight" valign="bottom"><b>Place</b> = std::pai
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-methods" name="pri-methods"></a>
 Private Member Functions</h2></td></tr>
-<tr class="memitem:a6d950f12571a012f5de12f5fd8f520f7" id="r_a6d950f12571a012f5de12f5fd8f520f7"><td class="memItemLeft" align="right" valign="top"><a id="a6d950f12571a012f5de12f5fd8f520f7" name="a6d950f12571a012f5de12f5fd8f520f7"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>build_local</b> (<a class="el" href="classwmtk_1_1history_1_1_basic_replay.html">history::CurveReplay</a> &amp;r, const <a class="el" href="structwmtk_1_1history_1_1_edit.html">history::Edit</a> &amp;e, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_step.html">Step</a> &amp;step, bool flatten)</td></tr>
-<tr class="separator:a6d950f12571a012f5de12f5fd8f520f7"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a5f865bd1eab0bc0c05a081d8bb5a9936" id="r_a5f865bd1eab0bc0c05a081d8bb5a9936"><td class="memItemLeft" align="right" valign="top"><a id="a5f865bd1eab0bc0c05a081d8bb5a9936" name="a5f865bd1eab0bc0c05a081d8bb5a9936"></a>
+void&#160;</td><td class="memItemRight" valign="bottom"><b>build_local</b> (<a class="el" href="classwmtk_1_1history_1_1_basic_replay.html">history::CurveReplay</a> &amp;r, const <a class="el" href="structwmtk_1_1history_1_1_edit.html">history::Edit</a> &amp;e, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_step.html">Step</a> &amp;step, bool flatten, bool nearest)</td></tr>
+<tr class="separator:a5f865bd1eab0bc0c05a081d8bb5a9936"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abcc0922362b004818ec4681ac17b0f24" id="r_abcc0922362b004818ec4681ac17b0f24"><td class="memItemLeft" align="right" valign="top"><a id="abcc0922362b004818ec4681ac17b0f24" name="abcc0922362b004818ec4681ac17b0f24"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>build_renumbering</b> (<a class="el" href="classwmtk_1_1history_1_1_basic_replay.html">history::CurveReplay</a> &amp;r, const <a class="el" href="structwmtk_1_1history_1_1_edit.html">history::Edit</a> &amp;e, <a class="el" href="structwmtk_1_1components_1_1tracking_1_1_curve_map_1_1_step.html">Step</a> &amp;step)</td></tr>
 <tr class="separator:abcc0922362b004818ec4681ac17b0f24"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -225,6 +229,9 @@ std::vector&lt; uint64_t &gt;&#160;</td><td class="memItemRight" valign="bottom"
 <tr class="memitem:abcc08f7f5f8506e70c1b4027a42a6881" id="r_abcc08f7f5f8506e70c1b4027a42a6881"><td class="memItemLeft" align="right" valign="top"><a id="abcc08f7f5f8506e70c1b4027a42a6881" name="abcc08f7f5f8506e70c1b4027a42a6881"></a>
 std::array&lt; size_t, 16 &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_steps_by_kind</b> = {}</td></tr>
 <tr class="separator:abcc08f7f5f8506e70c1b4027a42a6881"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6c9a5059af3158721609751cbe48245e" id="r_a6c9a5059af3158721609751cbe48245e"><td class="memItemLeft" align="right" valign="top"><a id="a6c9a5059af3158721609751cbe48245e" name="a6c9a5059af3158721609751cbe48245e"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_nearest_steps</b> = 0</td></tr>
+<tr class="separator:a6c9a5059af3158721609751cbe48245e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>The map between the first and the last state of a CurveHistory. </p>

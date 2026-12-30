@@ -3554,6 +3554,10 @@ per operation, between the patch the operation replaced and the patch it left:</
 <li>smoothing flattens the star of the moved vertex before and after;</li>
 <li>on curves, each chain of segments before is mapped onto the chain after by arc length.</li>
 </ul>
+<p>With <a href="../../reference/tracking/#anchors"><code>anchors: nearest</code></a>, for inputs that lie on themselves
+within the envelope, an operation that slides a junction or an edge where sheets meet, merges two
+curves or sheets, or folds one over maps each point to the nearest place instead: not one to one,
+but near where the point is.</p>
 <p>The composition of the local maps is the map between input and output. Where every local map is a
 bijection, so is the whole map; where one is not (a patch that cannot be flattened, a face a
 filter removed), the component reports it. The <a href="../../reference/tracking/#operation"><code>operation</code></a>

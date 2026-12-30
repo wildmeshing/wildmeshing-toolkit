@@ -157,9 +157,7 @@ const std::vector&lt; uint8_t &gt; &amp;&#160;</td><td class="memItemRight" vali
 const std::set&lt; std::array&lt; uint64_t, 2 &gt; &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>output_feature_edges</b> () const</td></tr>
 <tr class="memdesc:a36e627147f7ac57ffa56b423fe95fb3c"><td class="mdescLeft">&#160;</td><td class="mdescRight">The feature edges at the end, smaller vertex id first. <br /></td></tr>
 <tr class="separator:a36e627147f7ac57ffa56b423fe95fb3c"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a56f47eebe373965febf5c7ffe4dc78fb" id="r_a56f47eebe373965febf5c7ffe4dc78fb"><td class="memItemLeft" align="right" valign="top"><a id="a56f47eebe373965febf5c7ffe4dc78fb" name="a56f47eebe373965febf5c7ffe4dc78fb"></a>
-const std::array&lt; size_t, 16 &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>cells_by_kind</b> () const</td></tr>
-<tr class="memdesc:a56f47eebe373965febf5c7ffe4dc78fb"><td class="mdescLeft">&#160;</td><td class="mdescRight">How many operations needed a local map, by kind (index: <a class="el" href="namespacewmtk_1_1history.html#a80245a4e38e1fedcc8865161400746e4" title="The kinds of edit a complex goes through.">history::EditKind</a>). <br /></td></tr>
+<tr class="memitem:a56f47eebe373965febf5c7ffe4dc78fb" id="r_a56f47eebe373965febf5c7ffe4dc78fb"><td class="memItemLeft" align="right" valign="top">const std::array&lt; size_t, 16 &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#a56f47eebe373965febf5c7ffe4dc78fb">cells_by_kind</a> () const</td></tr>
 <tr class="separator:a56f47eebe373965febf5c7ffe4dc78fb"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:adc5d5bd55982827f89370e717907b651" id="r_adc5d5bd55982827f89370e717907b651"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#adc5d5bd55982827f89370e717907b651">curve_collapses</a> () const</td></tr>
 <tr class="separator:adc5d5bd55982827f89370e717907b651"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -167,6 +165,10 @@ const std::array&lt; size_t, 16 &gt; &amp;&#160;</td><td class="memItemRight" va
 <tr class="separator:a7a5d9cdabc7d7ded21ac9bc74acaa857"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aab75ccfb0686e97610afa57f9a2c32f0" id="r_aab75ccfb0686e97610afa57f9a2c32f0"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1tracking_1_1_surface_map.html#aab75ccfb0686e97610afa57f9a2c32f0">folded_cells</a> () const</td></tr>
 <tr class="separator:aab75ccfb0686e97610afa57f9a2c32f0"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:acb71f6d7f3450ad83d9887e79f954af9" id="r_acb71f6d7f3450ad83d9887e79f954af9"><td class="memItemLeft" align="right" valign="top"><a id="acb71f6d7f3450ad83d9887e79f954af9" name="acb71f6d7f3450ad83d9887e79f954af9"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>nearest_steps</b> () const</td></tr>
+<tr class="memdesc:acb71f6d7f3450ad83d9887e79f954af9"><td class="mdescLeft">&#160;</td><td class="mdescRight">Steps that take points to the nearest place (CurveAnchors::nearest). <br /></td></tr>
+<tr class="separator:acb71f6d7f3450ad83d9887e79f954af9"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-methods" name="pri-methods"></a>
 Private Member Functions</h2></td></tr>
@@ -204,6 +206,9 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_kept_moves</b> = 
 <tr class="memitem:afea3e2e138a7fb450497e83d8cf0217c" id="r_afea3e2e138a7fb450497e83d8cf0217c"><td class="memItemLeft" align="right" valign="top"><a id="afea3e2e138a7fb450497e83d8cf0217c" name="afea3e2e138a7fb450497e83d8cf0217c"></a>
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_folded_cells</b> = 0</td></tr>
 <tr class="separator:afea3e2e138a7fb450497e83d8cf0217c"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a16e9d9c9d71bd2a8c9f54e6c48eb043a" id="r_a16e9d9c9d71bd2a8c9f54e6c48eb043a"><td class="memItemLeft" align="right" valign="top"><a id="a16e9d9c9d71bd2a8c9f54e6c48eb043a" name="a16e9d9c9d71bd2a8c9f54e6c48eb043a"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_nearest_steps</b> = 0</td></tr>
+<tr class="separator:a16e9d9c9d71bd2a8c9f54e6c48eb043a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa0ef2ff02dc575341bc61fd3d6d4b332" id="r_aa0ef2ff02dc575341bc61fd3d6d4b332"><td class="memItemLeft" align="right" valign="top"><a id="aa0ef2ff02dc575341bc61fd3d6d4b332" name="aa0ef2ff02dc575341bc61fd3d6d4b332"></a>
 double&#160;</td><td class="memItemRight" valign="bottom"><b>m_in_scale</b> = 0</td></tr>
 <tr class="memdesc:aa0ef2ff02dc575341bc61fd3d6d4b332"><td class="mdescLeft">&#160;</td><td class="mdescRight">The bounding box diagonals of the first and the last state. <br /></td></tr>
@@ -249,6 +254,32 @@ std::set&lt; std::array&lt; uint64_t, 2 &gt; &gt;&#160;</td><td class="memItemRi
 <div class="textblock"><p>The map between the first and the last state of a SurfaceHistory. </p>
 <p>Built from the history alone, one local map per operation (BijectiveRemesh). A split maps its new faces affinely onto the face they subdivide, with the new vertex where the history put it; a collapse and a swap map through a joint embedding of the faces they touch, before and after, on a shared outline, Tutte's lowered in distortion by SLIM within a scaffold (see Scaffold); a vertex move follows the options' smoothing (see Smoothing). A consolidation renumbers faces. </p>
 </div><h2 class="groupheader">Member Function Documentation</h2>
+<a id="a56f47eebe373965febf5c7ffe4dc78fb" name="a56f47eebe373965febf5c7ffe4dc78fb"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a56f47eebe373965febf5c7ffe4dc78fb">&#9670;&#160;</a></span>cells_by_kind()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">const std::array&lt; size_t, 16 &gt; &amp; wmtk::components::tracking::SurfaceMap::cells_by_kind </td>
+          <td>(</td>
+          <td class="paramname"></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+<p>How many operations needed a local map, by kind (index: <a class="el" href="namespacewmtk_1_1history.html#a80245a4e38e1fedcc8865161400746e4" title="The kinds of edit a complex goes through.">history::EditKind</a>). A collapse that also moves its survivor is one collapse, though it may take two steps. </p>
+
+</div>
+</div>
 <a id="aa64b432c0076b636c0d1c830992c157e" name="aa64b432c0076b636c0d1c830992c157e"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#aa64b432c0076b636c0d1c830992c157e">&#9670;&#160;</a></span>cells_of()</h2>
 

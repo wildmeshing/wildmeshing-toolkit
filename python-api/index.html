@@ -3556,9 +3556,13 @@ in its report, and back.</dd>
 <code>to_output(ids, bary)</code> and <code>to_input(ids, bary)</code> map points given as faces (int64, <code>(n,)</code>)
 and barycentric coordinates (float64, <code>(n, 3)</code>), and return them on the other side, <code>-1</code> for
 a point with no image. <code>input_faces</code>, <code>input_triangles</code> and <code>output_triangles</code> name the faces
-of each side; <code>build_warnings</code> counts where the map is not a bijection.</dd>
+of each side; <code>build_warnings</code> counts where the map is not a bijection. With
+<code>anchors="nearest"</code>, for sheets that lie on each other within the envelope, points stay near
+where they are where the sheets merge or slide along each other, instead of far along the
+sheet or nowhere; the map is not one to one there.</dd>
 <dt><code>wm.CurveTracking(history)</code>, <code>wm.CurveTracking.load(path)</code></dt>
-<dd>The same for curves (TriWild): points on segments, with <code>feature_points</code>.</dd>
+<dd>The same for curves (TriWild): points on segments, with <code>feature_points</code>. <code>anchors="nearest"</code>
+is for strokes drawn twice.</dd>
 <dt><code>wm.VolumeTracking(...)</code>, <code>wm.VolumeTracking.load(...)</code></dt>
 <dd>The map of a tet mesh's volume, region by region, from the surface and volume histories that
 TetWild and SimWild record with <code>volume_history_output</code>.</dd>
