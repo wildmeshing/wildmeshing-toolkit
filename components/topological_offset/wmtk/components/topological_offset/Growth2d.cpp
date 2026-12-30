@@ -84,8 +84,8 @@ void Growth2d::add_forbidden_level_set()
         m_I0.between_tol(m_cp).to_double());
     // a copy, as in 3D
     m_mesh.m_t_ops_grow_toward_forbidden = [i = m_I0](const Vector2d& x, Vector2d& g) {
-        Vector3d h(g[0], g[1], 0);
-        i.toward_forbidden(Vector3d(x[0], x[1], 0), h);
+        Vector3d h = grow_exact::lift(g);
+        i.toward_forbidden(grow_exact::lift(x), h);
         g = h.head<2>();
     };
 }
@@ -289,7 +289,7 @@ void Growth2d::keep_star(const size_t s)
     if (m_trial.on) m_trial.changed.insert(m_star.begin(), m_star.end());
 }
 
-void Growth2d::after_operation(const size_t s, const bool relabelled)
+void Growth2d::after_operation(const bool relabelled)
 {
     m_stopped = !positively_oriented();
     if (!relabelled && m_mesh.vert_capacity() == m_star_vcap) return;
@@ -353,7 +353,7 @@ bool Growth2d::partial_takes(const size_t s)
                 if (m_stopped || inO_f(f) || !claimable(v, f) || gap_cut_due(v).n > 0) continue;
                 keep_star(v);
                 const bool done = relabel({f}, true);
-                after_operation(v, done);
+                after_operation(done);
                 if (!done) continue;
                 claimed = true;
                 for (const size_t w : sorted_tri(f))
@@ -387,7 +387,7 @@ void Growth2d::empty_queue1()
         if (gap_cut_due(s).n > 0) {
             m_queue2.insert(key(s));
         } else {
-            after_operation(s, operate(s));
+            after_operation(operate(s));
             if (!beyond(s) && off_level_set(s)) m_queue3.insert(key(s));
         }
     }
@@ -414,7 +414,7 @@ void Growth2d::grow_front()
         if (!on_front(s) || !may_take(s)) continue;
         keep_star(s);
         const bool due = gap_cut(s) && gap_cut_due(s).n > 0; // another one
-        after_operation(s, !due && operate(s));
+        after_operation(!due && operate(s));
         if (!due && !beyond(s) && off_level_set(s)) m_queue3.insert(key(s));
         empty_queue1();
     }
@@ -459,25 +459,27 @@ void Growth2d::first_pass()
     }
     ++m_redo_n;
     trial_end(TrialEnd::Undo);
-    for (const Vector2d& x : folds) {
-        const F3 f = triangle_at(x).first;
+    for (const auto& [f, w] : triangles_at(folds))
         m_redo_vs.insert(m_redo_vs.end(), f.begin(), f.end());
-    }
 }
 
-std::pair<Growth2d::F3, Vector3d> Growth2d::triangle_at(const Vector2d& x)
+std::vector<std::pair<Growth2d::F3, Vector3d>> Growth2d::triangles_at(
+    const std::vector<Vector2d>& xs)
 {
-    double best = -inf;
-    std::pair<F3, Vector3d> at;
+    std::vector<double> best(xs.size(), -inf);
+    std::vector<std::pair<F3, Vector3d>> at(xs.size());
     for (const size_t f : all_fids()) {
         const F3 q = m_mesh.oriented_tri_vids(f);
         Eigen::Matrix2d M;
         for (int i = 0; i < 2; ++i) M.col(i) = position(q[size_t(i) + 1]) - position(q[0]);
-        const Vector2d b = M.inverse() * (x - position(q[0]));
-        const double m = std::min(b.minCoeff(), 1 - b.sum());
-        if (m > best) {
-            best = m;
-            at = {q, {1 - b.sum(), b[0], b[1]}};
+        const Eigen::Matrix2d inverse = M.inverse();
+        for (size_t k = 0; k < xs.size(); ++k) {
+            const Vector2d b = inverse * (xs[k] - position(q[0]));
+            const double m = std::min(b.minCoeff(), 1 - b.sum());
+            if (m > best[k]) {
+                best[k] = m;
+                at[k] = {q, {1 - b.sum(), b[0], b[1]}};
+            }
         }
     }
     return at;

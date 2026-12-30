@@ -41,6 +41,10 @@ inline Vector3r lift(const Vector2r& p)
 {
     return Vector3r(p[0], p[1], Rational(0));
 }
+inline Vector3d lift(const Vector2d& p)
+{
+    return Vector3d(p[0], p[1], 0);
+}
 
 /// f compared with a rational bound c, through f2 = f^2: a bound that is not positive decides alone.
 bool f_ge(const Rational& f2, const Rational& c); ///< f >= c

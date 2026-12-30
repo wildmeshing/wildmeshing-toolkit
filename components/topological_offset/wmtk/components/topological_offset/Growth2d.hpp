@@ -56,6 +56,13 @@ private:
         grow_exact::Side side = grow_exact::Side::OnLevelSet;
         bool contact = false; // of I and on the forbidden set, where the tags allow it
     };
+    /// The rise, dip and root cut of an edge from its first vertex, read when first asked, for the
+    /// ends' ids `at`.
+    struct EdgeCuts
+    {
+        std::array<size_t, 2> at{};
+        std::array<std::optional<OptionalCut>, 3> cut;
+    };
     /// The mesh and O before the trial under way.
     struct MeshCopy
     {
@@ -89,9 +96,9 @@ private:
     Key key(size_t v);
     /// Keeps s and Lk(s) for after_operation().
     void keep_star(size_t s);
-    /// After an operation at s that changed the mesh or O (`relabelled`): queues the front vertices
-    /// of the stars around it.
-    void after_operation(size_t s, bool relabelled);
+    /// After an operation at keep_star()'s s that changed the mesh or O (`relabelled`): queues the
+    /// front vertices of the stars around it.
+    void after_operation(bool relabelled);
     /// Whether growth takes the front vertex s: if it is off the level set or, but not in the pass
     /// from I, a front edge at it is past max_tol; always if it is a contact (VertexF), never if it
     /// is a fixed input vertex. In a trial only one of the trial's own vertices or, with takes_all,
@@ -109,9 +116,9 @@ private:
     void grow_front();
     /// The pass from I: kept, or undone if it left an old vertex off the level set or made a fold.
     void first_pass();
-    /// The triangle that holds x: the one where its smallest barycentric coordinate, in doubles, is
-    /// largest; and x's coordinates there.
-    std::pair<F3, Vector3d> triangle_at(const Vector2d& x);
+    /// Per point x the triangle that holds it: the one where its smallest barycentric coordinate, in
+    /// doubles, is largest; and x's coordinates there. One walk over the triangles for all points.
+    std::vector<std::pair<F3, Vector3d>> triangles_at(const std::vector<Vector2d>& xs);
 
     /// The mesh's connectivity, private to TriMesh.
     SlotPool<TriMesh::VertexConnectivity>& vertex_connectivity();
@@ -182,13 +189,6 @@ private:
     /// Whether no triangle is above stop_energy (asked with remeshing_during_optim only) and no gap cut
     /// is due at a vertex off the level set. Makes the stall test too, see stall_test_remeshed().
     bool exit_test();
-    /// The largest energy above stop_energy when it was last read, and the readings that the
-    /// refinement still waits.
-    struct Stall
-    {
-        double worst = 0.;
-        int cooldown = 0;
-    };
     /// The engine's stall refinement: a finer sizing around the worst triangles if the largest energy,
     /// `worst` now, has stalled since the last reading in s.
     void stall_test(Stall& s, double worst);

@@ -102,14 +102,8 @@ private:
 
 /// An edge by its sorted vertices.
 using E2 = std::array<size_t, 2>;
-/// The rise, dip and root cut of an edge from its first vertex, read when first asked, for the ends'
-/// ids `at`.
+/// A cut rule's answer on an edge: its cut, or none where the rule does not apply.
 using OptionalCut = std::optional<grow_exact::Cut>;
-struct EdgeCuts
-{
-    std::array<size_t, 2> at{};
-    std::array<std::optional<OptionalCut>, 3> cut;
-};
 /// The number of simplices of St(s) that fail the pre-condition, and the edges their gap cut splits:
 /// (s, w) and `opposite`.
 struct GapCut
@@ -139,6 +133,14 @@ enum class TrialEnd { Test, Keep, Undo };
 /// Whether O can claim the open cells of a gap at once: yes, not without a change of topology, or
 /// not as one of them is forbidden or has a forbidden face.
 enum class GapKind { Fillable, ChangesTopology, Forbidden };
+
+/// The engine's stall refinement: the largest energy above stop_energy when it was last read, and
+/// the readings that the refinement still waits.
+struct Stall
+{
+    double worst = 0.;
+    int cooldown = 0;
+};
 
 /// The front, for the log and the warnings at the end of a run.
 struct FrontCounts

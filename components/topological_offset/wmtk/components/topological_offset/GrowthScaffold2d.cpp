@@ -111,7 +111,7 @@ double Growth2d::dist(const size_t v)
 
 double Growth2d::dist_at(const Vector2d& x)
 {
-    if (m_I0.has_forbidden()) return m_I0.value(Vector3d(x[0], x[1], 0));
+    if (m_I0.has_forbidden()) return m_I0.value(grow_exact::lift(x));
     double d = std::numeric_limits<double>::infinity();
     for (const auto& part : m_exact_distances) d = std::min(d, part->distance(x));
     return d;

@@ -52,9 +52,9 @@ int TopoOffsetTetMesh::tracked_feature_f(TrackedFeatures& tf, const std::array<s
     const std::vector<int64_t> tags =
         tf_cell_set(face_own_tags_held(std::get<1>(tuple_from_face(f))));
     if (tags.empty() && sides.size() == 1) {
-        FKey key{0};
-        put_set(key, *sides.begin());
         const auto s = *sides.begin();
+        FKey key{0};
+        put_set(key, s);
         return it->second =
                    tf_id(tf, key, 3, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
     }
@@ -550,11 +550,6 @@ bool Growth3d::front_face(const F3& f)
     size_t n = 0;
     for (const size_t t : tids_at_face(f)) n += inO_t(t);
     return n == 1;
-}
-
-std::vector<Growth3d::F3> Growth3d::front_faces_at(const size_t v)
-{
-    return front_simplices({v}).second;
 }
 
 std::pair<std::vector<E2>, std::vector<Growth3d::F3>> Growth3d::front_simplices(

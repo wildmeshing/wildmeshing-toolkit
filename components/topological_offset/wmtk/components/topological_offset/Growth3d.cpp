@@ -339,7 +339,7 @@ bool Growth3d::may_take(const size_t s)
     // The pass from I brings the front to the level set first: a vertex on it taken for a dip would
     // get gap cuts and no cut of its own, and the slits they make close only through folds.
     if (m_from_input) return false;
-    for (const F3& f3 : front_faces_at(s)) {
+    for (const F3& f3 : front_simplices({s}).second) {
         if (triangle_cut(f3)) return true;
         for (const E2& e : edges_of_face(f3))
             if ((e[0] == s || e[1] == s) && past_max_tol(edge_rule(e))) return true;
@@ -505,25 +505,25 @@ void Growth3d::first_pass()
     }
     ++m_redo_n;
     trial_end(TrialEnd::Undo);
-    for (const Vector3d& x : folds) {
-        const T4 t = tet_at(x);
-        m_redo_vs.insert(m_redo_vs.end(), t.begin(), t.end());
-    }
+    for (const T4& t : tets_at(folds)) m_redo_vs.insert(m_redo_vs.end(), t.begin(), t.end());
 }
 
-Growth3d::T4 Growth3d::tet_at(const Vector3d& x)
+std::vector<Growth3d::T4> Growth3d::tets_at(const std::vector<Vector3d>& xs)
 {
-    double best = -inf;
-    T4 at{};
+    std::vector<double> best(xs.size(), -inf);
+    std::vector<T4> at(xs.size());
     for (const size_t t : all_tids()) {
         const T4 q = m_mesh.oriented_tet_vids(t);
         Eigen::Matrix3d M;
         for (int i = 0; i < 3; ++i) M.col(i) = position(q[size_t(i) + 1]) - position(q[0]);
-        const Vector3d b = M.inverse() * (x - position(q[0]));
-        const double m = std::min(b.minCoeff(), 1 - b.sum());
-        if (m > best) {
-            best = m;
-            at = q;
+        const Eigen::Matrix3d inverse = M.inverse();
+        for (size_t k = 0; k < xs.size(); ++k) {
+            const Vector3d b = inverse * (xs[k] - position(q[0]));
+            const double m = std::min(b.minCoeff(), 1 - b.sum());
+            if (m > best[k]) {
+                best[k] = m;
+                at[k] = q;
+            }
         }
     }
     return at;

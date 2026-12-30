@@ -139,7 +139,7 @@ bool Growth2d::near_cut(const E2& e, const Rational& t)
 {
     const Vector2d a = position(e[0]);
     const Vector2d x = a + t.to_double() * (position(e[1]) - a);
-    return m_cut_points.has_near(Vector3d(x[0], x[1], 0));
+    return m_cut_points.has_near(grow_exact::lift(x));
 }
 
 // In passes: each lists the edges to cut when it starts, and cuts every one still in the mesh. The
@@ -171,12 +171,12 @@ bool Growth2d::cut_star(const size_t s)
             if (root)
                 vs.push_back(m);
             else
-                m_cut_points.push_back(Vector3d(position(m)[0], position(m)[1], 0));
+                m_cut_points.push_back(grow_exact::lift(position(m)));
         }
         for (const auto& [e, t] : between) {
             if (fids_at(e).empty() || near_cut(e, t)) continue;
             const size_t m = split_edge(e, t);
-            m_cut_points.push_back(Vector3d(position(m)[0], position(m)[1], 0));
+            m_cut_points.push_back(grow_exact::lift(position(m)));
         }
     }
 }
@@ -245,14 +245,15 @@ void Growth2d::start_cut_beside_forbidden()
 // two edge splits; none with a vertex that near.
 void Growth2d::cut_level_set_crossings()
 {
-    const auto at3 = [](const Vector2d& x) { return Vector3d(x[0], x[1], 0); };
     const double spacing = crossing_spacing(m_tau, m_l);
     std::vector<Vector2d> crossings;
     for (const size_t f : all_fids()) {
         if (inO_f(f) || !allowed_f(f)) continue;
         const F3 q = m_mesh.oriented_tri_vids(f);
         const std::array<Vector3d, 3> p{
-            {at3(position(q[0])), at3(position(q[1])), at3(position(q[2]))}};
+            {grow_exact::lift(position(q[0])),
+             grow_exact::lift(position(q[1])),
+             grow_exact::lift(position(q[2]))}};
         if (std::any_of(p.begin(), p.end(), [&](const Vector3d& x) {
                 return m_I0.on_crossing(x, m_delta, spacing);
             }))
@@ -265,7 +266,7 @@ void Growth2d::cut_level_set_crossings()
             m_no_start_cut.insert({q[0], q[1], q[2]});
     }
     for (const Vector2d& x : crossings) {
-        const auto [q, w] = triangle_at(x); // the splits before may have cut its triangle
+        const auto [q, w] = triangles_at({x})[0]; // the splits before may have cut its triangle
         if (std::any_of(q.begin(), q.end(), [&](const size_t v) {
                 return (x - position(v)).norm() < spacing;
             }))

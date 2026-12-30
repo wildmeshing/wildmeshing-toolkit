@@ -104,7 +104,7 @@ bool Growth2d::place_on_level_set(const size_t v)
     VertexAttributes& at = m_mesh.m_vertex_attribute[v];
     const VertexAttributes middle = at;
     const Vector2d x = position(v);
-    const Vector2d g = m_I0.gradient(Vector3d(x[0], x[1], 0)).head<2>();
+    const Vector2d g = m_I0.gradient(grow_exact::lift(x)).head<2>();
     at.m_posf = x + (m_delta - dist_at(x)) / g.norm() * g;
     at.set_pos_to_posf();
     at.m_is_rounded = true;

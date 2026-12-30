@@ -301,10 +301,11 @@ bool Growth3d::cut_star(const size_t s)
     const bool give_up = beyond(s);
     std::vector<size_t> vs{s}; // and the vertices of the root cuts
     for (bool cut = false;; cut = true) {
-        read_ahead(tids_at(s));
+        const std::vector<size_t> ts = tids_at(s);
+        read_ahead(ts);
         std::vector<E2> es;
         std::vector<F3> fs;
-        for (const size_t t : tids_at(s)) {
+        for (const size_t t : ts) {
             const T4 q = sorted_tet(t), ids = ids_of(q);
             if (!allowed_t(t) || m_not_cut_memo.count(ids)) continue;
             bool none = true; // no rule applies

@@ -194,9 +194,9 @@ private:
     void grow_front();
     /// The pass from I: kept, or undone if it left an old vertex off the level set or made a fold.
     void first_pass();
-    /// The tet that holds x: the one where its smallest barycentric coordinate, in doubles, is
-    /// largest.
-    T4 tet_at(const Vector3d& x);
+    /// Per point x the tet that holds it: the one where its smallest barycentric coordinate, in
+    /// doubles, is largest. One walk over the tets for all points.
+    std::vector<T4> tets_at(const std::vector<Vector3d>& xs);
 
     /// The mesh's connectivity, private to TetMesh.
     SlotPool<TetMesh::VertexConnectivity>& vertex_connectivity();
@@ -272,13 +272,6 @@ private:
     /// Whether no tet is above stop_energy (asked with remeshing_during_optim only) and no gap cut
     /// is due at a vertex off the level set. Makes the stall test too, see stall_test_remeshed().
     bool exit_test();
-    /// The largest energy above stop_energy when it was last read, and the readings that the
-    /// refinement still waits.
-    struct Stall
-    {
-        double worst = 0.;
-        int cooldown = 0;
-    };
     /// The engine's stall refinement: a finer sizing around the worst tets if the largest energy,
     /// `worst` now, has stalled since the last reading in s.
     void stall_test(Stall& s, double worst);
@@ -361,7 +354,6 @@ private:
     bool on_front(size_t v);
     /// Whether f is a face of exactly one tet of O.
     bool front_face(const F3& f);
-    std::vector<F3> front_faces_at(size_t v);
     /// The front faces at the vertices vs (sorted) and their edges, sorted.
     std::pair<std::vector<E2>, std::vector<F3>> front_simplices(const std::vector<size_t>& vs);
     /// Those of the whole front, with what the cut rules say of them read ahead.
