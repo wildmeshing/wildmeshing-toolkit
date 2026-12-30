@@ -610,6 +610,39 @@ class Classes(unittest.TestCase):
         self.assertEqual(steps["arc_length"], 0)
         self.assertGreater(steps["nearest"], 0)
 
+    def test_curve_anchors_on_a_stroke_that_runs_back_along_another(self):
+        # A frame, a line from x = 1 to 9, and on it a stroke that runs from 3 out to 7 and back
+        # to 4. The line stays, but triwild collapses the tip of the stroke back along it. With
+        # anchors="nearest" the points the tip leaves behind map onto the line, where they are;
+        # they used to go with the tip, up to 1000 eps away.
+        def line(a, b, n):
+            return np.c_[np.linspace(a, b, n), np.full(n, 3.0), np.zeros(n)]
+
+        strokes = [np.array([[0, 0, 0], [10, 0, 0], [10, 6, 0], [0, 6, 0], [0, 0, 0]], float),
+                   line(1, 9, 400), line(3, 7, 60), line(7, 4, 41)]
+        start = np.cumsum([0] + [len(p) for p in strokes])
+        V = np.concatenate(strokes)
+        E = np.concatenate([np.c_[np.arange(len(p) - 1), np.arange(1, len(p))] + o
+                            for p, o in zip(strokes, start)]).astype(np.int64)
+        out, report = wm.triwild(
+            {"input": ["curves"], "history_output": "x", "eps_rel": 2.5e-4,
+             "eps_simplify_rel": 1.25e-4, "length_rel": 0.05, "num_threads": 1,
+             "skip_winding_number": True},
+            {"curves": {"V": V, "cells": {"edge": {"connectivity": E}}}})
+        W = np.pad(out["mesh"]["V"][:, :2], ((0, 0), (0, 1)))
+        t = np.arange(5) / 4
+        ids, bary = np.repeat(np.arange(len(E)), 5), np.tile(np.c_[1 - t, t], (len(E), 1))
+        P = np.einsum("nk,nkd->nd", bary, V[E[ids]])
+
+        def moved(anchors):
+            there, b = wm.CurveTracking(report["history"], anchors=anchors).to_output(ids, bary)
+            self.assertTrue((there >= 0).all())
+            return (np.linalg.norm(np.einsum("nk,nkd->nd", b, W[there]) - P, axis=1).max()
+                    / report["eps"])
+
+        self.assertGreater(moved("arc_length"), 100)
+        self.assertLess(moved("nearest"), 1)
+
     def test_surface_anchors_on_two_sheets_that_lie_on_each_other(self):
         # Two sheets half an eps apart, with other vertices and borders: tetwild merges them where
         # it can. By default the points of a face merged into the other sheet's have no image, and
