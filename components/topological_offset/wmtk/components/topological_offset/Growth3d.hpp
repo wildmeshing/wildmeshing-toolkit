@@ -2,6 +2,8 @@
 #pragma once
 
 #include "GrowthExact.hpp"
+#include "GrowthOperation3d.hpp"
+#include "GrowthScaffold3d.hpp"
 #include "GrowthShared.hpp"
 #include "TopoOffsetTetMesh.h"
 
@@ -88,9 +90,6 @@ class Growth3d
 public:
     explicit Growth3d(TopoOffsetTetMesh& mesh);
     void run();
-    /// Whether the remeshing's smoothing may move v so: a vertex of O to beyond the level set, or a
-    /// front vertex off I to inside it, only if no farther from it than before.
-    bool move_allowed(size_t v, const Vector3d& from, const Vector3d& to);
 
 private:
     using Tuple = TetMesh::Tuple;
@@ -103,37 +102,6 @@ private:
     using F3 = std::array<size_t, 3>;
     using T4 = std::array<size_t, 4>;
 
-    /// A hash of a position; zero and negative zero have the same.
-    struct PositionHash
-    {
-        size_t operator()(const std::array<double, 3>& x) const
-        {
-            const std::hash<double> h;
-            return SimplexHash()(std::array<size_t, 3>{{h(x[0]), h(x[1]), h(x[2])}});
-        }
-    };
-    /// What is kept of a vertex, read at the position p.
-    struct VertexF
-    {
-        size_t id = 0; // of the position, see f_at(); 0: not read
-        bool in_d = false; // the position is the doubles pd
-        Vector3d pd;
-        Vector3r p;
-        Rational f2; // f^2, exact
-        grow_exact::Side side = grow_exact::Side::OnLevelSet;
-        bool contact = false; // of I and on the forbidden set, where the tags allow it
-    };
-    /// What the cut rules say of an edge, from its first vertex, each read when first asked.
-    struct EdgeMemo
-    {
-        std::array<std::optional<OptionalCut>, 3> cut; // the rise, the dip, the root at a contact
-        std::optional<std::pair<double, double>> farthest; // farthest_point()
-        std::optional<Rational> at; // cut_at()
-    };
-    /// The points of the rise and of the dip of a triangle, none where the rule does not apply or
-    /// applies to an edge of it; each read when first asked.
-    using OptionalPoint = std::optional<Vector3r>;
-    using TriangleCuts = std::array<std::optional<OptionalPoint>, 2>;
     /// The mesh and O before the trial under way.
     struct MeshCopy
     {
@@ -150,29 +118,13 @@ private:
 
     // ---- Growth3d.cpp, the loop
 
-    /// Adds the level set of the forbidden set W, at distance l from it, to f. W: the forbidden
-    /// simplices of the allowed tets, the only place where O can meet it.
-    void add_forbidden_level_set();
-    /// O = I: label 1 on every labelled simplex, and on each vertex its group (m_group).
-    void label_input();
-    /// Gives the faces of I that no envelope of the engine keeps near I one more label, whose
-    /// envelope is around them.
-    void add_input_envelope();
-    /// Throws where the rules are not stated: a vertex of I_{<k} on the boundary of the domain.
-    void check_input();
     /// Starts the sizing field at every vertex at the scalar with which its longest edge is just
     /// not split, so the remeshing refines only where the front asks for it.
     void init_sizing();
     /// The round's growth.
     void grow();
-    /// Drops the kept answers about positions with no vertex left: the remeshing leaves most front
-    /// vertices in place. Not while the next pass starts from I, as it makes the same ones again.
-    void forget_gone();
-    Key key(size_t v);
     /// Keeps s and Lk(s) for after_operation().
     void keep_star(size_t s);
-    /// Notes in m_taken that the tets at each of the vertices vs may have changed.
-    void changed_at(const std::vector<size_t>& vs);
     /// After an operation at keep_star()'s s that changed the mesh or O (`relabelled`): queues the
     /// front vertices of the stars around it.
     void after_operation(bool relabelled);
@@ -194,9 +146,6 @@ private:
     void grow_front();
     /// The pass from I: kept, or undone if it left an old vertex off the level set or made a fold.
     void first_pass();
-    /// Per point x the tet that holds it: the one where its smallest barycentric coordinate, in
-    /// doubles, is largest. One walk over the tets for all points.
-    std::vector<T4> tets_at(const std::vector<Vector3d>& xs);
 
     /// The mesh's connectivity, private to TetMesh.
     SlotPool<TetMesh::VertexConnectivity>& vertex_connectivity();
@@ -236,10 +185,6 @@ private:
     /// Whether the cut or trial at the vertices x was undone, and no tet around them has changed.
     bool was_undone(const std::vector<size_t>& x);
     std::vector<size_t> cells_around(const std::vector<size_t>& x);
-    /// The largest |f - delta| of a front simplex past max_tol, 0 if no rise or dip rule applies to
-    /// it. In doubles: it orders the cuts, and trial_ok() compares it.
-    double distance_off_e(const E2& e);
-    double distance_off_f(const F3& f);
     /// Whether one of the tets ts has a front vertex that growth takes.
     bool grows_at(const std::vector<size_t>& ts);
     /// Cuts the edge or triangle x past max_tol, as a trial.
@@ -294,192 +239,16 @@ private:
     /// Gives the tets of O that are not in I the output tags of their entry of offsets, that of the
     /// input in their piece of O; their number.
     size_t tag_output();
-    /// The debug frame: every tet, and the faces, edges and vertices that are forbidden, or of O
-    /// and on no tet of O, with their labels, permissions and features.
+    /// The debug frame (GrowthScaffold3d::write_frame()), with f.
     void write_frame(const std::string& path);
-    /// Per tracked feature its numbers of vertices, edges, faces and tets.
-    std::vector<std::array<size_t, 4>> feature_counts();
 
-    // ---- GrowthScaffold3d.cpp, the framework
-
-    const Vector3d& position(size_t v);
-    /// f in doubles: for the log and the frames, the order of the cuts, the start cuts and
-    /// trial_ok().
-    double dist(size_t v);
-    double dist_at(const Vector3d& x);
-    /// I at the start: the simplices of label 1 at their exact positions.
-    grow_exact::InputComplex input_complex();
-    /// f and the side of v. Two vertices at one position, stored as doubles, get the same id: the
-    /// vertices of an undone pass or trial are made again at the same places by the next one.
-    const VertexF& f_at(size_t v, const Rational* f2 = nullptr); // f2: its f^2, if known
-    bool f_is_read(size_t v);
-    /// f_at() at the vertices vs, the distances on the mesh's threads.
-    void read_f(const std::vector<size_t>& vs);
-    bool beyond(size_t v);
-    /// A vertex of I nearer than l to the forbidden set: beyond, but it stays, as O holds I.
-    bool fixed_input_vertex(size_t v);
-    /// A vertex of O off the level set, not fixed, with a tet off O at it. One with all its tets in
-    /// O is none, also on the boundary of the domain, where it can grow no farther.
-    bool off_level_set(size_t v);
-
-    size_t eid_of(size_t a, size_t b);
-    size_t fid_of(const F3& f);
-    T4 sorted_tet(size_t tid);
-    /// f_at()'s ids of its vertices.
-    T4 ids_of(const T4& t);
-    F3 face_opposite(size_t v, size_t t);
-    static std::array<F3, 4> faces_of(const T4& t);
-    static std::array<E2, 6> edges_of_tet(const T4& t);
-    static std::array<E2, 3> edges_of_face(const F3& f);
-    /// A copy: the splits change the mesh's own.
-    std::vector<size_t> tids_at(size_t v);
-    std::vector<size_t> tids_at_edge(size_t a, size_t b);
-    std::vector<size_t> tids_at_face(const F3& f);
-    std::vector<F3> faces_at_edge(size_t a, size_t b);
-    std::vector<size_t> link(size_t v);
-    std::vector<size_t> all_vids();
-    std::vector<E2> all_edges();
-    std::vector<F3> all_faces();
-    std::vector<size_t> all_tids();
-    bool is_live(size_t v);
-
-    int& label_t(size_t t);
-    int& label_f(const F3& f);
-    int& label_e(const E2& e);
-    int& label_v(size_t v);
-    bool inO_t(size_t t);
-    bool inO_f(const F3& f);
-    bool inO_e(size_t a, size_t b);
-    bool inO_v(size_t v);
-    bool on_front(size_t v);
-    /// Whether f is a face of exactly one tet of O.
-    bool front_face(const F3& f);
-    /// The front faces at the vertices vs (sorted) and their edges, sorted.
-    std::pair<std::vector<E2>, std::vector<F3>> front_simplices(const std::vector<size_t>& vs);
     /// Those of the whole front, with what the cut rules say of them read ahead.
     std::pair<std::vector<E2>, std::vector<F3>> front();
-    /// The fold edges among es, read as TopoOffsetTetMesh::count_folds() reads the whole front.
-    std::set<E2> folds_among(const std::vector<E2>& es);
     /// The fold edges among es, without those with an end at a tet off O that is forbidden, has a
     /// forbidden face, or is in a gap with such a tet.
     std::set<E2> reachable_folds(const std::vector<E2>& es);
     /// The folds of the whole front; right after places_off(), as it reads the kinds of the gaps.
     FoldCounts folds_left();
-
-    /// The permission of a simplex: that of its tracked feature.
-    bool allowed(int feature);
-    bool allowed_t(size_t t);
-    bool allowed_f(const F3& f);
-    bool allowed_e(const E2& e);
-    bool allowed_v(size_t v);
-    bool has_forbidden_face(size_t t);
-
-    /// I_{<k}: whether the simplex is an edge or a triangle of I in no tet of I, or a face of one.
-    bool in_lower_input_f(const F3& f);
-    bool in_lower_input_e(const E2& e);
-    bool in_lower_input_v(size_t v);
-    /// The manifold rule at the vertices of the tets T: O's link there is a disk, a sphere or
-    /// empty. Not asked in I_{<k}, but at an edge off it between two of its vertices.
-    bool links_ok(const std::vector<size_t>& T);
-    /// Whether the numbered simplices and the tets have homology 0 over Z2, relative to their faces
-    /// that are not numbered.
-    bool acyclic(
-        const std::map<size_t, size_t>& nv,
-        const std::map<E2, size_t>& ne,
-        const std::map<F3, size_t>& nf,
-        const std::vector<size_t>& tets);
-    /// Whether the tets T, none of them in O, meet O in a contractible set; not asked if O may
-    /// touch itself.
-    bool meeting_set_ok(const std::vector<size_t>& T);
-    /// O claims the tets T, or gives them up, with their faces; whether it did. It does not if that
-    /// changes O's topology: O stays a manifold (links_ok()) and T meets the rest of O in a
-    /// contractible set (meeting_set_ok()). A refusal is not logged.
-    bool relabel(const std::vector<size_t>& T, bool claim);
-
-    // ---- GrowthOperation3d.cpp, the cut rules and the offset growth operation
-
-    /// Splits edge e at e[0] + t (e[1] - e[0]), rounded unless that inverts a tet; the new vertex.
-    size_t split_edge(const E2& e, const Rational& t);
-    /// Splits face f at the point x, rounded unless that inverts a tet; the new vertex.
-    size_t split_face(const F3& f, const Vector3r& x);
-    /// The kept answers of the cut rules at an edge or a triangle.
-    EdgeMemo& cuts_of(const E2& e);
-    TriangleCuts& cuts_of(const F3& f);
-    /// Reads on the mesh's threads what the cut rules will say of the edges es and the triangles fs,
-    /// es with the edges of fs, or of the tets ts; the dip rule only if `dip`. The answers are kept
-    /// and are the same whenever they are read, so this decides nothing. Does nothing on one thread.
-    void read_ahead(std::vector<E2> es, std::vector<F3> fs, bool dip);
-    void read_ahead(const std::vector<size_t>& ts);
-    const OptionalCut& rise_or_dip(const E2& e, bool rise);
-    const OptionalPoint& rise_or_dip(const F3& f, bool rise);
-    /// The root cut of an edge from a vertex of I on the forbidden set to a beyond vertex.
-    const OptionalCut& root_cut_at_contact(const E2& e);
-    /// The rule that applies to edge e; the dip rule only if `dip`.
-    CutRule edge_rule(const E2& e, bool dip = true);
-    /// The rise's point of triangle f if there is one, else the dip's.
-    const OptionalPoint& triangle_cut(const F3& f);
-    /// The largest f - delta on edge e, up to farthest_point_accuracy, and where.
-    std::pair<double, double> farthest_point(const E2& e);
-    std::pair<double, double> find_farthest_point(const E2& e);
-    /// Where cut_edge() cuts edge e, to which a rule applies.
-    Rational cut_at(const E2& e);
-    Rational find_cut_at(const E2& e);
-    size_t cut_edge(const E2& e);
-    size_t cut_triangle(const F3& f);
-    /// The farthest point of edge e from I, as a fraction, if f > delta + tol at a point of it.
-    std::optional<Rational> cut_beyond(const E2& e, const Rational& tol);
-    /// The edges of the tets of O at the vertices vs, those of I left out, that run beyond the level
-    /// set by more than tau from an inside vertex to one that is not beyond, and where to cut them.
-    std::vector<std::pair<E2, Rational>> give_up_cuts(const std::vector<size_t>& vs);
-    /// Whether one of m_cut_points is nearer than l to the point of edge e at the fraction t, or to
-    /// where cut_edge() cuts e, or cut_triangle() f.
-    bool near_cut(const E2& e, const Rational& t);
-    bool near_cut(const E2& e);
-    bool near_cut(const F3& f);
-    /// Cuts the edges and triangles of the allowed tets at s by the root and rise rules and, if s is
-    /// beyond, those of give_up_cuts(), until none applies; whether it cut any. No rise or give-up
-    /// cut is made nearer than l to an earlier one of the same pass from I or trial.
-    bool cut_star(size_t s);
-
-    /// The start cuts, before a pass from I; they stay if it is undone. An edge with a point beyond
-    /// the level set and no beyond vertex is cut there, or claims go through between two sheets of
-    /// the front;
-    void start_cut();
-    /// an edge with both ends beyond, one for the forbidden set, and a point inside is cut there,
-    /// or the front has no vertex to grow to;
-    void start_cut_beside_forbidden();
-    /// a triangle through which the level sets of I and of the forbidden set cross is split at the
-    /// crossing, as the front ends there.
-    void cut_level_set_crossings();
-    /// Where the first two cut edge e, if they do.
-    std::optional<Rational> start_cut_at(const E2& e);
-    std::optional<Rational> forbidden_start_cut_at(const E2& e);
-    /// Cuts the edges es where `at` says, which it asks on the mesh's threads.
-    void start_cuts(std::vector<E2> es, std::optional<Rational> (Growth3d::*at)(const E2&));
-
-    /// Whether the simplex is in O and s does not reach it, where O may not touch itself.
-    bool touched_v(size_t s, size_t v);
-    bool touched_e(size_t s, const E2& e);
-    bool touched_f(size_t t, const F3& f); // f, the face opposite s of tet t
-    /// Whether that holds for a face of tet t at s.
-    bool touched(size_t s, size_t t);
-    /// Whether tet t at s is allowed with all its faces.
-    bool claimable(size_t s, size_t t);
-    /// Whether the simplex with the vertices x is on a tet that O may claim.
-    template <size_t N>
-    bool on_allowed_tet(const std::array<size_t, N>& x);
-    /// Whether the permission of a simplex with the vertices x counts: always without a forbidden
-    /// set; with one, only if it has no beyond vertex and is on an allowed tet, as O claims no
-    /// other.
-    template <size_t N>
-    bool permission_counts(const std::array<size_t, N>& x);
-    /// Whether the simplex is forbidden relative to s: touched, or its feature is forbidden and its
-    /// permission counts.
-    bool forbidden_v(size_t s, size_t v);
-    bool forbidden_e(size_t s, const E2& e);
-    bool forbidden_f(const F3& f); // but for touched_f(), which needs the tet
-    /// Whether tet t is at least l large, by the diameter of its inscribed ball, exactly.
-    bool large(size_t t);
     /// The gap cut due at s: n = 0 if the pre-condition holds there.
     GapCut gap_cut_due(size_t s);
     /// Makes it; whether one was due.
@@ -517,50 +286,13 @@ private:
     /// place_on_level_set() for the front vertices made by the splits, whose ids start at `first`,
     /// in the order of their ids; then the envelope of the front is built around where they are.
     void place_split_vertices(size_t first);
-    /// Moves v, off the level set, onto it: by delta - f along the gradient of f. It stays, and
-    /// Growth cuts there in the next round, if
-    /// - v is on I, on the boundary of a region or on the boundary of the domain,
-    /// - the point is not on the level set: another part of I is nearer there, or f is not the
-    ///   distance to I, beside the forbidden set,
-    /// - a tet at v is inverted there,
-    /// - the front gets a fold edge at v or at its neighbours, or
-    /// - an edge or a triangle of the front at v is past max_tol there.
-    /// Returns whether v moved.
-    bool place_on_level_set(size_t v);
 
     // ---- the mesh, a friend, and the constants
 
     TopoOffsetTetMesh& m_mesh;
-    const double m_delta; // the offset distance
-    const double m_tau; // the tolerance on f at a vertex
+    GrowthScaffold3d m_scaffold;
+    GrowthOperation3d m_operation;
     const double m_l; // the smallest target length
-    const Rational m_l_exact;
-    const grow_exact::CutParams m_cp; // delta, tau and max_tol, exact
-
-    // ---- f
-
-    /// The exact distance to I, in doubles: the least of these. With several entries of offsets one
-    /// per connected part of I: the one over all of I leaves out segments if it has triangles.
-    std::vector<std::shared_ptr<const ExactBandIntegral>> m_exact_distances;
-    /// I at the start, with the forbidden set's level set once that is added: f, exact without one.
-    grow_exact::InputComplex m_I0;
-    /// Per entry of offsets its group (entry_groups()); a vertex of I has its group in
-    /// VertexExtra::offset.
-    const std::vector<size_t> m_group;
-    /// f_at()'s answers, an exact distance each; a deque: growing it keeps references valid.
-    std::deque<VertexF> m_f_memo;
-    /// The same by position, for the positions stored as doubles.
-    std::unordered_map<std::array<double, 3>, VertexF, PositionHash> m_position_memo;
-    size_t m_f_ids = 0;
-
-    // ---- the permission
-
-    const bool m_self_touch; // O may touch itself
-    const std::set<std::string> m_forbid_names; // the forbidden features
-    TrackedFeatures m_tfs; // the features met so far
-    std::vector<char> m_forbidden; // per feature
-    /// has_forbidden_face()'s answers, by the tet's sorted vertices, as long as those of m_tfs.
-    std::unordered_map<T4, bool, SimplexHash> m_forbidden_face_memo;
 
     // ---- the rounds
 
@@ -583,9 +315,6 @@ private:
     std::vector<size_t> m_redo_vs;
     std::string m_redo_why; // the same as numbers, for the log
     bool m_from_input = false; // the pass is under way
-    /// The edges and triangles, by their vertices, where a start cut was looked for and none is due.
-    /// Kept until a pass from I is kept: until then remesh() moves no vertex and uses no id twice.
-    std::set<std::vector<size_t>> m_no_start_cut;
 
     // ---- the operations. A table named _memo keeps answers; each saves what is said with it.
 
@@ -596,38 +325,25 @@ private:
     bool m_taken_too_many = false; // more than max_taken_per_vertex: the round takes no more
     std::vector<size_t> m_star; // keep_star()'s s and Lk(s)
     size_t m_star_vcap = 0; // the vertex capacity then
-    /// The cut rules' answers, by the ids of f_at() of the sorted vertices: the rules read positions
-    /// only, so an answer holds for every simplex at the same ones. An exact root search each.
-    std::unordered_map<E2, EdgeMemo, SimplexHash> m_edge_cut_memo;
-    std::unordered_map<F3, TriangleCuts, SimplexHash> m_triangle_cut_memo;
-    /// The tets, by the same ids, where cut_star() found nothing to cut.
-    std::unordered_set<T4, SimplexHash> m_not_cut_memo;
-    /// large()'s answers, by the same ids.
-    std::unordered_map<T4, bool, SimplexHash> m_large_memo;
-    /// What is known of a vertex s, by the count m_changes, so that it is not asked again: an
+    /// What is known of a vertex s, by the count GrowthScaffold3d::changes(), so that it is not asked again: an
     /// operation queues every front vertex near it, and most have nothing new to do. Whether a gap
     /// cut is due at s, and the tets to claim, are read from Cl St(s) alone; whether O may claim them
     /// (relabel()) from the tets at the vertices of St(s). In a round whose trials cut a long gap
     /// down to l it left 154840 of 1.6 million operations and 242407 of as many gap cut tests.
     struct Taken
     {
-        size_t tets_changed = 0; // the last change of a tet at s, or of its label
-        size_t star_changed = 0; // the last change of a simplex of Cl St(s), or of its label
         size_t at = 0; // when s was last taken, 0: not in this round
         bool due = false; // a gap cut was
         bool claims = false; // else: there were tets to claim
         bool queued = false; // s is in queue 1
-        std::optional<bool> lower; // in_lower_input_v(), which growth does not change
     };
     std::vector<Taken> m_taken;
-    size_t m_changes = 1;
+    /// m_taken[v], grown to the vertex capacity.
+    Taken& taken(size_t v);
 
     // ---- the trials
 
     Trial m_trial;
-    /// The points of the rise and give-up cuts that cut_star() made in the pass from I or the trial
-    /// under way; trial_begin() empties them.
-    CutPoints m_cut_points{m_l};
     MeshCopy m_before; // the mesh and O before the trial
     std::unordered_set<size_t> m_off_before; // the front vertices off the level set then
     std::set<E2> m_folds_before; // the fold edges then

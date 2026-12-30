@@ -1,38 +1,81 @@
 // The cut rules and the offset growth operation on triangle meshes. The 3D twin is
 // GrowthOperation3d.cpp.
-#include "Growth2d.hpp"
+#include "GrowthOperation2d.hpp"
 
 #include <wmtk/utils/VectorUtils.h>
 #include <wmtk/utils/Logger.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace wmtk::components::topological_offset {
 
-// The split hook places the new vertex as the engine's split does (place_split_vertex_at()). A
-// vertex made takes an id larger than every other: all that is kept by id relies on it.
-size_t Growth2d::split_edge(const E2& e, const Rational& t)
+GrowthOperation2d::GrowthOperation2d(TopoOffsetTriMesh& mesh, GrowthScaffold2d& scaffold)
+    : m_mesh(mesh)
+    , m_scaffold(scaffold)
+    , m_l(mesh.m_offset_params.t_ops_growth_termination_len)
+    , m_delta(mesh.region_delta(-1))
+    , m_tau(mesh.m_offset_params.t_ops_grow_tau)
+    , m_cp{Rational(m_delta), Rational(m_tau), Rational(mesh.m_offset_params.t_ops_grow_max_tol)}
+    , m_I0(input_complex())
 {
-    const Tuple tuple = m_mesh.get_tuple_from_edge(simplex::Edge(e[0], e[1]));
-    const size_t m = m_mesh.vert_capacity();
-    m_mesh.reserve_free_slots(m_mesh.cell_slot_bound(tuple), 1);
-    m_mesh.m_edge_split_mode = EdgeSplitMode::TSplit;
-    auto& split = m_mesh.m_t_split.local();
-    split.from = e[0];
-    split.fraction = t;
-    split.new_vertex = size_t(-1);
-    std::vector<Tuple> made;
-    if (!m_mesh.split_edge(tuple, made) || m_mesh.vert_capacity() != m + 1 || split.new_vertex != m)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed",
-            e[0],
-            e[1]);
-    m_mesh.m_edge_split_mode = EdgeSplitMode::Midpoint;
-    return m;
+    if (m_mesh.m_offset_params.offsets.size() == 1)
+        m_exact_distances = {m_mesh.band_exact_for(-1)};
+    else
+        for (size_t r = 0; r < m_mesh.m_region_offset.size(); ++r)
+            m_exact_distances.push_back(m_mesh.band_exact_for(int(r)));
+    add_forbidden_level_set();
 }
 
-const OptionalCut& Growth2d::rise_or_dip(const E2& e, const bool rise)
+void GrowthOperation2d::forget_gone()
+{
+    // The answers of the cut rules are kept from round to round, but for vertices that are gone:
+    // the remeshing leaves most front vertices in place.
+    const auto gone = [&](const auto& kept) {
+        return std::any_of(kept.first.begin(), kept.first.end(), [&](const size_t v) {
+            return !m_scaffold.is_live(v);
+        });
+    };
+    std::erase_if(m_edge_cut_memo, gone);
+    m_farthest_memo.clear();
+}
+
+void GrowthOperation2d::cut_before_pass()
+{
+    if (m_I0.has_forbidden()) {
+        start_cut_beside_forbidden();
+        cut_level_set_crossings();
+    }
+    start_cut();
+}
+
+double GrowthOperation2d::distance_off_v(const size_t v)
+{
+    return std::abs(dist(v) - m_delta);
+}
+
+bool GrowthOperation2d::reaches_beyond(const E2& e)
+{
+    return grow_exact::edge_reaches(m_I0, f_at(e[0]).p, f_at(e[1]).p, m_cp.delta + m_cp.tau)
+        .has_value();
+}
+
+std::vector<size_t> GrowthOperation2d::cells_to_relabel(const size_t s, const bool claim)
+{
+    std::vector<size_t> T;
+    for (const size_t f : m_scaffold.fids_at(s)) {
+        const F3 q = m_mesh.oriented_tri_vids(f);
+        const bool changes =
+            claim ? !m_scaffold.inO_f(f) &&
+                        std::none_of(q.begin(), q.end(), [&](const size_t v) { return beyond(v); })
+                  : m_scaffold.label_f(f) == 2;
+        if (changes && m_scaffold.claimable(s, f)) T.push_back(f);
+    }
+    return T;
+}
+
+const OptionalCut& GrowthOperation2d::rise_or_dip(const E2& e, const bool rise)
 {
     const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
     EdgeCuts& k = m_edge_cut_memo[e];
@@ -45,7 +88,7 @@ const OptionalCut& Growth2d::rise_or_dip(const E2& e, const bool rise)
     return *x;
 }
 
-const OptionalCut& Growth2d::root_cut_at_contact(const E2& e)
+const OptionalCut& GrowthOperation2d::root_cut_at_contact(const E2& e)
 {
     static const OptionalCut none;
     const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
@@ -62,7 +105,7 @@ const OptionalCut& Growth2d::root_cut_at_contact(const E2& e)
     return *x;
 }
 
-CutRule Growth2d::edge_rule(const E2& e, const bool dip)
+CutRule GrowthOperation2d::edge_rule(const E2& e, const bool dip)
 {
     const grow_exact::Side a = f_at(e[0]).side, b = f_at(e[1]).side;
     if (a != b && a != grow_exact::Side::OnLevelSet && b != grow_exact::Side::OnLevelSet)
@@ -73,11 +116,11 @@ CutRule Growth2d::edge_rule(const E2& e, const bool dip)
                                           : CutRule::None;
 }
 
-std::pair<double, double> Growth2d::farthest_point(const E2& e)
+std::pair<double, double> GrowthOperation2d::farthest_point(const E2& e)
 {
     const auto [it, unread] = m_farthest_memo.try_emplace(e);
     if (unread) {
-        const Vector2d a = position(e[0]), u = position(e[1]) - a;
+        const Vector2d a = m_scaffold.position(e[0]), u = m_scaffold.position(e[1]) - a;
         it->second = grow_exact::farthest_on_edge(
             [&](const double t) { return dist_at(a + t * u) - m_delta; },
             m_I0.lipschitz() * u.norm(),
@@ -89,7 +132,7 @@ std::pair<double, double> Growth2d::farthest_point(const E2& e)
 // The root nearest to the inside end: from a farther one, of an edge that crosses two parts of I,
 // the next claim would jump the gap between them. The rise at the farthest point, if the rule
 // allows that point, else at the rule's own.
-Rational Growth2d::cut_at(const E2& e)
+Rational GrowthOperation2d::cut_at(const E2& e)
 {
     const CutRule rule = edge_rule(e);
     const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
@@ -108,19 +151,19 @@ Rational Growth2d::cut_at(const E2& e)
     return rise_or_dip(e, rule == CutRule::Rise)->t;
 }
 
-size_t Growth2d::cut_edge(const E2& e)
+size_t GrowthOperation2d::cut_edge(const E2& e)
 {
-    return split_edge(e, cut_at(e));
+    return m_scaffold.split_edge(e, cut_at(e));
 }
 
 // As in 3D, for the triangles of O without a beyond vertex. No 2D run is known that needs it.
-std::vector<std::pair<E2, Rational>> Growth2d::give_up_cuts(const std::vector<size_t>& vs)
+std::vector<std::pair<E2, Rational>> GrowthOperation2d::give_up_cuts(const std::vector<size_t>& vs)
 {
     std::vector<E2> es;
     for (const size_t v : vs)
-        for (const size_t f : fids_at(v)) {
-            if (label_f(f) != 2) continue;
-            for (const E2& e : edges_of(sorted_tri(f))) {
+        for (const size_t f : m_scaffold.fids_at(v)) {
+            if (m_scaffold.label_f(f) != 2) continue;
+            for (const E2& e : m_scaffold.edges_of(m_scaffold.sorted_tri(f))) {
                 const grow_exact::Side a = f_at(e[0]).side, b = f_at(e[1]).side;
                 if (a != grow_exact::Side::Beyond && b != grow_exact::Side::Beyond &&
                     (a == grow_exact::Side::Inside || b == grow_exact::Side::Inside))
@@ -135,24 +178,24 @@ std::vector<std::pair<E2, Rational>> Growth2d::give_up_cuts(const std::vector<si
 }
 
 // As in 3D.
-bool Growth2d::near_cut(const E2& e, const Rational& t)
+bool GrowthOperation2d::near_cut(const E2& e, const Rational& t)
 {
-    const Vector2d a = position(e[0]);
-    const Vector2d x = a + t.to_double() * (position(e[1]) - a);
+    const Vector2d a = m_scaffold.position(e[0]);
+    const Vector2d x = a + t.to_double() * (m_scaffold.position(e[1]) - a);
     return m_cut_points.has_near(grow_exact::lift(x));
 }
 
 // In passes: each lists the edges to cut when it starts, and cuts every one still in the mesh. The
 // give-up cuts are looked for at the vertices of the root cuts too, and the cuts end, as in 3D.
-bool Growth2d::cut_star(const size_t s)
+bool GrowthOperation2d::cut_star(const size_t s)
 {
     const bool give_up = beyond(s);
     std::vector<size_t> vs{s}; // and the vertices of the root cuts
     for (bool cut = false;; cut = true) {
         std::vector<E2> es;
-        for (const size_t f : fids_at(s)) {
-            if (!allowed_f(f)) continue;
-            for (const E2& e : edges_of(sorted_tri(f))) {
+        for (const size_t f : m_scaffold.fids_at(s)) {
+            if (!m_scaffold.allowed_f(f)) continue;
+            for (const E2& e : m_scaffold.edges_of(m_scaffold.sorted_tri(f))) {
                 const CutRule rule = edge_rule(e, false);
                 if (rule == CutRule::Root || (rule == CutRule::Rise && !near_cut(e, cut_at(e))))
                     es.push_back(e);
@@ -164,34 +207,35 @@ bool Growth2d::cut_star(const size_t s)
         if (es.empty() && between.empty()) return cut;
         vector_unique(es);
         for (const E2& e : es) { // a cut of this pass may be near by now
-            if (fids_at(e).empty()) continue;
+            if (m_scaffold.fids_at(e).empty()) continue;
             const bool root = edge_rule(e, false) == CutRule::Root;
             if (!root && near_cut(e, cut_at(e))) continue;
             const size_t m = cut_edge(e);
             if (root)
                 vs.push_back(m);
             else
-                m_cut_points.push_back(grow_exact::lift(position(m)));
+                m_cut_points.push_back(grow_exact::lift(m_scaffold.position(m)));
         }
         for (const auto& [e, t] : between) {
-            if (fids_at(e).empty() || near_cut(e, t)) continue;
-            const size_t m = split_edge(e, t);
-            m_cut_points.push_back(grow_exact::lift(position(m)));
+            if (m_scaffold.fids_at(e).empty() || near_cut(e, t)) continue;
+            const size_t m = m_scaffold.split_edge(e, t);
+            m_cut_points.push_back(grow_exact::lift(m_scaffold.position(m)));
         }
     }
 }
 
 // As in 3D.
-std::optional<Rational> Growth2d::start_cut_at(const E2& e)
+std::optional<Rational> GrowthOperation2d::start_cut_at(const E2& e)
 {
     const bool contact = f_at(e[0]).contact || f_at(e[1]).contact;
     return cut_beyond(e, contact ? m_I0.between_tol(m_cp) : m_cp.tau);
 }
 
-std::optional<Rational> Growth2d::cut_beyond(const E2& e, const Rational& tol)
+std::optional<Rational> GrowthOperation2d::cut_beyond(const E2& e, const Rational& tol)
 {
     const Rational bound = m_cp.delta + tol;
-    const double len = m_I0.lipschitz() * (position(e[0]) - position(e[1])).norm();
+    const double len =
+        m_I0.lipschitz() * (m_scaffold.position(e[0]) - m_scaffold.position(e[1])).norm();
     if (0.5 * (dist(e[0]) + dist(e[1]) + len) < m_delta) return {}; // f <= that on e
     const VertexF &a = f_at(e[0]), &b = f_at(e[1]);
     const auto t = grow_exact::edge_reaches(m_I0, a.p, b.p, bound);
@@ -204,56 +248,57 @@ std::optional<Rational> Growth2d::cut_beyond(const E2& e, const Rational& tol)
     return {};
 }
 
-void Growth2d::start_cut()
+void GrowthOperation2d::start_cut()
 {
-    std::vector<E2> es = all_edges();
+    std::vector<E2> es = m_scaffold.all_edges();
     std::sort(es.begin(), es.end());
     // far: no face of I is within c >= delta + tau of the vertex, so it is beyond, and its exact f
     // need not be read. Not with a forbidden set: start_cut_beside_forbidden() has read f at most
     // of them. to_double() cuts off less than 2.3e-16 of c.
     std::vector<char> is_far(m_mesh.vert_capacity(), 0); // not `far`: <windows.h> defines it empty
     const double c = (m_cp.delta + m_cp.tau).to_double() * (1 + 1e-15);
-    for (const size_t v : all_vids())
+    for (const size_t v : m_scaffold.all_vids())
         is_far[v] =
             !m_I0.has_forbidden() &&
             m_I0.faces_within({grow_exact::lift(m_mesh.m_vertex_attribute[v].pos())}, c).empty();
     for (const E2& e : es) {
-        if (is_far[e[0]] || is_far[e[1]] || inO_e(e) || beyond(e[0]) || beyond(e[1])) continue;
+        if (is_far[e[0]] || is_far[e[1]] || m_scaffold.inO_e(e) || beyond(e[0]) || beyond(e[1]))
+            continue;
         if (!m_no_start_cut.insert({e[0], e[1]}).second) continue;
         const auto x = start_cut_at(e);
         if (!x) continue;
         m_no_start_cut.erase({e[0], e[1]});
-        split_edge(e, *x);
+        m_scaffold.split_edge(e, *x);
     }
 }
 
-void Growth2d::start_cut_beside_forbidden()
+void GrowthOperation2d::start_cut_beside_forbidden()
 {
-    std::vector<E2> es = all_edges();
+    std::vector<E2> es = m_scaffold.all_edges();
     std::sort(es.begin(), es.end());
     for (const E2& e : es) {
-        if (inO_e(e) || !beyond(e[0]) || !beyond(e[1])) continue;
+        if (m_scaffold.inO_e(e) || !beyond(e[0]) || !beyond(e[1])) continue;
         if (!m_no_start_cut.insert({e[0], e[1]}).second) continue;
         const auto x = grow_exact::forbidden_dip_on_edge(m_I0, f_at(e[0]).p, f_at(e[1]).p, m_cp);
         if (!x) continue;
         m_no_start_cut.erase({e[0], e[1]});
-        split_edge(e, x->t);
+        m_scaffold.split_edge(e, x->t);
     }
 }
 
 // At the nearest point of an edge nearer than `spacing` to the crossing, else at the crossing, by
 // two edge splits; none with a vertex that near.
-void Growth2d::cut_level_set_crossings()
+void GrowthOperation2d::cut_level_set_crossings()
 {
     const double spacing = crossing_spacing(m_tau, m_l);
     std::vector<Vector2d> crossings;
-    for (const size_t f : all_fids()) {
-        if (inO_f(f) || !allowed_f(f)) continue;
+    for (const size_t f : m_scaffold.all_fids()) {
+        if (m_scaffold.inO_f(f) || !m_scaffold.allowed_f(f)) continue;
         const F3 q = m_mesh.oriented_tri_vids(f);
         const std::array<Vector3d, 3> p{
-            {grow_exact::lift(position(q[0])),
-             grow_exact::lift(position(q[1])),
-             grow_exact::lift(position(q[2]))}};
+            {grow_exact::lift(m_scaffold.position(q[0])),
+             grow_exact::lift(m_scaffold.position(q[1])),
+             grow_exact::lift(m_scaffold.position(q[2]))}};
         if (std::any_of(p.begin(), p.end(), [&](const Vector3d& x) {
                 return m_I0.on_crossing(x, m_delta, spacing);
             }))
@@ -261,14 +306,16 @@ void Growth2d::cut_level_set_crossings()
         if (m_no_start_cut.count({q[0], q[1], q[2]})) continue;
         if (const auto w = m_I0.crossing(p, m_delta, crossing_accuracy * m_tau))
             crossings.push_back(
-                (*w)[0] * position(q[0]) + (*w)[1] * position(q[1]) + (*w)[2] * position(q[2]));
+                (*w)[0] * m_scaffold.position(q[0]) + (*w)[1] * m_scaffold.position(q[1]) +
+                (*w)[2] * m_scaffold.position(q[2]));
         else
             m_no_start_cut.insert({q[0], q[1], q[2]});
     }
     for (const Vector2d& x : crossings) {
-        const auto [q, w] = triangles_at({x})[0]; // the splits before may have cut its triangle
+        const auto [q, w] =
+            m_scaffold.triangles_at({x})[0]; // the splits before may have cut its triangle
         if (std::any_of(q.begin(), q.end(), [&](const size_t v) {
-                return (x - position(v)).norm() < spacing;
+                return (x - m_scaffold.position(v)).norm() < spacing;
             }))
             continue;
         bool on_edge = false;
@@ -276,10 +323,10 @@ void Growth2d::cut_level_set_crossings()
         double from_middle = 2, t = 0; // how near, and where
         for (size_t i = 0; i < 3 && !on_edge; ++i) {
             const size_t i1 = (i + 1) % 3, i2 = (i + 2) % 3;
-            const Vector2d a = position(q[i1]), u = position(q[i2]) - a;
+            const Vector2d a = m_scaffold.position(q[i1]), u = m_scaffold.position(q[i2]) - a;
             const double s = (x - a).dot(u) / u.squaredNorm();
             if (s > 0 && s < 1 && (a + s * u - x).norm() < spacing) {
-                split_edge({{q[i1], q[i2]}}, Rational(s));
+                m_scaffold.split_edge({{q[i1], q[i2]}}, Rational(s));
                 on_edge = true;
                 continue;
             }
@@ -291,157 +338,192 @@ void Growth2d::cut_level_set_crossings()
             }
         }
         if (on_edge) continue;
-        const size_t m = split_edge({{q[(k + 1) % 3], q[(k + 2) % 3]}}, Rational(t));
-        split_edge({{q[k], m}}, Rational(1 - w[k]));
+        const size_t m = m_scaffold.split_edge({{q[(k + 1) % 3], q[(k + 2) % 3]}}, Rational(t));
+        m_scaffold.split_edge({{q[k], m}}, Rational(1 - w[k]));
     }
 }
 
-// s reaches the simplices of Cl St(s) in O that a simplex of O at s holds.
-bool Growth2d::touched_v(const size_t s, const size_t v)
+std::optional<std::vector<size_t>> GrowthOperation2d::beyond_in_star(const size_t s)
 {
-    return !m_self_touch && v != s && inO_v(v) && !inO_e({{s, v}});
+    if (!m_I0.has_forbidden()) return std::nullopt;
+    std::vector<size_t> vs = m_scaffold.link(s);
+    vs.push_back(s);
+    std::erase_if(vs, [&](const size_t v) { return !beyond(v); });
+    std::sort(vs.begin(), vs.end());
+    return vs;
 }
 
-bool Growth2d::touched_e(const size_t s, const E2& e)
+void GrowthOperation2d::add_forbidden_level_set()
 {
-    if (m_self_touch || e[0] == s || e[1] == s || !inO_e(e)) return false;
-    const std::vector<size_t> fs = fids_at(e);
-    return std::none_of(fs.begin(), fs.end(), [&](const size_t f) {
-        const F3 q = m_mesh.oriented_tri_vids(f);
-        return inO_f(f) && std::find(q.begin(), q.end(), s) != q.end();
-    });
-}
-
-bool Growth2d::touched(const size_t s, const size_t f)
-{
-    const F3 q = sorted_tri(f);
-    const auto es = edges_of(q);
-    return std::any_of(es.begin(), es.end(), [&](const E2& e) { return touched_e(s, e); }) ||
-           std::any_of(q.begin(), q.end(), [&](const size_t v) { return touched_v(s, v); });
-}
-
-bool Growth2d::claimable(const size_t s, const size_t f)
-{
-    return allowed_f(f) && !has_forbidden_face(f) && !touched(s, f);
-}
-
-template <size_t N>
-bool Growth2d::permission_counts(const std::array<size_t, N>& x)
-{
-    if (!m_I0.has_forbidden()) return true;
-    if (std::any_of(x.begin(), x.end(), [&](const size_t v) { return beyond(v); })) return false;
-    const std::vector<size_t> fs = fids_at(x[0]);
-    return std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
-        const F3 q = m_mesh.oriented_tri_vids(f);
-        return allowed_f(f) && std::all_of(x.begin(), x.end(), [&](const size_t v) {
-                   return std::find(q.begin(), q.end(), v) != q.end();
-               });
-    });
-}
-
-bool Growth2d::forbidden_v(const size_t s, const size_t v)
-{
-    return touched_v(s, v) || (!allowed_v(v) && permission_counts(std::array<size_t, 1>{{v}}));
-}
-
-bool Growth2d::forbidden_e(const size_t s, const E2& e)
-{
-    return touched_e(s, e) || (!allowed_e(e) && permission_counts(e));
-}
-
-bool Growth2d::large(const size_t f)
-{
-    const F3 q = m_mesh.oriented_tri_vids(f);
-    std::array<Vector2r, 3> x;
-    for (size_t i = 0; i < 3; ++i) x[i] = m_mesh.m_vertex_attribute[q[i]].pos();
-    return grow_exact::size_sign(x, m_l_exact) >= 0;
-}
-
-// It counts the allowed simplices of St(s) that are on an allowed triangle, have a face forbidden
-// relative to s and are not smaller than l: a triangle's size is the diameter of its inscribed
-// circle; an edge is smaller than l if every triangle at it is. For one with such a face through s,
-// every edge (s, w) of it is split; for any other, the edges (s, w) to that face, and its edge off
-// s if that is allowed and has a forbidden end.
-GapCut Growth2d::gap_cut_due(const size_t s)
-{
-    GapCut g;
-    const bool through_s = forbidden_v(s, s);
-    for (const size_t x : link(s)) { // the edges (s, x)
-        if (!(through_s || forbidden_v(s, x)) || forbidden_e(s, {{s, x}})) continue;
-        const std::vector<size_t> fs = fids_at(E2{{s, x}});
-        if (std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return large(f); }) ||
-            std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return allowed_f(f); }))
-            continue;
-        ++g.n;
-        g.w.insert(x);
+    std::set<E2> es;
+    std::set<size_t> vs;
+    for (const size_t f : m_scaffold.all_fids()) {
+        if (!m_scaffold.allowed_f(f)) continue;
+        const F3 q = m_scaffold.sorted_tri(f);
+        for (const E2& e : m_scaffold.edges_of(q))
+            if (!m_scaffold.allowed_e(e)) es.insert(e);
+        for (const size_t v : q)
+            if (!m_scaffold.allowed_v(v)) vs.insert(v);
     }
-    for (const size_t f : fids_at(s)) { // the triangles (s, x, y)
-        if (!allowed_f(f)) continue;
-        const F3 q = sorted_tri(f);
-        E2 e;
-        std::copy_if(q.begin(), q.end(), e.begin(), [&](const size_t v) { return v != s; });
-        const auto [x, y] = e;
-        const bool through = through_s || forbidden_e(s, {{s, x}}) || forbidden_e(s, {{s, y}});
-        const bool forb_x = forbidden_v(s, x), forb_y = forbidden_v(s, y),
-                   forb_xy = forbidden_e(s, e);
-        if (!(through || forb_x || forb_y || forb_xy) || !large(f)) continue;
-        ++g.n;
-        if (through || forb_x || forb_xy) g.w.insert(x);
-        if (through || forb_y || forb_xy) g.w.insert(y);
-        if (!forb_xy && (forb_x || forb_y)) g.opposite.insert(e);
+    std::vector<grow_exact::ForbiddenSimplex> W; // with whether it is in I
+    for (const E2& e : es) W.push_back({{e[0], e[1]}, m_scaffold.label_e(e) == 1});
+    for (const size_t v : vs) W.push_back({{v}, m_scaffold.label_v(v) == 1});
+    if (W.empty()) return;
+    m_I0.add_forbidden(
+        W,
+        [&](const size_t v) { return grow_exact::lift(m_mesh.m_vertex_attribute[v].pos()); },
+        [&](const size_t v) { return m_scaffold.label_v(v) == 1; },
+        m_l,
+        m_cp);
+    logger().info(
+        "\t[grow] a forbidden set: the front keeps the distance l from it, and its max_tol there "
+        "is {:.3g}",
+        m_I0.between_tol(m_cp).to_double());
+    // a copy, as in 3D
+    m_mesh.m_t_ops_grow_toward_forbidden = [i = m_I0](const Vector2d& x, Vector2d& g) {
+        Vector3d h = grow_exact::lift(g);
+        i.toward_forbidden(grow_exact::lift(x), h);
+        g = h.head<2>();
+    };
+}
+
+Key GrowthOperation2d::key(const size_t v)
+{
+    return Key{f_at(v).f2, v};
+}
+
+double GrowthOperation2d::distance_off_e(const E2& e)
+{
+    if (!past_max_tol(edge_rule(e))) return 0.;
+    double d = rise_or_dip(e, true) ? farthest_point(e).first : 0.;
+    if (const OptionalCut& dip = rise_or_dip(e, false))
+        d = std::max(d, std::abs(dist_at(to_double(dip->point).head<2>()) - m_delta));
+    return d;
+}
+
+double GrowthOperation2d::dist(const size_t v)
+{
+    return dist_at(m_scaffold.position(v));
+}
+
+double GrowthOperation2d::dist_at(const Vector2d& x)
+{
+    if (m_I0.has_forbidden()) return m_I0.value(grow_exact::lift(x));
+    double d = std::numeric_limits<double>::infinity();
+    for (const auto& part : m_exact_distances) d = std::min(d, part->distance(x));
+    return d;
+}
+
+grow_exact::InputComplex GrowthOperation2d::input_complex()
+{
+    std::vector<Vector2r> V;
+    std::vector<int64_t> at(m_mesh.vert_capacity(), -1);
+    std::vector<std::vector<int64_t>> S;
+    const auto add = [&](const auto& vs) {
+        S.emplace_back();
+        for (const size_t v : vs) {
+            if (at[v] < 0) {
+                at[v] = int64_t(V.size());
+                V.push_back(m_mesh.m_vertex_attribute[v].pos());
+            }
+            S.back().push_back(at[v]);
+        }
+    };
+    for (const Tuple& t : m_mesh.get_faces())
+        if (m_scaffold.label_f(t.fid(m_mesh)) == 1) add(m_mesh.oriented_tri_vids(t));
+    for (const Tuple& t : m_mesh.get_edges())
+        if (m_mesh.m_edge_extra[t.eid(m_mesh)].label == 1)
+            add(E2{{t.vid(m_mesh), t.switch_vertex(m_mesh).vid(m_mesh)}});
+    for (const size_t v : m_scaffold.all_vids())
+        if (m_scaffold.label_v(v) == 1) add(std::array<size_t, 1>{{v}});
+    return grow_exact::InputComplex(V, S);
+}
+
+const GrowthOperation2d::VertexF& GrowthOperation2d::f_at(const size_t v)
+{
+    if (v >= m_f_memo.size()) m_f_memo.resize(v + 1);
+    VertexF& m = m_f_memo[v];
+    const VertexAttributes& at = m_mesh.m_vertex_attribute[v];
+    // Two positions stored as doubles are equal exactly when their doubles are; comparing those
+    // makes no rationals.
+    const bool in_d = !at.m_exact.stored();
+    bool same = m.id != 0;
+    if (same && in_d && m.in_d)
+        same = at.m_posf == m.pd;
+    else
+        for (int i = 0; i < 2 && same; ++i) same = at.pos_coord_equals(i, m.p[i]);
+    m.in_d = in_d;
+    if (in_d) m.pd = at.m_posf;
+    if (!same) {
+        m.id = ++m_f_ids;
+        m.p = grow_exact::lift(at.pos());
+        m.f2 = m_I0.sq_dist(m.p);
+        m.side = grow_exact::side(m.f2, m_cp);
+        m.contact = m_scaffold.label_v(v) == 1 && m_I0.on_touching_part(m.p);
     }
-    return g;
+    return m;
 }
 
-bool Growth2d::gap_cut(const size_t s)
+bool GrowthOperation2d::beyond(const size_t v)
 {
-    const GapCut g = gap_cut_due(s);
-    const Rational at(gap_cut_at);
-    for (const size_t w : g.w) split_edge({{s, w}}, at);
-    for (const E2& e : g.opposite) split_edge(e, at);
-    return g.n > 0;
+    return f_at(v).side == grow_exact::Side::Beyond;
 }
 
-bool Growth2d::operate(const size_t s)
+bool GrowthOperation2d::fixed_input_vertex(const size_t v)
 {
-    // A new simplex takes the permission of the one it lies in. But a forbidden edge with a beyond
-    // end does not count (permission_counts()), and the part of it that its root cut leaves on this
-    // side of the level set does, so a gap cut can be due now. Then s claims nothing yet:
-    // after_operation() queues it again, and it is taken for the gap cut.
-    if (cut_star(s) && gap_cut_due(s).n > 0) return false;
-    const bool claim = !beyond(s);
-    std::vector<size_t> T;
-    for (const size_t f : fids_at(s)) {
-        const F3 q = m_mesh.oriented_tri_vids(f);
-        const bool changes =
-            claim ? !inO_f(f) &&
-                        std::none_of(q.begin(), q.end(), [&](const size_t v) { return beyond(v); })
-                  : label_f(f) == 2;
-        if (changes && claimable(s, f)) T.push_back(f);
+    return m_I0.has_forbidden() && m_scaffold.label_v(v) == 1 && beyond(v);
+}
+
+bool GrowthOperation2d::off_level_set(const size_t v)
+{
+    if (!m_scaffold.inO_v(v) || f_at(v).side == grow_exact::Side::OnLevelSet ||
+        fixed_input_vertex(v))
+        return false;
+    const std::vector<size_t> fs = m_scaffold.fids_at(v);
+    return std::any_of(fs.begin(), fs.end(), [&](const size_t f) { return !m_scaffold.inO_f(f); });
+}
+
+bool GrowthOperation2d::place_on_level_set(const size_t v)
+{
+    if (f_at(v).side == grow_exact::Side::OnLevelSet) return false;
+    if (m_scaffold.label_v(v) == 1 || m_mesh.vertex_is_on_region(v)) return false;
+    const std::vector<E2> es = m_scaffold.front_edges_at({v});
+    std::vector<size_t> vs{v}; // the angles of the front that change with v
+    for (const E2& e : es) vs.push_back(e[0] == v ? e[1] : e[0]);
+    const std::set<size_t> folds = m_scaffold.folds_among(vs);
+    const std::vector<size_t> fs = m_scaffold.fids_at(v);
+
+    VertexAttributes& at = m_mesh.m_vertex_attribute[v];
+    const VertexAttributes middle = at;
+    const Vector2d x = m_scaffold.position(v);
+    const Vector2d g = m_I0.gradient(grow_exact::lift(x)).head<2>();
+    at.m_posf = x + (m_delta - dist_at(x)) / g.norm() * g;
+    at.set_pos_to_posf();
+    at.m_is_rounded = true;
+
+    bool ok = f_at(v).side == grow_exact::Side::OnLevelSet;
+    for (const size_t f : fs) ok = ok && !m_mesh.is_inverted(m_mesh.tuple_from_tri(f));
+    ok = ok && set_includes(folds, m_scaffold.folds_among(vs));
+    for (const E2& e : es) ok = ok && !past_max_tol(edge_rule(e));
+    if (!ok) {
+        at = middle;
+        return false;
     }
-    return !T.empty() && relabel(T, claim);
+    for (const size_t f : fs) m_mesh.m_face_attribute[f].m_quality = m_mesh.get_quality(f);
+    return true;
 }
 
-// A triangle inverted in its rounded positions only is no failure. After a failure the run stops at
-// once; the mesh is written if undoing the trial under way removes the triangle, else the check at
-// the end of the component throws.
-bool Growth2d::positively_oriented()
+bool GrowthOperation2d::move_allowed(const size_t v, const Vector2d& from, const Vector2d& to)
 {
-    std::set<size_t> fs;
-    for (size_t v = m_oriented_from; v < m_mesh.vert_capacity(); ++v)
-        if (is_live(v))
-            for (const size_t f : fids_at(v)) fs.insert(f);
-    m_oriented_from = m_mesh.vert_capacity();
-    std::vector<size_t> inverted;
-    for (const size_t f : fs)
-        if (m_mesh.is_inverted(f)) inverted.push_back(f);
-    if (inverted.empty()) return true;
-    logger().error(
-        "\t[grow] round {}: {} triangles not positively oriented, e.g. {}; the run stops",
-        m_round,
-        inverted.size(),
-        fmt::join(m_mesh.oriented_tri_vids(inverted[0]), " "));
-    return false;
+    if (!m_scaffold.inO_v(v)) return true;
+    const Rational q = m_I0.sq_dist(to_rational(to));
+    switch (grow_exact::side(q, m_cp)) {
+    case grow_exact::Side::Beyond: return q <= m_I0.sq_dist(to_rational(from));
+    case grow_exact::Side::Inside:
+        return m_scaffold.label_v(v) == 1 || !m_scaffold.on_front(v) ||
+               q >= m_I0.sq_dist(to_rational(from));
+    default: return true;
+    }
 }
 
 } // namespace wmtk::components::topological_offset

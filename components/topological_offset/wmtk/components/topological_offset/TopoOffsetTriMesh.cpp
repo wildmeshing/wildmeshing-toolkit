@@ -9,6 +9,7 @@
 #include <wmtk/utils/WindingNumber.hpp>
 #include <wmtk/utils/predicates.hpp>
 #include "Growth2d.hpp"
+#include "GrowthOperation2d.hpp"
 
 
 namespace wmtk::components::topological_offset {

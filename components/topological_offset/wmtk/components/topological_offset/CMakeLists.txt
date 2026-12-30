@@ -17,12 +17,16 @@ set(SRC_FILES
 	GrowthShared.cpp
 	Growth2d.hpp
 	Growth2d.cpp
+	GrowthScaffold2d.hpp
 	GrowthScaffold2d.cpp
+	GrowthOperation2d.hpp
 	GrowthOperation2d.cpp
 	GrowthRemesh2d.cpp
 	Growth3d.hpp
 	Growth3d.cpp
+	GrowthScaffold3d.hpp
 	GrowthScaffold3d.cpp
+	GrowthOperation3d.hpp
 	GrowthOperation3d.cpp
 	GrowthRemesh3d.cpp
 	TrackedFeatures.hpp

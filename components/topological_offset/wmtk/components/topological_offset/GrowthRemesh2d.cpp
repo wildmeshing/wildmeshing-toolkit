@@ -36,7 +36,7 @@ void Growth2d::remesh()
 
 void Growth2d::smooth()
 {
-    m_mesh.m_growth = this;
+    m_mesh.m_growth = &m_operation;
     m_mesh.smooth_all_vertices(1); // a front vertex onto the front after the splits, as in 3D
     m_mesh.m_growth = nullptr;
     m_mesh.round_all_vertices();
@@ -73,13 +73,11 @@ void Growth2d::release_front()
         m_mesh.m_edge_attribute[eid].m_is_surface_fs = false;
         m_mesh.m_edge_attribute[eid].m_surface_class = 0;
     }
-    for (const size_t v : all_vids()) {
+    for (const size_t v : m_scaffold.all_vids()) {
         m_mesh.m_vertex_extra[v].m_is_on_offset = false;
         m_mesh.m_vertex_attribute[v].m_is_on_surface = m_mesh.vertex_has_tracked_edge(v);
     }
-    m_tfs.of_v.clear();
-    m_tfs.of_e.clear();
-    m_tfs.of_f.clear();
+    m_scaffold.forget_features();
 }
 
 // The reason is 3D's.
@@ -87,50 +85,8 @@ void Growth2d::place_split_vertices(const size_t first)
 {
     bool moved = false;
     for (size_t v = first; v < m_mesh.vert_capacity(); ++v)
-        if (on_front(v) && place_on_level_set(v)) moved = true;
+        if (m_scaffold.on_front(v) && m_operation.place_on_level_set(v)) moved = true;
     if (moved) m_mesh.rebuild_offset_envelope();
-}
-
-bool Growth2d::place_on_level_set(const size_t v)
-{
-    if (f_at(v).side == grow_exact::Side::OnLevelSet) return false;
-    if (label_v(v) == 1 || m_mesh.vertex_is_on_region(v)) return false;
-    const std::vector<E2> es = front_edges_at({v});
-    std::vector<size_t> vs{v}; // the angles of the front that change with v
-    for (const E2& e : es) vs.push_back(e[0] == v ? e[1] : e[0]);
-    const std::set<size_t> folds = folds_among(vs);
-    const std::vector<size_t> fs = fids_at(v);
-
-    VertexAttributes& at = m_mesh.m_vertex_attribute[v];
-    const VertexAttributes middle = at;
-    const Vector2d x = position(v);
-    const Vector2d g = m_I0.gradient(grow_exact::lift(x)).head<2>();
-    at.m_posf = x + (m_delta - dist_at(x)) / g.norm() * g;
-    at.set_pos_to_posf();
-    at.m_is_rounded = true;
-
-    bool ok = f_at(v).side == grow_exact::Side::OnLevelSet;
-    for (const size_t f : fs) ok = ok && !m_mesh.is_inverted(m_mesh.tuple_from_tri(f));
-    ok = ok && set_includes(folds, folds_among(vs));
-    for (const E2& e : es) ok = ok && !past_max_tol(edge_rule(e));
-    if (!ok) {
-        at = middle;
-        return false;
-    }
-    for (const size_t f : fs) m_mesh.m_face_attribute[f].m_quality = m_mesh.get_quality(f);
-    return true;
-}
-
-bool Growth2d::move_allowed(const size_t v, const Vector2d& from, const Vector2d& to)
-{
-    if (!inO_v(v)) return true;
-    const Rational q = m_I0.sq_dist(to_rational(to));
-    switch (grow_exact::side(q, m_cp)) {
-    case grow_exact::Side::Beyond: return q <= m_I0.sq_dist(to_rational(from));
-    case grow_exact::Side::Inside:
-        return label_v(v) == 1 || !on_front(v) || q >= m_I0.sq_dist(to_rational(from));
-    default: return true;
-    }
 }
 
 } // namespace wmtk::components::topological_offset

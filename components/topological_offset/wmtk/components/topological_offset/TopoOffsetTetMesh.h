@@ -46,6 +46,7 @@ class WindingNumberHierarchy;
 namespace wmtk::components::topological_offset {
 
 class Growth3d;
+class GrowthOperation3d;
 
 class SimplicialComplexBVH;
 
@@ -3583,9 +3584,11 @@ public:
     /// say what is in O: 1 on the input, 2 on the rest of O, 0 off O.
     void t_ops_grow();
     friend class Growth3d; // it calls the engine's protected functions
+    friend class GrowthScaffold3d;
+    friend class GrowthOperation3d;
     /// Set around the smoothing of Growth's remeshing, which asks it about the level set
-    /// (Growth3d::move_allowed()); null elsewhere.
-    Growth3d* m_growth = nullptr;
+    /// (GrowthOperation3d::move_allowed()); null elsewhere.
+    GrowthOperation3d* m_growth = nullptr;
     /// The place of a split made by Growth (EdgeSplitMode::TSplit): at `fraction` of the edge from
     /// its end `from`, exactly. new_vertex is the vertex the split made.
     struct TSplitPlacement

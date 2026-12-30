@@ -1,10 +1,12 @@
 // What the growth loops on triangle meshes (Growth2d.hpp) and tet meshes (Growth3d.hpp) share.
 #pragma once
 
-#include "GrowthExact.hpp"
 #include "LabelChangeTest.hpp"
 #include "Parameters.h"
 #include "TrackedFeatures.hpp"
+
+#include <wmtk/Types.hpp>
+#include <wmtk/utils/Rational.hpp>
 
 #include <algorithm>
 #include <array>
@@ -61,25 +63,6 @@ constexpr double not_split_margin = 1.000001;
 /// engine do.
 constexpr double sizing_factor = .5;
 
-/// The cut rules: at the level set, at a point farther than delta + max_tol, at one nearer than
-/// delta - max_tol.
-enum class CutRule { None, Root, Rise, Dip };
-inline bool past_max_tol(const CutRule r)
-{
-    return r == CutRule::Rise || r == CutRule::Dip;
-}
-
-/// The queues take the smallest f first, compared exactly through f^2, then the smallest vertex id.
-using Key = std::pair<Rational, size_t>; // (f^2, vertex)
-struct QueueOrder
-{
-    bool operator()(const Key& x, const Key& y) const
-    {
-        return grow_exact::f_order_less(x.first, int64_t(x.second), y.first, int64_t(y.second));
-    }
-};
-using Queue = std::set<Key, QueueOrder>;
-
 /// The points of rise and give-up cuts, by the cubes of side l that hold them.
 class CutPoints
 {
@@ -102,8 +85,6 @@ private:
 
 /// An edge by its sorted vertices.
 using E2 = std::array<size_t, 2>;
-/// A cut rule's answer on an edge: its cut, or none where the rule does not apply.
-using OptionalCut = std::optional<grow_exact::Cut>;
 /// The number of simplices of St(s) that fail the pre-condition, and the edges their gap cut splits:
 /// (s, w) and `opposite`.
 struct GapCut
@@ -244,5 +225,20 @@ void write_features(
     const TrackedFeatures& tf,
     const std::set<std::string>& forbid_names,
     const std::vector<std::array<size_t, 4>>& counts);
+
+namespace grow_exact {
+
+/// The sign of size - l. The size of a d-simplex is 2 d |sigma| over the sum of the (d-1)-volumes of
+/// its facets, |sigma| its volume.
+int size_sign(const std::array<Vector2r, 3>& tri, const Rational& l);
+int size_sign(const std::array<Vector3r, 4>& tet, const Rational& l);
+
+/// Whether the homology over Z2 of a set of simplices is 0, relative to the simplices left out:
+/// x[d], its d-simplices, each with the places in x[d - 1] of its facets that are in the set (not
+/// sorted; reduced in place). The boundary matrices are reduced from the top dimension down; the
+/// homology is 0 iff every simplex is then in a pair.
+bool acyclic(std::array<std::vector<std::vector<size_t>>, 4>& x);
+
+} // namespace grow_exact
 
 } // namespace wmtk::components::topological_offset
