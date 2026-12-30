@@ -1623,3 +1623,92 @@ TEST_CASE("surface-map-anchors-remeshing", "[tracking][surfaces]" + release_only
         CHECK(largest_offset(map, on_input) <= 1.1 * largest_offset(plain, on_input));
     }
 }
+
+TEST_CASE("surface-map-collapse-that-moves-its-survivor-along-a-curve", "[tracking][surfaces]")
+{
+    // Vertices 1 = (2, 0) and 2 = (6, 0) of a curve collapse to the middle of their edge, as
+    // shortest_edge_collapse, tetwild's simplification and isotropic_remeshing place them. The
+    // sheets are flat and stay where they are, so every point can stay where it is too. The
+    // survivor used to be the same corner of the patch before and after, and the points beside it
+    // rode along by up to the 2 it moved.
+    const auto strips = [](const std::vector<Eigen::Vector3d>& away) {
+        history::SurfaceHistory h;
+        h.vertices = {{0, 0, 0}, {2, 0, 0}, {6, 0, 0}, {8, 0, 0}}; // the curve
+        for (const Eigen::Vector3d& d : away) {
+            const uint64_t a = h.vertices.size(), b = a + 1, c = a + 2;
+            const Eigen::Vector3d x(4, 0, 0);
+            h.vertices.insert(h.vertices.end(), {2 * x + d, x + d, d});
+            h.faces.insert(
+                h.faces.end(),
+                {{{0, 1, c}}, {{1, b, c}}, {{1, 2, b}}, {{2, a, b}}, {{2, 3, a}}});
+        }
+        h.vertex_alive.assign(h.vertices.size(), 1);
+        h.face_alive.assign(h.faces.size(), 1);
+        h.edits.push_back(
+            {history::EditKind::collapse_edge, {1, 2}, {}, {{2, Eigen::Vector3d(4, 0, 0)}}});
+        return h;
+    };
+    const auto check = [&](const history::SurfaceHistory& h,
+                           const tracking::CollapsePatch patch,
+                           const tracking::Smoothing smoothing) {
+        tracking::SurfaceMapOptions options;
+        options.collapse_patch = patch;
+        options.smoothing = smoothing;
+        const SurfaceMap map(h, options);
+        CHECK(map.build_warnings().total() == 0);
+        CHECK(map.output_vertices()[2] == Eigen::Vector3d(4, 0, 0));
+        CHECK(map.cells_by_kind()[size_t(history::EditKind::collapse_edge)] == 1);
+        CHECK(map.cells_by_kind()[size_t(history::EditKind::move_vertices)] == 0);
+        for (const bool forward : {true, false}) {
+            const auto& V = forward ? map.input_vertices() : map.output_vertices();
+            const auto& F = forward ? map.input_faces() : map.output_faces();
+            const auto& VV = forward ? map.output_vertices() : map.input_vertices();
+            const auto& FF = forward ? map.output_faces() : map.input_faces();
+            const auto& alive = forward ? map.input_face_alive() : map.output_face_alive();
+            size_t warnings = 0;
+            const auto pts = sample(alive, 200, 7);
+            CHECK(round_trip(map, pts, forward, warnings) < kRoundTrip);
+            CHECK(warnings == 0);
+            const auto there = forward ? map.to_output(pts) : map.to_input(pts);
+            double worst = 0;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                const Eigen::Vector3d d = position(there[i], VV, FF) - position(pts[i], V, F);
+                worst = std::max(worst, d.norm());
+            }
+            CAPTURE(int(patch), int(smoothing), forward);
+            CHECK(worst < 0.05);
+        }
+        // A point of the curve goes to one place, whichever sheet it is taken on.
+        for (const double s : {0.0, 0.25, 0.5, 0.9, 1.0}) {
+            for (const auto& [k, i] : {std::pair<uint64_t, int>{0, 0}, {2, 0}, {4, 0}}) {
+                Eigen::Vector3d b = Eigen::Vector3d::Zero();
+                b[i] = 1 - s;
+                b[i + 1] = s;
+                std::vector<SurfacePoint> on;
+                for (uint64_t f = k; f < h.faces.size(); f += 5) on.push_back({f, b});
+                const auto there = map.to_output(on);
+                const Eigen::Vector3d x =
+                    position(there[0], map.output_vertices(), map.output_faces());
+                for (const SurfacePoint& p : there) {
+                    CHECK(
+                        (position(p, map.output_vertices(), map.output_faces()) - x).norm() <
+                        1e-12);
+                }
+            }
+        }
+    };
+    // A boundary; a fold of two sheets held as a feature curve; three sheets that meet.
+    history::SurfaceHistory feature = strips({{0, 3, 0}, {0, 0, 3}});
+    feature.features = {{{0, 1}}, {{1, 2}}, {{2, 3}}};
+    const std::array<history::SurfaceHistory, 3> all = {
+        {strips({{0, 3, 0}}), feature, strips({{0, 3, 0}, {0, 0, 3}, {0, -3, 0}})}};
+    for (const auto& h : all) {
+        for (const auto patch :
+             {tracking::CollapsePatch::both_stars, tracking::CollapsePatch::removed_star}) {
+            for (const auto smoothing :
+                 {tracking::Smoothing::flatten, tracking::Smoothing::barycentric}) {
+                check(h, patch, smoothing);
+            }
+        }
+    }
+}

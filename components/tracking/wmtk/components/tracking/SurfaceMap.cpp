@@ -2353,9 +2353,12 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
     };
 
     // Applies the move of one vertex, a step of its own: flattened (move_cells()), or keeping the
-    // points' coordinates.
+    // points' coordinates. The move of a collapse's survivor is always flattened, and counted with
+    // the collapse; where it cannot be, and is not to go to the nearest place, it is not applied:
+    // false.
     const auto move_vertex =
-        [&](const history::VertexMove& m, const size_t edit_index, const bool flattened) {
+        [&](const history::VertexMove& m, const size_t edit_index, const bool survivor) {
+            const bool flattened = survivor || options.smoothing == Smoothing::flatten;
             std::vector<Cell> cells;
             const bool moves = m.vid < r.vertex_alive().size() && r.vertex_alive()[m.vid] &&
                                r.vertices()[m.vid] != m.pos && flattened;
@@ -2371,24 +2374,25 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                               (cn.size() != 2 || leaves_curve(P[cn[0]], P[m.vid], P[cn[1]], m.pos));
             }
             const bool mapped = moves && move_cells(m.vid, m.pos, cells);
+            if (survivor && !mapped && !nearest) return false;
             r.apply(Edit{EditKind::move_vertices, {}, {}, {m}});
             Step moved{EditKind::move_vertices, {}, {}, {}, {}};
             if (nearest && moves && (moves_curve || !mapped || m_folded_cells > folds)) {
                 go_nearest(moved, std::move(near_before), near_faces(r.faces_of(m.vid)));
             }
-            if (!mapped) ++m_kept_moves;
-            if (!mapped && moved.near_before.empty()) return;
+            if (!mapped && !survivor) ++m_kept_moves;
+            if (!mapped && moved.near_before.empty()) return true;
             if (mapped) moved.cells = std::move(cells);
-            ++m_cells_by_kind[size_t(EditKind::move_vertices)];
+            if (!survivor) ++m_cells_by_kind[size_t(EditKind::move_vertices)];
             m_steps.push_back(std::move(moved));
             m_steps.back().edit = edit_index;
+            return true;
         };
 
     for (size_t edit_index = 0; edit_index < h.edits.size(); ++edit_index) {
         const Edit& e = h.edits[edit_index];
         const size_t warnings_before = m_build_warnings.total();
         Step step{e.kind, {}, {}, {}, {}};
-        std::optional<history::VertexMove> move_after; // a collapse's, a step of its own
         switch (e.kind) {
         case EditKind::split_edge: {
             const uint64_t v0 = e.v[0], v1 = e.v[1], vn = e.v[2];
@@ -2450,6 +2454,43 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
         }
         case EditKind::collapse_edge: {
             const uint64_t removed = e.v[0], kept = e.v[1];
+            // Read before the replay applies the collapse, which puts the survivor on the removed
+            // vertex's curves.
+            const std::vector<uint64_t> rm_cn = curve_neighbors(removed);
+            const std::vector<uint64_t> kp_cn = curve_neighbors(kept);
+            // Whether the collapse moves a curve (CurveAnchors::nearest): the removed vertex is on
+            // one, and goes off it, or along it to the next vertex but past a bend, which the
+            // curve then cuts short. An edge where sheets meet, or the boundary a merge leaves
+            // inside one, is free to do so wherever they lie within the envelope.
+            bool moves_curve = false;
+            if (nearest && !rm_cn.empty()) {
+                const bool along = rm_cn.size() == 2 && (rm_cn[0] == kept || rm_cn[1] == kept);
+                const auto& P = r.vertices();
+                const uint64_t other = along && rm_cn[0] == kept ? rm_cn[1] : rm_cn[0];
+                moves_curve = !along || leaves_curve(P[other], P[other], P[kept], P[removed]);
+            }
+            // A collapse that also moves its survivor -- to the middle of the edge, as
+            // shortest_edge_collapse and isotropic_remeshing do -- is two edits: the move, then
+            // the collapse onto the survivor where it now is. As one, a survivor on a curve would
+            // be the same corner of the outline before and after, wherever it went, and drag the
+            // points beside it along the curve: on a flat sheet simplified to a few triangles, by
+            // a third of its width. As two, the move slides the survivor along the curve
+            // (move_cells()) and the points stay. The move comes first: every face around the
+            // survivor is then one the collapse leaves, or a part of one it removes. Off every
+            // curve the survivor is inside the patch, which the joint embedding lays out as it
+            // is -- but for removed_star, whose patch does not hold all of its faces.
+            Edit in_place;
+            const Edit* collapse = &e;
+            const auto to = std::find_if(e.moves.begin(), e.moves.end(), [&](const auto& m) {
+                return m.vid == kept && m.pos != r.vertices()[kept];
+            });
+            if (to != e.moves.end() && !moves_curve &&
+                (options.collapse_patch == CollapsePatch::removed_star || !kp_cn.empty()) &&
+                move_vertex(*to, edit_index, true)) {
+                in_place = e;
+                in_place.moves.erase(in_place.moves.begin() + (to - e.moves.begin()));
+                collapse = &in_place;
+            }
             // The faces a collapse maps, read before the replay applies it.
             struct Faces
             {
@@ -2485,40 +2526,8 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                     ++n_spanning;
                 }
             }
-            // Read before the replay applies the collapse, which puts the survivor on the removed
-            // vertex's curves.
-            const std::vector<uint64_t> rm_cn = curve_neighbors(removed);
-            const std::vector<uint64_t> kp_cn = curve_neighbors(kept);
-            // Whether the collapse moves a curve (CurveAnchors::nearest): the removed vertex is on
-            // one, and goes off it, or along it to the next vertex but past a bend, which the
-            // curve then cuts short. An edge where sheets meet, or the boundary a merge leaves
-            // inside one, is free to do so wherever they lie within the envelope.
             std::vector<Step::NearFace> near_before;
-            bool moves_curve = false;
-            Edit in_place;
-            if (nearest) {
-                near_before = near_faces(union_f);
-                if (!rm_cn.empty()) {
-                    const bool along = rm_cn.size() == 2 && (rm_cn[0] == kept || rm_cn[1] == kept);
-                    const auto& P = r.vertices();
-                    const uint64_t other = along && rm_cn[0] == kept ? rm_cn[1] : rm_cn[0];
-                    moves_curve = !along || leaves_curve(P[other], P[other], P[kept], P[removed]);
-                }
-                // A survivor on a curve that the collapse also moves -- to the middle of the edge,
-                // as shortest_edge_collapse does -- would take the outline there along with it.
-                // Mapped as two edits instead: the collapse onto the survivor where it is, then
-                // the survivor's move, which slides it along the curve or sets it off it. So is
-                // any survivor that moves under CollapsePatch::removed_star, whose cell does not
-                // hold all of the faces around it.
-                const auto it = std::find_if(e.moves.begin(), e.moves.end(), [&](const auto& m) {
-                    return m.vid == kept && m.pos != r.vertices()[kept];
-                });
-                if (!moves_curve && (star || !kp_cn.empty()) && it != e.moves.end()) {
-                    move_after = *it;
-                    in_place = e;
-                    in_place.moves.erase(in_place.moves.begin() + (it - e.moves.begin()));
-                }
-            }
+            if (nearest) near_before = near_faces(union_f);
             const size_t undisked = m_build_warnings.not_a_disk, folds = m_folded_cells;
             const bool curve_into_sheet = star && !rm_cn.empty() && kp_cn.empty();
             // A vertex of one curve collapsed into one off every curve slides along the curve
@@ -2530,7 +2539,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                 std::find(kp_cn.begin(), kp_cn.end(), removed) != kp_cn.end()) {
                 slide_other = (kp_cn[0] == removed) ? kp_cn[1] : kp_cn[0];
             }
-            r.apply(move_after ? in_place : e);
+            r.apply(*collapse);
             const std::vector<uint64_t> after_f = r.faces_of(kept);
             const bool merges = after_f.size() + n_spanning < both.f.size();
             if (merges) {
@@ -2740,7 +2749,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
         case EditKind::move_vertices: {
             // One vertex at a time, each its own step.
             for (const history::VertexMove& m : e.moves) {
-                move_vertex(m, edit_index, options.smoothing == Smoothing::flatten);
+                move_vertex(m, edit_index, false);
             }
             break;
         }
@@ -2753,7 +2762,6 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
             m_steps.push_back(std::move(step));
             m_steps.back().edit = edit_index;
         }
-        if (move_after) move_vertex(*move_after, edit_index, true);
         if (m_build_warnings.total() > warnings_before) m_warned_edits.push_back(edit_index);
     }
 

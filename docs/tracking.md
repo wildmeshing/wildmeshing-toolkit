@@ -650,6 +650,18 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
       `preserve_topology`).
     - Where a vertex is removed on the outline, the after face is split virtually, so both
       sides keep their area.
+    - A collapse that also moves its survivor -- to the middle of the edge, as
+      `shortest_edge_collapse`, `isotropic_remeshing` and TetWild's simplification do -- is two
+      steps when the survivor is on a curve: the move, mapped as a vertex move (`flatten`, below,
+      whatever `Smoothing` says), then the collapse onto the survivor where it now is. The
+      survivor slides along the curve and the points stay. With `removed_star`, every survivor
+      that moves takes the two steps: the patch does not hold all of its faces.
+      - Until 2026-12 it was one step. The survivor was the same corner of the outline before and
+        after, wherever it went, and the points beside it rode along. A flat plate simplified by
+        tetwild (3,500 faces, relative eps 1e-3) drifted by up to 168 eps, half of its points by
+        more than 70; now by 3.
+      - A survivor on more than one curve, or whose sides are not disks, still moves in one step.
+      - It costs 1-2% of the time to build the map.
     - A vertex of one curve collapsed into a vertex off every curve slides along the curve, as
       a moved vertex does. The survivor takes its place on every side of the curve, and each
       side gets a virtual vertex at the two places, measured from the same end. The curve's
@@ -1362,13 +1374,8 @@ could be: two sheets that became one both map onto it, and it maps back onto one
 - **What a changed segment or face became** includes the one it merged into, though the operation
   left that one as it was. Where a collapse removes all that is left of a piece -- a stroke, or a
   scrap of a sheet cut off between two others -- its points go to the nearest place on the rest.
-- **Two other local maps change on surfaces**, both still one to one. A patch that is a height
-  field over one plane before and after is laid out by projection onto it, not by SLIM. And a
-  collapse that also moves the survivor along a curve -- to the middle of the edge, as
-  `shortest_edge_collapse` and TetWild's simplification do -- is two steps, the collapse and then
-  the slide of the survivor along the curve. By default the survivor's corner of the outline
-  stays its corner wherever it moves, so the points near a boundary ride with it: one flat plate
-  simplified to a few large triangles drifts by up to 168 eps with no overlap anywhere.
+- **One other local map changes on surfaces**, still one to one: a patch that is a height field
+  over one plane before and after is laid out by projection onto it, not by SLIM.
 - **Not covered.**
   - Curves and fields given to a surface map (`map_curves`; `transfer` maps points, so it is
     covered) go through the local maps of `arc_length` at the projected steps: the image of a

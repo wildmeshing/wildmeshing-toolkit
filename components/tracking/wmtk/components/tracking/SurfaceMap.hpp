@@ -325,6 +325,7 @@ public:
     const std::set<std::array<uint64_t, 2>>& output_feature_edges() const { return m_out_features; }
 
     /// How many operations needed a local map, by kind (index: history::EditKind).
+    /// A collapse that also moves its survivor is one collapse, though it may take two steps.
     const std::array<size_t, 16>& cells_by_kind() const { return m_cells_by_kind; }
     /// Sides of collapses that removed a vertex on the boundary or on a feature curve. Its two
     /// edges along the curve become one; the map splits the triangle holding that new edge

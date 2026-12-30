@@ -338,6 +338,40 @@ class Tracking(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "is corrupt"):
             tracking({"history": crafted, "operation": "info"}, {})
 
+    def test_points_stay_where_a_collapse_moves_its_survivor_along_a_curve(self):
+        # Two flat sheets that cross, simplified: the vertices of the line they share collapse to
+        # the middle of their edges. The points beside it used to ride along with them, by up to
+        # 12% of the diagonal, though the sheets stay flat.
+        n = 21
+        x, y = (c.ravel() for c in np.meshgrid(np.linspace(0, 6, n), np.linspace(0, 6, n),
+                                               indexing="ij"))
+        a = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)).ravel()
+        F = np.r_[np.c_[a, a + n, a + n + 1], np.c_[a, a + n + 1, a + 1]]
+        V, first, where = np.unique(
+            np.round(np.r_[np.c_[x, y, 0 * x], np.c_[x, 0 * x + 3, y - 3]], 9), axis=0,
+            return_index=True, return_inverse=True)
+        F = where.reshape(-1)[np.r_[F, F + n * n]].astype(np.int64)
+        diagonal = np.linalg.norm(V.max(axis=0) - V.min(axis=0))
+        out, report = wm.shortest_edge_collapse(
+            {"input": "in", "history_output": "x", "num_threads": 0, "eps_rel": 2e-3,
+             "target_edge_length": 0.15 * diagonal},
+            {"in": {"V": V, "cells": {"triangle": {"connectivity": F}}}})
+        W = next(m for m in out.values() if "V" in m)
+        W, G = W["V"], W["cells"]["triangle"]["connectivity"]
+        self.assertLess(len(G), len(F) // 4)
+        rng = np.random.default_rng(2)
+        for patch in ("both_stars", "removed_star"):
+            t = wm.Tracking(report["history"], collapse_patch=patch)
+            self.assertEqual(t.build_warnings["total"], 0)
+            for go, P, X, Q, Y in ((t.to_output, V, F, W, G), (t.to_input, W, G, V, F)):
+                faces = np.repeat(np.arange(len(X)), 20)
+                bary = random_bary(rng, len(faces), 3)
+                f, b = go(faces, bary)
+                self.assertTrue((f >= 0).all())
+                moved = np.linalg.norm(np.einsum("nk,nkd->nd", b, Q[Y[f]])
+                                       - np.einsum("nk,nkd->nd", bary, P[X[faces]]), axis=1)
+                self.assertLess(moved.max() / diagonal, 0.04)
+
     def test_transfer_onto_a_tet_mesh_in_memory(self):
         tracking = getattr(wm, TRACKING)
         meshed, report = wm.tetwild(
