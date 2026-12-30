@@ -79,10 +79,14 @@ Built from the history an application recorded; see the [tracking tutorial](tuto
     `to_output(ids, bary)` and `to_input(ids, bary)` map points given as faces (int64, `(n,)`)
     and barycentric coordinates (float64, `(n, 3)`), and return them on the other side, `-1` for
     a point with no image. `input_faces`, `input_triangles` and `output_triangles` name the faces
-    of each side; `build_warnings` counts where the map is not a bijection.
+    of each side; `build_warnings` counts where the map is not a bijection. With
+    `anchors="nearest"`, for sheets that lie on each other within the envelope, points stay near
+    where they are where the sheets merge or slide along each other, instead of far along the
+    sheet or nowhere; the map is not one to one there.
 
 `wm.CurveTracking(history)`, `wm.CurveTracking.load(path)`
-:   The same for curves (TriWild): points on segments, with `feature_points`.
+:   The same for curves (TriWild): points on segments, with `feature_points`. `anchors="nearest"`
+    is for strokes drawn twice.
 
 `wm.VolumeTracking(...)`, `wm.VolumeTracking.load(...)`
 :   The map of a tet mesh's volume, region by region, from the surface and volume histories that
