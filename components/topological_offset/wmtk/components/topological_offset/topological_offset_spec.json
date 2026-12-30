@@ -16,6 +16,12 @@
       "throw_on_unreachable_level_set",
       "optimize_offset",
       "label_growth",
+      "EXPERIMENTAL_t_ops_allow_contact",
+      "EXPERIMENTAL_t_ops_grow",
+      "EXPERIMENTAL_t_ops_growth_termination_len",
+      "EXPERIMENTAL_t_ops_grow_tau",
+      "EXPERIMENTAL_t_ops_grow_max_tol",
+      "remeshing_during_optim",
       "envelope_size",
       "envelope_size_rel",
       "per_input_envelopes",
@@ -142,7 +148,7 @@
       "in",
       "both"
     ],
-    "doc": "Which side of the selection's boundary the band grows on: 'out' (default) away from the selection's cells, 'in' into them, 'both' both sides. Without cells (a sheet, curve or points) 'out' and 'both' are the same, and an 'in' offset is dropped with a warning."
+    "doc": "Which side of the selection's boundary the band grows on: 'out' (default) away from the selection's cells, 'in' into them, 'both' both sides. Without cells (a sheet, curve or points) 'out' and 'both' are the same, and an 'in' offset is dropped with a warning. With EXPERIMENTAL_t_ops_grow only 'out': for the others, select the features of the region's boundary and forbid the side not to grow into."
   },
   {
     "pointer": "/offsets/*/output_tags",
@@ -175,13 +181,13 @@
     "type": "string",
     "default": "",
     "labels": "expression",
-    "doc": "Tag expression of what the offset does not overwrite, e.g. 'tag_1 | tag_2'; empty: nothing; 'ambient' is refused. The band may take a protected cell, but the cell keeps its protected tags, and a protected face the band covers keeps its protected tags and stays held. Overlays are always protected."
+    "doc": "Tag expression of what the offset does not overwrite, e.g. 'tag_1 | tag_2'; empty: nothing; 'ambient' is refused. The band may take a protected cell, but the cell keeps its protected tags, and a protected face the band covers keeps its protected tags and stays held. Overlays are always protected. Not with EXPERIMENTAL_t_ops_grow: forbid the features of those tags instead (EXPERIMENTAL_t_ops_allow_contact)."
   },
   {
     "pointer": "/throw_on_nonconvergence",
     "type": "bool",
     "default": false,
-    "doc": "Throw when the loop ends without resolving the front, instead of warning. Element quality is not part of convergence. Off: a non-converged offset is still written."
+    "doc": "Throw when the loop ends without resolving the front, instead of warning. Element quality is not part of convergence, but with EXPERIMENTAL_t_ops_grow it is (stop_energy). Off: a non-converged offset is still written."
   },
   {
     "pointer": "/throw_on_unreachable_level_set",
@@ -196,6 +202,52 @@
     "doc": "Optimize after the band is built: the loop that places the front at the target distance. false: write the band as built (by the march and label growth); where the march could not trace to the target, the front's distance is then set by the mesh resolution."
   },
   {
+    "pointer": "/EXPERIMENTAL_t_ops_allow_contact",
+    "type": "list",
+    "default": [],
+    "doc": "With EXPERIMENTAL_t_ops_grow: what the offset may touch, as [name, name] or [name, name, \"forbid\"]. [output tag, tracked feature, \"forbid\"] forbids the feature to the offset; everything not forbidden is allowed. The forbidden features hold for every entry of offsets, so entries with different output tags must each list the same ones. The features are named as the log lists them, e.g. \"region tag_1\". [output tag, output tag] lets two parts of the offsets meet, for every entry and every two or for none; without it they stay apart. Other entries are not read, with a warning."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_allow_contact/*",
+    "type": "list",
+    "doc": "Two names, then optionally \"forbid\"."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_allow_contact/*/*",
+    "type": "string",
+    "doc": "A tag name, the name of a tracked feature, or \"forbid\"."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow",
+    "type": "bool",
+    "default": false,
+    "doc": "2D and 3D, num_threads for the remeshing passes and, in 3D, for what the rest of Growth reads: Growth in place of the march, label growth and the optimization. The offset starts as the input. Several entries of offsets grow in the same run, all at once; they need one distance, their parts stay apart as those of one offset do, and where their inputs touch a cell is of the nearest one. In each round it claims the cells around each front vertex up to the level set, or gives up those past it, each time only if the topology does not change; then the engine's split, collapse, swap and smoothing passes remesh around it. It stops when every front vertex is within EXPERIMENTAL_t_ops_grow_tau of the level set where the level set can be reached, the front between them is within EXPERIMENTAL_t_ops_grow_max_tol, or the mesh there is at its smallest size, and no cell is above stop_energy; or after max_rounds. At the end it warns of front vertices off the level set, front edges and triangles past max_tol, folds, an offset cut off by the domain, and no offset at all; the report says whether it converged, and throw_on_nonconvergence applies. The entry's selection may name tracked features, as the log lists them, joined by ' ; '. DEBUG_output: the mesh with the offset and the forbidden features at the start and at the end."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_growth_termination_len",
+    "type": "float",
+    "default": 0,
+    "doc": "With EXPERIMENTAL_t_ops_grow: the smallest target length, absolute. Nothing below it is refined, and a cell smaller than it that keeps the offset from growing is left as it is. Must be positive."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_tau",
+    "type": "float",
+    "default": 0,
+    "doc": "With EXPERIMENTAL_t_ops_grow: tau, the tolerance at the front vertices, absolute: a vertex is on the level set if its distance to the input is within tau of target_distance. Must be given, positive and smaller than target_distance. Needs envelope_size < target_distance - tau, decided exactly."
+  },
+  {
+    "pointer": "/EXPERIMENTAL_t_ops_grow_max_tol",
+    "type": "float",
+    "default": -1,
+    "doc": "With EXPERIMENTAL_t_ops_grow: max_tol, larger than tau, the tolerance on the front between its vertices, absolute: a front edge or triangle with a point farther than this from the level set is cut there. <= 0 (default): 10 times EXPERIMENTAL_t_ops_grow_tau. A value larger than the mesh turns these cuts off, but beside a forbidden feature it is at most max(tau, EXPERIMENTAL_t_ops_growth_termination_len). A cut that makes a front edge shorter than EXPERIMENTAL_t_ops_growth_termination_len, from a vertex that the front had before, is undone, so a max_tol below tau + EXPERIMENTAL_t_ops_growth_termination_len may not be reached."
+  },
+  {
+    "pointer": "/remeshing_during_optim",
+    "type": "bool",
+    "default": true,
+    "doc": "With EXPERIMENTAL_t_ops_grow: remesh around the offset after each of its rounds. false: the offset grows once from the input and nothing is remeshed around it. Only where that growth is undone, splits and swaps make the mesh finer before it is made again. The run then does not ask for stop_energy, and it converges only if the front is within EXPERIMENTAL_t_ops_grow_tau and EXPERIMENTAL_t_ops_grow_max_tol wherever it can reach the level set, whatever the smallest size."
+  },
+  {
     "pointer": "/label_growth",
     "type": "bool",
     "default": true,
@@ -205,7 +257,7 @@
     "pointer": "/envelope_size_rel",
     "type": "float",
     "default": 0.001,
-    "doc": "Half-width of the envelope that holds the held surfaces (region boundaries, the input, face tags) during the optimization, as a fraction of the bounding-box diagonal. Used when envelope_size <= 0. Must not exceed front_conv (refused at startup)."
+    "doc": "Half-width of the envelope that holds the held surfaces (region boundaries, the input, face tags) during the optimization, as a fraction of the bounding-box diagonal. Used when envelope_size <= 0. Must not exceed front_conv (refused at startup); with EXPERIMENTAL_t_ops_grow, which does not read front_conv, it must be below target_distance - EXPERIMENTAL_t_ops_grow_tau instead."
   },
   {
     "pointer": "/per_input_envelopes",
@@ -235,7 +287,7 @@
     "pointer": "/envelope_size",
     "type": "float",
     "default": -1.0,
-    "doc": "Half-width of the held surfaces' envelope, in mesh units. <= 0: use envelope_size_rel. Must not exceed front_conv."
+    "doc": "Half-width of the held surfaces' envelope, in mesh units. <= 0: use envelope_size_rel. The same bound as envelope_size_rel."
   },
   {
     "pointer": "/front_conv",
@@ -359,7 +411,7 @@
     "pointer": "/check_manifoldness",
     "type": "bool",
     "default": true,
-    "doc": "Check that the front is a manifold surface: after construction (throws if not) and after the optimization (logs an error if not)."
+    "doc": "Check that the front is a manifold surface: after construction (throws if not) and after the optimization or Growth (logs an error if not)."
   },
   {
     "pointer": "/save_vtu",
@@ -401,7 +453,7 @@
     "pointer": "/num_smoothing_passes",
     "type": "int",
     "default": 1,
-    "doc": "Smoothing passes after each turn's split, collapse and swap, in the loop and in the remesh passes, when interleaved_smoothing is off."
+    "doc": "Smoothing passes after each turn's split, collapse and swap, in the loop and in the remesh passes, when interleaved_smoothing is off. Not read with EXPERIMENTAL_t_ops_grow, which makes one smoothing pass after each of the three groups."
   },
   {
     "pointer": "/length_rel",
@@ -418,8 +470,8 @@
   {
     "pointer": "/stop_energy",
     "type": "float",
-    "default": 100.0,
-    "doc": "Target max AMIPS of the remesh passes, as in tetwild: each runs only when max AMIPS is at or over it and stops once under it. It also scales the energy's AMIPS term. Not part of convergence. Do not set it far below what the mesh can reach."
+    "default": -1,
+    "doc": "Target max AMIPS of the remesh passes, as in tetwild: each runs only when max AMIPS is at or over it and stops once under it. It also scales the energy's AMIPS term. Not part of convergence, but with EXPERIMENTAL_t_ops_grow a run has converged only when no cell is above it (remeshing_during_optim false: not asked). Negative: 100; with EXPERIMENTAL_t_ops_grow 1e30: no quality is asked for, and the offset can end with thin cells. Do not set it far below what the mesh can reach."
   },
   {
     "pointer": "/max_iterations",
@@ -431,13 +483,13 @@
     "pointer": "/interleaved_smoothing",
     "type": "bool",
     "default": false,
-    "doc": "Run split, collapse and swap as three groups, each followed by interleaved_smoothing_passes smoothing passes, instead of one group followed by num_smoothing_passes."
+    "doc": "Run split, collapse and swap as three groups, each followed by interleaved_smoothing_passes smoothing passes, instead of one group followed by num_smoothing_passes. Not read with EXPERIMENTAL_t_ops_grow, which makes one smoothing pass after each of the three groups."
   },
   {
     "pointer": "/interleaved_smoothing_passes",
     "type": "int",
     "default": 2,
-    "doc": "Smoothing passes after each operation group when interleaved_smoothing is on, in the loop and the remesh passes."
+    "doc": "Smoothing passes after each operation group when interleaved_smoothing is on, in the loop and the remesh passes. Not read with EXPERIMENTAL_t_ops_grow, which makes one smoothing pass after each of the three groups."
   },
   {
     "pointer": "/colored_smoothing",
@@ -478,8 +530,8 @@
   {
     "pointer": "/stuck_refine_min_scalar",
     "type": "float",
-    "default": 0.001,
-    "doc": "Remesh passes: floor of the sizing a stall refinement can set."
+    "default": -1,
+    "doc": "Remesh passes: floor of the sizing a stall refinement can set. Negative: 0.001; with EXPERIMENTAL_t_ops_grow min(0.001, EXPERIMENTAL_t_ops_growth_termination_len / target length), so that it can reach that length."
   },
   {
     "pointer": "/stuck_refine_gradation",
@@ -515,7 +567,7 @@
     "pointer": "/min_sizing_scalar",
     "type": "float",
     "default": 0.001,
-    "doc": "Lower bound of the per-vertex sizing field, as a fraction of the base edge length."
+    "doc": "Lower bound of the per-vertex sizing field, as a fraction of the base edge length. Not read with EXPERIMENTAL_t_ops_grow, where EXPERIMENTAL_t_ops_growth_termination_len is the bound."
   },
   {
     "pointer": "/max_sizing_scalar",

@@ -21,7 +21,8 @@ namespace wmtk {
  *     box* while simwild's are the raw input bbox, and both are compared with `==` against
  *     vertex coordinates to tag bbox faces. Sharing one field would silently break the tagging
  *     in one of them. tetwild additionally keeps `min`/`max` for the input bbox.
- *   * **`l_min`.** tetwild and triwild set it to `eps`, simwild to `0.5 * eps`.
+ *   * **`l_min`.** tetwild and triwild set it to `eps`, simwild to `0.5 * eps`,
+ *     topological_offset with EXPERIMENTAL_t_ops_grow to its smallest target length.
  *
  * Defaults here are tetwild's and triwild's shared defaults; simwild overrides the four it
  * deliberately differs on in its own struct, where the divergence is visible.
@@ -145,9 +146,9 @@ struct OptimizerParameters
     // Multiplicative reduction of m_sizing_scalar per refinement (0.5 => /2).
     double stuck_refine_factor = 0.5;
     // Lower bound on m_sizing_scalar; read it through stuck_refine_floor(). Positive: the floor
-    // as given (1e-3 here, kept by topological_offset and prismatic_mesh, which have their own
-    // refinement floors). Negative, the JSON default of tetwild, triwild and simwild: follow
-    // l_min, see stuck_refine_floor().
+    // as given (1e-3 here, kept by prismatic_mesh, which has its own refinement floor). Negative,
+    // the JSON default of tetwild, triwild, simwild and topological_offset: follow l_min, see
+    // stuck_refine_floor().
     double stuck_refine_min_scalar = 1e-3;
 
     /**
