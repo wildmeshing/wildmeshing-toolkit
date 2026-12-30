@@ -178,14 +178,21 @@ private:
         /// of what it became; and, where the last segment of a curve goes, those of the other
         /// curves near it. Points on those stay where they are.
         std::vector<std::pair<uint64_t, std::array<Eigen::Vector3d, 2>>> near_before, near_after;
+        /// To the output only: the segments of other curves near a stretch the operation pulled
+        /// the curve out of, back along itself -- the end of a stroke, or the tip of one that runs
+        /// out and back, that recedes along another stroke. A point there goes onto one of them if
+        /// it is closer than what is left of the point's own curve. They map back as they did.
+        std::vector<std::pair<uint64_t, std::array<Eigen::Vector3d, 2>>> near_onto;
     };
 
+    class SegmentGrid;
+    /// `grid`: with CurveAnchors::nearest, the segments as the edits leave them; else null.
     void build_local(
         history::CurveReplay& r,
         const history::Edit& e,
         Step& step,
         bool flatten,
-        bool nearest);
+        SegmentGrid* grid);
     void build_renumbering(history::CurveReplay& r, const history::Edit& e, Step& step);
     void build_embed(history::CurveReplay& r, const history::Edit& e, Step& step);
     void build_replace(history::CurveReplay& r, const history::Edit& e, Step& step);

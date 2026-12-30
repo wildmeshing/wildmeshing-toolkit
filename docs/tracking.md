@@ -1374,6 +1374,13 @@ could be: two sheets that became one both map onto it, and it maps back onto one
 - **What a changed segment or face became** includes the one it merged into, though the operation
   left that one as it was. Where a collapse removes all that is left of a piece -- a stroke, or a
   scrap of a sheet cut off between two others -- its points go to the nearest place on the rest.
+- **A stroke that recedes along another** (curves, to the output only): where an operation pulls
+  a curve back along itself -- the end of a stroke, or the tip of one that runs out and back --
+  the points of the stretch it leaves go onto another curve that is closer than what is left of
+  their own. Without this they went with the tip, step by step, though the output still has a
+  curve where they are: by up to 1,000 eps on a stroke that runs back along a line. The curve
+  they go onto maps back as it did, so to the input nothing changes. Pulls shorter than a
+  millionth of the drawing are not followed.
 - **One other local map changes on surfaces**, still one to one: a patch that is a height field
   over one plane before and after is laid out by projection onto it, not by SLIM.
 - **Not covered.**
@@ -1394,17 +1401,17 @@ eps. Nine drawings of the 2D dataset (`challenging_triwild_*`), input to output,
 |---|---|---|
 | 184836 | 38.8 | 0.7 |
 | 191015 | 54.4 | 0.4 |
-| 193105 | 331 | 276 |
+| 193105 | 331 | 11.2 |
 | 166331 | 169 | 76.9 |
-| 196407 | 699 | 97.2 |
-| 202302 | 209 | 51 |
-| 193153 | 458 | 72 |
-| 189017 | 1126 | 741 |
+| 196407 | 699 | 5.3 |
+| 202302 | 209 | 7.5 |
+| 193153 | 458 | 63.7 |
+| 189017 | 1126 | 123 |
 | 194286 | 2.8 | 2.1 |
 
-What is left there is hairpins cut off. In 3D, a flat sheet of 3,200 triangles and a second one
-of 792 (or two boxes, or one sheet folded back) in TetWild with `simplify: false`, the 99th
-percentile, and the share of input points with no image:
+What is left there is mostly strokes the output has lost, hairpins cut off. In 3D, a flat sheet of
+3,200 triangles and a second one of 792 (or two boxes, or one sheet folded back) in TetWild with
+`simplify: false`, the 99th percentile, and the share of input points with no image:
 
 | input | to output, `arc_length` | lost | to output, `nearest` | lost | to input, `arc_length` | to input, `nearest` |
 |---|---|---|---|---|---|---|

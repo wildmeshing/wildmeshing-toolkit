@@ -544,6 +544,43 @@ TEST_CASE("curve-map-anchors-a-stroke-that-goes", "[tracking][curves]")
     CHECK(largest_offset(map, false) == 0);
 }
 
+TEST_CASE("curve-map-anchors-a-stroke-that-recedes-along-another", "[tracking][curves]")
+{
+    // A long stroke from 0 to 10, and on it, 0.01 above, one that ends at x = 8 -- or runs out to
+    // there and back, 0.01 higher -- and recedes to x = 4, in one step or two. The points of the
+    // stretch it leaves go onto the long stroke under them, not to where it now ends, up to 4
+    // away. The long stroke's points map as they did, both ways: onto themselves.
+    using P = Eigen::Vector3d;
+    for (const bool out_and_back : {false, true}) {
+        for (const bool two_steps : {false, true}) {
+            CAPTURE(out_and_back, two_steps);
+            CurveHistory h;
+            h.vertices = {P(0, 0, 0), P(10, 0, 0), P(2, 0.01, 0), P(4, 0.01, 0), P(8, 0.01, 0)};
+            h.faces = {{{0, 1}}, {{2, 3}}, {{3, 4}}};
+            if (out_and_back) {
+                h.vertices.push_back(P(2, 0.02, 0));
+                h.faces.push_back({{4, 5}});
+            }
+            h.vertex_alive.assign(h.vertices.size(), 1);
+            h.face_alive.assign(h.faces.size(), 1);
+            if (two_steps)
+                h.edits.push_back({EditKind::move_vertices, {}, {}, {{4, P(6, 0.01, 0)}}});
+            h.edits.push_back({EditKind::collapse_edge, {4, 3}, {}, {}});
+            const CurveMap map(h, nearest_anchors());
+            CHECK(map.nearest_steps() == h.edits.size());
+            CHECK(largest_offset(map, true) < 0.021);
+            CHECK(largest_offset(map, false) < 0.021);
+            const CurvePoint on_long{0, Eigen::Vector2d(0.3, 0.7)};
+            for (const CurvePoint& q : {map.to_output({on_long})[0], map.to_input({on_long})[0]}) {
+                CHECK(q.segment == on_long.segment);
+                CHECK(q.bary == on_long.bary);
+            }
+            // Where its own stroke still is, a point stays on it, though the other is as close.
+            CHECK(map.to_output({{1, Eigen::Vector2d(0.5, 0.5)}})[0].segment == 1);
+        }
+    }
+}
+
 TEST_CASE("curve-map-end-erodes", "[tracking][curves]")
 {
     // An open curve's end collapses into its neighbour: the curve gets shorter, still one open

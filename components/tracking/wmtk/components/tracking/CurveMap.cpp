@@ -2,6 +2,8 @@
 
 #include <wmtk/history/Replay.hpp>
 
+#include <Eigen/Geometry>
+
 #include <algorithm>
 #include <limits>
 #include <map>
@@ -107,7 +109,222 @@ const T* find_in(const std::vector<std::pair<uint64_t, T>>& sorted, const uint64
     return it != sorted.end() && it->first == key ? &it->second : nullptr;
 }
 
+using Placed = std::pair<uint64_t, std::array<Eigen::Vector3d, 2>>;
+
+/// The nearest point to x of the segments `to` (Step::near_before).
+CurvePoint nearest_on(const std::vector<Placed>& to, const Eigen::Vector3d& x)
+{
+    double best = std::numeric_limits<double>::infinity();
+    CurvePoint p{to.front().first, Eigen::Vector2d(1, 0), Eigen::Vector2d::Zero()};
+    for (const auto& [g, c] : to) {
+        const Eigen::Vector3d d = c[1] - c[0];
+        const double l2 = d.squaredNorm();
+        const double t = l2 > 0 ? std::clamp((x - c[0]).dot(d) / l2, 0., 1.) : 0.;
+        const double dist = (c[0] + d * t - x).squaredNorm();
+        if (dist < best) {
+            best = dist;
+            p = {g, Eigen::Vector2d(1 - t, t), Eigen::Vector2d::Zero()};
+        }
+    }
+    return p;
+}
+
+/// Where p, on one of the segments `on`, is.
+Eigen::Vector3d place_on(const std::vector<Placed>& on, const CurvePoint& p)
+{
+    const auto it =
+        std::find_if(on.begin(), on.end(), [&](const Placed& s) { return s.first == p.segment; });
+    return it->second[0] * p.bary[0] + it->second[1] * p.bary[1];
+}
+
+/// The distance between two segments.
+double between(const std::array<Eigen::Vector3d, 2>& p, const std::array<Eigen::Vector3d, 2>& q)
+{
+    // From an end of one to the other, or between points inside both.
+    double best = std::numeric_limits<double>::infinity();
+    for (int k = 0; k < 2; ++k) {
+        for (const auto& [x, s] : {std::pair{&p[k], &q}, {&q[k], &p}}) {
+            const Eigen::Vector3d d = (*s)[1] - (*s)[0];
+            const double l2 = d.squaredNorm();
+            const double t = l2 > 0 ? std::clamp((*x - (*s)[0]).dot(d) / l2, 0., 1.) : 0.;
+            best = std::min(best, ((*s)[0] + d * t - *x).norm());
+        }
+    }
+    const Eigen::Vector3d u = p[1] - p[0], v = q[1] - q[0], w = p[0] - q[0];
+    const double a = u.dot(u), b = u.dot(v), c = v.dot(v), d = u.dot(w), e = v.dot(w);
+    const double den = a * c - b * b;
+    if (den > 1e-14 * a * c) {
+        const double s = (b * e - c * d) / den, t = (a * e - b * d) / den;
+        if (s > 0 && s < 1 && t > 0 && t < 1) best = std::min(best, (w + s * u - t * v).norm());
+    }
+    return best;
+}
+
+/// Whether going from x, on the segment `ends`, to y is going along it more than off it.
+bool pulled_along(
+    const std::array<Eigen::Vector3d, 2>& ends,
+    const Eigen::Vector3d& x,
+    const Eigen::Vector3d& y)
+{
+    const Eigen::Vector3d d = ends[1] - ends[0], m = y - x;
+    return std::abs(m.dot(d)) > 0.5 * m.norm() * d.norm();
+}
+
 } // namespace
+
+/// The segments near a point, as the edits change them (Step::near_onto). A grid of cells about
+/// as large as a segment, each with the segments that pass through it, or did: one that changed is
+/// added again and never taken out, and a query looks at where each is now.
+class CurveMap::SegmentGrid
+{
+public:
+    explicit SegmentGrid(const CurveReplay& r)
+    {
+        Eigen::AlignedBox3d box;
+        for (uint64_t v = 0; v < r.vertices().size(); ++v) {
+            if (r.vertex_alive()[v]) box.extend(r.vertices()[v]);
+        }
+        if (!box.isEmpty()) m_least = 1e-6 * box.diagonal().norm();
+    }
+    /// The segments of `r` within `reach` of `c`, in order.
+    std::vector<uint64_t> near(const CurveReplay& r, const Eigen::Vector3d& c, const double reach)
+    {
+        if (!m_built || m_entries > 4 * m_entries_built + 1000) build(r);
+        const std::array<int64_t, 3> lo = cell_of(c.array() - reach),
+                                     hi = cell_of(c.array() + reach);
+        std::array<int64_t, 3> a, b;
+        double n_cells = 1;
+        for (int k = 0; k < 3; ++k) {
+            a[k] = std::max(lo[k], m_lo[k]);
+            b[k] = std::min(hi[k], m_hi[k]);
+            n_cells *= double(std::max<int64_t>(0, b[k] - a[k] + 1));
+        }
+        std::vector<uint64_t> out;
+        const auto take = [&](const uint64_t g) {
+            if (g < r.faces().size() && r.face_alive()[g] && distance(r, g, c) <= reach)
+                out.push_back(g);
+        };
+        if (n_cells > double(m_entries_built)) {
+            for (uint64_t g = 0; g < r.faces().size(); ++g) take(g);
+            return out;
+        }
+        std::vector<uint64_t> found;
+        for (int64_t x = a[0]; x <= b[0]; ++x) {
+            for (int64_t y = a[1]; y <= b[1]; ++y) {
+                for (int64_t z = a[2]; z <= b[2]; ++z) {
+                    const auto it = m_cells.find({{x, y, z}});
+                    if (it == m_cells.end()) continue;
+                    found.insert(found.end(), it->second.begin(), it->second.end());
+                }
+            }
+        }
+        std::sort(found.begin(), found.end());
+        found.erase(std::unique(found.begin(), found.end()), found.end());
+        for (const uint64_t g : found) take(g);
+        return out;
+    }
+    /// Segment g of `r` is new, or where it was not.
+    void add(const CurveReplay& r, const uint64_t g)
+    {
+        if (!m_built) return;
+        const Eigen::Vector3d &p = r.vertices()[r.faces()[g][0]],
+                              &q = r.vertices()[r.faces()[g][1]];
+        // Far outside the box the cells were made for: they no longer fit the curves.
+        const double far = (p - m_origin).cwiseAbs().cwiseMax((q - m_origin).cwiseAbs()).maxCoeff();
+        if (!(far <= 1e5 * m_cell)) return clear();
+        // Piece by piece, none longer than a cell, each into the cells of its box.
+        const int n = std::max(1, int(std::ceil((q - p).norm() / m_cell)));
+        for (int i = 0; i < n; ++i) {
+            const Eigen::Vector3d u = p + (q - p) * (double(i) / n),
+                                  v = p + (q - p) * (double(i + 1) / n);
+            const std::array<int64_t, 3> a = cell_of(u.cwiseMin(v)), b = cell_of(u.cwiseMax(v));
+            for (int k = 0; k < 3; ++k) {
+                m_lo[k] = std::min(m_lo[k], a[k]);
+                m_hi[k] = std::max(m_hi[k], b[k]);
+            }
+            for (int64_t x = a[0]; x <= b[0]; ++x) {
+                for (int64_t y = a[1]; y <= b[1]; ++y) {
+                    for (int64_t z = a[2]; z <= b[2]; ++z) {
+                        std::vector<uint64_t>& in = m_cells[{{x, y, z}}];
+                        if (!in.empty() && in.back() == g) continue;
+                        in.push_back(g);
+                        ++m_entries;
+                    }
+                }
+            }
+        }
+    }
+    /// The segments were renumbered, or changed all at once: built again when next asked.
+    void clear() { m_built = false; }
+    /// The least pull to follow (Step::near_onto): a millionth of the curves' extent, far below
+    /// any envelope. An arrangement leaves segments much shorter, by the hundred thousand.
+    double least() const { return m_least; }
+
+private:
+    /// How far c is from segment g.
+    static double distance(const CurveReplay& r, const uint64_t g, const Eigen::Vector3d& c)
+    {
+        const Eigen::Vector3d &a = r.vertices()[r.faces()[g][0]],
+                              &b = r.vertices()[r.faces()[g][1]];
+        const double l2 = (b - a).squaredNorm();
+        const double t = l2 > 0 ? std::clamp((c - a).dot(b - a) / l2, 0., 1.) : 0.;
+        return (a + t * (b - a) - c).norm();
+    }
+    struct Hash
+    {
+        size_t operator()(const std::array<int64_t, 3>& c) const
+        {
+            uint64_t h = 0;
+            for (const int64_t x : c) h = (h ^ uint64_t(x)) * 0x9E3779B97F4A7C15ull;
+            return size_t(h ^ (h >> 32));
+        }
+    };
+    std::array<int64_t, 3> cell_of(const Eigen::Vector3d& x) const
+    {
+        std::array<int64_t, 3> c;
+        for (int k = 0; k < 3; ++k) {
+            const double i = std::floor((x[k] - m_origin[k]) / m_cell);
+            c[k] = int64_t(std::clamp(i, -1e15, 1e15));
+        }
+        return c;
+    }
+    void build(const CurveReplay& r)
+    {
+        m_cells.clear();
+        m_entries = 0;
+        m_lo.fill(std::numeric_limits<int64_t>::max());
+        m_hi.fill(std::numeric_limits<int64_t>::min());
+        Eigen::AlignedBox3d box;
+        double total = 0;
+        size_t n = 0;
+        for (uint64_t g = 0; g < r.faces().size(); ++g) {
+            if (!r.face_alive()[g]) continue;
+            const Eigen::Vector3d &a = r.vertices()[r.faces()[g][0]],
+                                  &b = r.vertices()[r.faces()[g][1]];
+            box.extend(a).extend(b);
+            total += (b - a).norm();
+            ++n;
+        }
+        m_built = true;
+        m_origin = n > 0 ? Eigen::Vector3d(box.min()) : Eigen::Vector3d(0, 0, 0);
+        // The mean length, but no more than 4096 cells across.
+        m_cell = n > 0 ? std::max(total / double(n), box.diagonal().norm() / 4096) : 1;
+        if (!(m_cell > 0)) m_cell = 1;
+        for (uint64_t g = 0; g < r.faces().size(); ++g) {
+            if (r.face_alive()[g]) add(r, g);
+        }
+        m_built = true;
+        m_entries_built = m_entries;
+    }
+
+    double m_least = 0;
+    bool m_built = false;
+    double m_cell = 1;
+    Eigen::Vector3d m_origin = Eigen::Vector3d::Zero();
+    std::array<int64_t, 3> m_lo, m_hi;
+    std::unordered_map<std::array<int64_t, 3>, std::vector<uint64_t>, Hash> m_cells;
+    size_t m_entries = 0, m_entries_built = 0;
+};
 
 CurveMap::CurveMap(const history::CurveHistory& h, const CurveMapOptions& options)
 {
@@ -118,6 +335,7 @@ CurveMap::CurveMap(const history::CurveHistory& h, const CurveMapOptions& option
     for (const auto& f : h.features) m_features.push_back({{f[0], f[0]}});
     const bool flatten = options.smoothing == Smoothing::flatten;
     const bool nearest = options.anchors == CurveAnchors::nearest;
+    SegmentGrid grid(r); // for nearest alone
 
     for (size_t i = 0; i < h.edits.size(); ++i) {
         const Edit& e = h.edits[i];
@@ -146,7 +364,11 @@ CurveMap::CurveMap(const history::CurveHistory& h, const CurveMapOptions& option
         case EditKind::relabel: build_renumbering(r, e, step); break;
         case EditKind::embed: build_embed(r, e, step); break;
         case EditKind::replace_faces: build_replace(r, e, step); break;
-        default: build_local(r, e, step, flatten, nearest); break;
+        default: build_local(r, e, step, flatten, nearest ? &grid : nullptr); break;
+        }
+        if (e.kind == EditKind::consolidate || e.kind == EditKind::relabel ||
+            e.kind == EditKind::embed || e.kind == EditKind::replace_faces) {
+            grid.clear();
         }
 
         std::map<std::array<double, 3>, uint64_t> vertex_at;
@@ -194,8 +416,9 @@ void CurveMap::build_local(
     const Edit& e,
     Step& step,
     const bool flatten,
-    const bool nearest)
+    SegmentGrid* const grid)
 {
+    const bool nearest = grid != nullptr;
     // A move of low parts alone (history::VertexMove::lo; a rounding sweep): by less than a unit
     // in the last place of the doubles. Every point keeps its segment and coordinates.
     if (e.kind == EditKind::move_vertices &&
@@ -258,6 +481,9 @@ void CurveMap::build_local(
         if (at_kept || it == before.end() || !(it->second == g)) changed_after.insert(f);
     }
     if (changed_before.empty() && changed_after.empty()) return;
+    if (nearest) {
+        for (const uint64_t f : changed_after) grid->add(r, f);
+    }
     // Barycentric smoothing: every point keeps its segment and coordinates.
     if (e.kind == EditKind::move_vertices && !flatten) return;
     ++m_steps_by_kind[size_t(e.kind)];
@@ -591,9 +817,31 @@ void CurveMap::build_local(
                 }
             }
         }
+        // A stretch the operation pulled the curve out of, back along itself: the other curves
+        // that may be there (Step::near_onto).
+        std::set<uint64_t> onto;
+        for (const auto& [f, ends] : step.near_before) {
+            if (step.near_after.empty() || after.empty()) break;
+            const double least = std::max(1e-3 * (ends[1] - ends[0]).norm(), grid->least());
+            double pulled = 0;
+            for (const Eigen::Vector3d& x : ends) {
+                const Eigen::Vector3d y = place_on(step.near_after, nearest_on(step.near_after, x));
+                const double d = (y - x).norm();
+                if (d > least && pulled_along(ends, x, y)) pulled = std::max(pulled, d);
+            }
+            if (!(pulled > 0)) continue;
+            // Those closer than that to some point of the segment.
+            const Eigen::Vector3d mid = (ends[0] + ends[1]) / 2;
+            const double half = (ends[1] - ends[0]).norm() / 2;
+            for (const uint64_t g : grid->near(r, mid, half + pulled)) {
+                if (!became.count(g) && between(ends, geometry(r, g).p) < pulled) onto.insert(g);
+            }
+        }
+        for (const uint64_t g : onto) step.near_onto.push_back({g, geometry(r, g).p});
         if (step.near_before.empty() || step.near_after.empty()) {
             step.near_before.clear();
             step.near_after.clear();
+            step.near_onto.clear();
         } else {
             ++m_nearest_steps;
         }
@@ -773,29 +1021,14 @@ void CurveMap::build_replace(CurveReplay& r, const Edit& e, Step& step)
 }
 
 namespace {
-/// The nearest point to x of the segments `to` (Step::near_before).
-CurvePoint nearest_on(
-    const std::vector<std::pair<uint64_t, std::array<Eigen::Vector3d, 2>>>& to,
-    const Eigen::Vector3d& x)
-{
-    double best = std::numeric_limits<double>::infinity();
-    CurvePoint p{to.front().first, Eigen::Vector2d(1, 0), Eigen::Vector2d::Zero()};
-    for (const auto& [g, c] : to) {
-        const Eigen::Vector3d d = c[1] - c[0];
-        const double l2 = d.squaredNorm();
-        const double t = l2 > 0 ? std::clamp((x - c[0]).dot(d) / l2, 0., 1.) : 0.;
-        const double dist = (c[0] + d * t - x).squaredNorm();
-        if (dist < best) {
-            best = dist;
-            p = {g, Eigen::Vector2d(1 - t, t), Eigen::Vector2d::Zero()};
-        }
-    }
-    return p;
-}
-
 /// Maps p by nearest point if the step does (Step::near_before); false if it does not take p.
-template <typename List>
-bool by_nearest(const List& from, const List& to, CurvePoint& p)
+/// `onto`: the segments of other curves, for the points `to` would take along their own, away from
+/// one of those (Step::near_onto).
+bool by_nearest(
+    const std::vector<Placed>& from,
+    const std::vector<Placed>& to,
+    const std::vector<Placed>& onto,
+    CurvePoint& p)
 {
     if (from.empty() || to.empty()) return false;
     const auto it =
@@ -805,7 +1038,13 @@ bool by_nearest(const List& from, const List& to, CurvePoint& p)
     if (it == from.end() || it->first != p.segment) return false;
     const auto& c = it->second;
     const double t = p.bary[1] + p.lo[1];
-    p = nearest_on(to, c[0] + (c[1] - c[0]) * t);
+    const Eigen::Vector3d x = c[0] + (c[1] - c[0]) * t;
+    p = nearest_on(to, x);
+    if (onto.empty()) return true;
+    const Eigen::Vector3d y = place_on(to, p);
+    if (!pulled_along(c, x, y)) return true;
+    const CurvePoint q = nearest_on(onto, x);
+    if ((place_on(onto, q) - x).norm() < (y - x).norm()) p = q;
     return true;
 }
 } // namespace
@@ -903,7 +1142,7 @@ bool CurveMap::forward(const Step& s, CurvePoint& p)
         return true;
     }
     default: {
-        if (by_nearest(s.near_before, s.near_after, p)) return true;
+        if (by_nearest(s.near_before, s.near_after, s.near_onto, p)) return true;
         if (const Place* at = find_in(s.before_at, p.segment)) {
             const auto& [b, a] = s.chains[at->first];
             p = along(b, at->second, p.bary, p.lo, a);
@@ -960,7 +1199,7 @@ bool CurveMap::backward(const Step& s, CurvePoint& p)
         return true;
     }
     default: {
-        if (by_nearest(s.near_after, s.near_before, p)) return true;
+        if (by_nearest(s.near_after, s.near_before, {}, p)) return true;
         if (const Place* at = find_in(s.after_at, p.segment)) {
             const auto& [b, a] = s.chains[at->first];
             p = along(a, at->second, p.bary, p.lo, b);
