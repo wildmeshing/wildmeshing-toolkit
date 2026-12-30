@@ -569,6 +569,68 @@ class Classes(unittest.TestCase):
         self.assertLess(offset("nearest"), 1)
         with self.assertRaisesRegex(ValueError, "anchors"):
             wm.CurveTracking(report["history"], anchors="both")
+        # The component's option builds the same map.
+        tracking = getattr(wm, TRACKING)
+        steps = {a: tracking({"history": report["history"], "operation": "info", "anchors": a},
+                             {})[1]["nearest_steps"] for a in ("arc_length", "nearest")}
+        self.assertEqual(steps["arc_length"], 0)
+        self.assertGreater(steps["nearest"], 0)
+
+    def test_surface_anchors_on_two_sheets_that_lie_on_each_other(self):
+        # Two sheets half an eps apart, with other vertices and borders: tetwild merges them where
+        # it can. By default the points of a face merged into the other sheet's have no image, and
+        # others map tens of eps along the sheet; with anchors="nearest" every point maps, near
+        # where it is.
+        eps_rel = 2e-3
+        gap = 0.5 * eps_rel * 6 * 2**0.5
+
+        def sheet(n, seed, size, corner):
+            rng, h = np.random.default_rng(seed), size / (n - 1)
+            x, y = np.meshgrid(np.linspace(0, size, n), np.linspace(0, size, n), indexing="ij")
+            for c in (x, y):
+                c[1:-1, 1:-1] += rng.uniform(-0.3 * h, 0.3 * h, (n - 2, n - 2))
+            a = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)).ravel()
+            return (np.c_[x.ravel(), y.ravel(), np.zeros(n * n)] + corner,
+                    np.r_[np.c_[a, a + n, a + n + 1], np.c_[a, a + n + 1, a + 1]])
+
+        (V1, F1), (V2, F2) = sheet(17, 1, 6, [0, 0, 0]), sheet(10, 2, 4.8, [1, 0.5, gap])
+        V, F = np.r_[V1, V2], np.r_[F1, F2 + len(V1)].astype(np.int64)
+        out, report = wm.tetwild(
+            {"input": ["s"], "history_output": "x", "eps_rel": eps_rel, "length_rel": 0.1,
+             "num_threads": 1, "skip_winding_number": True, "max_iterations": 10},
+            {"s": {"V": V, "cells": {"triangle": {"connectivity": F}}}})
+        W, eps = out["mesh"]["V"], report["eps"]
+        faces = np.repeat(np.arange(len(F)), 8)
+        bary = random_bary(self.rng, len(faces), 3)
+
+        def moved(tracking):
+            """How far each input point maps from where it is, in eps, and each output point."""
+            ids, b = tracking.to_output(faces, bary)
+            ok = (ids >= 0).all(axis=1)
+            P = np.einsum("nk,nkd->nd", bary, V[F[faces]])
+            there = np.einsum("nk,nkd->nd", b[ok], W[ids[ok]])
+            T = np.repeat(tracking.output_triangles, 40, axis=0)
+            e = random_bary(self.rng, len(T), 3)
+            f, a = tracking.to_input(T, e)
+            self.assertTrue((f >= 0).all())
+            back = np.einsum("nk,nkd->nd", a, V[F[f]]) - np.einsum("nk,nkd->nd", e, W[T])
+            return (np.linalg.norm(there - P[ok], axis=1) / eps, (~ok).mean(),
+                    np.linalg.norm(back, axis=1) / eps)
+
+        to_output, lost, _ = moved(wm.Tracking(report["history"]))
+        self.assertGreater(lost, 0.1)
+        self.assertGreater(np.percentile(to_output, 99), 10)
+        to_output, lost, to_input = moved(wm.Tracking(report["history"], anchors="nearest"))
+        self.assertEqual(lost, 0)
+        self.assertLess(np.percentile(to_output, 99), 3)
+        self.assertLess(np.percentile(to_input, 99), 3)
+        with self.assertRaisesRegex(ValueError, "anchors"):
+            wm.Tracking(report["history"], anchors="both")
+        # The component's option builds the same map: its fields and curves go through it too.
+        tracking = getattr(wm, TRACKING)
+        _, info = tracking(
+            {"history": report["history"], "operation": "info", "anchors": "nearest"}, {})
+        self.assertGreater(info["nearest_steps"], 0)
 
     def test_curve_low_parts(self):
         t = wm.CurveTracking(self.curves)

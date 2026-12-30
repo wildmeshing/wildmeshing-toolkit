@@ -76,10 +76,12 @@ Smoothing smoothing_of(const std::string& smoothing)
 SurfaceMapOptions surface_options(
     const std::string& smoothing,
     const std::string& scaffold,
-    const std::string& collapse_patch)
+    const std::string& collapse_patch,
+    const std::string& anchors)
 {
     SurfaceMapOptions options;
     options.smoothing = smoothing_of(smoothing);
+    options.anchors = anchors_of(anchors);
     if (scaffold == "ring") {
         options.scaffold = Scaffold::ring;
     } else if (scaffold != "box") {
@@ -959,10 +961,11 @@ void bind_tracking(py::module_& module)
             py::init([](const py::bytes& history,
                         const std::string& smoothing,
                         const std::string& scaffold,
-                        const std::string& collapse_patch) {
+                        const std::string& collapse_patch,
+                        const std::string& anchors) {
                 const std::vector<uint8_t> bytes = bytes_of(history);
                 const SurfaceMapOptions options =
-                    surface_options(smoothing, scaffold, collapse_patch);
+                    surface_options(smoothing, scaffold, collapse_patch, anchors);
                 require_kind(bytes, 3);
                 return built<Tracking>([&] {
                     return std::make_unique<Tracking>(
@@ -974,17 +977,23 @@ void bind_tracking(py::module_& module)
             "smoothing"_a = "flatten",
             "scaffold"_a = "box",
             "collapse_patch"_a = "both_stars",
+            "anchors"_a = "arc_length",
             "Build the map from the bytes of a surface history. smoothing ('flatten' or "
-            "'barycentric'), scaffold ('box' or 'ring') and collapse_patch ('both_stars' or "
-            "'removed_star') as the tracking component's options.")
+            "'barycentric'), scaffold ('box' or 'ring'), collapse_patch ('both_stars' or "
+            "'removed_star') and anchors ('arc_length' or 'nearest') as the tracking component's "
+            "options. anchors='nearest' is for sheets that lie on each other within the envelope: "
+            "a point goes to the nearest place where an operation moves a curve of the surface, "
+            "merges two sheets or folds one over, instead of far along the sheet or nowhere; the "
+            "map is not one to one there.")
         .def_static(
             "load",
             [](const std::filesystem::path& path,
                const std::string& smoothing,
                const std::string& scaffold,
-               const std::string& collapse_patch) {
+               const std::string& collapse_patch,
+               const std::string& anchors) {
                 const SurfaceMapOptions options =
-                    surface_options(smoothing, scaffold, collapse_patch);
+                    surface_options(smoothing, scaffold, collapse_patch, anchors);
                 require_kind(history::read_history(path), 3);
                 return built<Tracking>([&] {
                     return std::make_unique<Tracking>(
@@ -996,6 +1005,7 @@ void bind_tracking(py::module_& module)
             "smoothing"_a = "flatten",
             "scaffold"_a = "box",
             "collapse_patch"_a = "both_stars",
+            "anchors"_a = "arc_length",
             "Build the map from a history file, as from its bytes (wm.read_history).")
         .def(
             "to_output",
@@ -1079,8 +1089,9 @@ void bind_tracking(py::module_& module)
             "Build the map from the bytes of a curve history. smoothing: 'flatten' or "
             "'barycentric'. anchors: 'arc_length' or 'nearest', how the map follows an operation "
             "that moves a junction, an end or a feature point, welds two places on the curves, or "
-            "folds a chain back on itself -- nearest where input curves lie on each other within "
-            "the envelope (strokes drawn twice), which arc length maps far along the curve.")
+            "folds a chain back on itself: nearest is for input curves that lie on each other "
+            "within the envelope (strokes drawn twice), which arc length maps far along the "
+            "curve; the map is not one to one there.")
         .def_static(
             "load",
             [](const std::filesystem::path& path,
@@ -1120,9 +1131,10 @@ void bind_tracking(py::module_& module)
             "warnings"_a = false,
             "bary_lo"_a = py::none(),
             "with_lo"_a = false,
-            (std::string("Points on the output curves, to the input: the inverse map. The two "
-                         "vertices may be given in either order, the coordinates following "
-                         "them. ") +
+            (std::string(
+                 "Points on the output curves, to the input: the inverse map. The two "
+                 "vertices may be given in either order, the coordinates following "
+                 "them. ") +
              kIds +
              " bary_lo: float64 (n, 2) or None, the low parts of bary in double-double. "
              "with_lo=True: returns (ids, bary, bary_lo), or with warnings appended.")

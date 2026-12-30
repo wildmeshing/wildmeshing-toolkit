@@ -204,6 +204,7 @@ SurfaceMapOptions options_of(const nlohmann::json& json_params)
     if (json_params["collapse_patch"] == "removed_star") {
         options.collapse_patch = CollapsePatch::removed_star;
     }
+    if (json_params["anchors"] == "nearest") options.anchors = CurveAnchors::nearest;
     options.certify = json_params["certify"];
     options.source_accuracy = json_params["source_accuracy"];
     return options;
@@ -468,6 +469,7 @@ CurveMapOptions curve_options_of(const nlohmann::json& json_params)
 {
     CurveMapOptions options;
     if (json_params["smoothing"] == "barycentric") options.smoothing = Smoothing::barycentric;
+    if (json_params["anchors"] == "nearest") options.anchors = CurveAnchors::nearest;
     return options;
 }
 
@@ -641,6 +643,7 @@ nlohmann::json curves(
     report["relabels"] = steps[size_t(history::EditKind::relabel)];
     report["embeds"] = steps[size_t(history::EditKind::embed)];
     report["consolidations"] = steps[size_t(history::EditKind::consolidate)];
+    report["nearest_steps"] = map.nearest_steps();
     report["build_warnings"] = warnings_report(map.build_warnings());
     report["feature_points"] = features.size();
     report["feature_points_at_output_vertex"] = kept;
@@ -1045,6 +1048,7 @@ void run(nlohmann::json json_params, io::ComponentIO& component_io)
     report["vertex_moves"] = cells[size_t(history::EditKind::move_vertices)] + map.kept_moves();
     report["kept_moves"] = map.kept_moves();
     report["folded_cells"] = map.folded_cells();
+    report["nearest_steps"] = map.nearest_steps();
     report["build_warnings"] = warnings_report(map.build_warnings());
 
     // info: the shape of the output's triangles, by how many feature edges they have.

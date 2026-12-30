@@ -23,6 +23,7 @@
       "smoothing",
       "scaffold",
       "collapse_patch",
+      "anchors",
       "certify",
       "source_accuracy",
       "log_file",
@@ -156,6 +157,13 @@
     "options": ["both_stars", "removed_star"],
     "default": "both_stars",
     "doc": "The faces each collapse's local map flattens. both_stars: the stars of both ends of the edge before, onto the survivor's star after; the least distorted surface map. removed_star: the removed vertex's star before, onto the faces it becomes, with the survivor on the outline: more distorted on the surface, but it changes only the faces the collapse changes, which is what a map of the volume around the surface needs. Where those faces after are not a disk on the same outline (a vertex of the boundary or a curve collapsed into one off it), both stars."
+  },
+  {
+    "pointer": "/anchors",
+    "type": "string",
+    "options": ["arc_length", "nearest"],
+    "default": "arc_length",
+    "doc": "How the map follows an operation that moves a junction, an end or a feature point of the curves -- on a surface, one of its curves: the boundary, a feature edge, an edge where three or more faces meet -- or that merges two curves or sheets into one, or leaves them folded back. arc_length: as every other operation, junctions onto junctions and curves onto curves, one to one where the topology is kept. nearest: each point to the nearest place on what its segment or face became. For inputs that lie on themselves within the envelope (a stroke drawn twice, sheets crossing at a grazing angle, a thin gap between solids), where arc_length maps points far along the overlap, and loses the points of a sheet merged into another. nearest is not one to one at those steps, does not certify the map (certify), and maps points only: the edges and curves a surface is given are mapped as with arc_length. It follows a smoothing step only with smoothing flatten."
   },
   {
     "pointer": "/certify",

@@ -49,29 +49,6 @@ struct CurveMapWarnings
     size_t total() const { return topology + merged_segments + overlapping + unlocated + replaced; }
 };
 
-/**
- * @brief How a local map follows an operation that moves a junction, an end or a feature point
- * along the curves, welds two places on them into one, or folds a chain back on itself.
- *
- * - arc_length: as every other operation, chain by chain by arc length, one to one.
- * - nearest: each point on the segments the operation changes goes to the nearest point of the
- *   segments on the other side.
- *
- * Arc length assumes the chain before and the chain after run along the same curve. They do not
- * where two input curves lie on each other within the envelope -- a stroke drawn twice, or two
- * strokes crossing at a grazing angle -- and the operations slide a junction along the overlap,
- * weld the two curves, or collapse the tip of a stroke that runs out and back: arc length then
- * spreads the stretch the junction moved, or the way out and back, over what the curve became,
- * and a point maps far along the curve from where it is, by up to the length of the overlap. A
- * curve drawing whose strokes overlap shows it everywhere (hundreds of envelope widths); nearest
- * keeps every point within the envelope of where it is. It gives up the one-to-one map there:
- * where two curves became one, both map onto it and it maps back onto one of them.
- */
-enum class CurveAnchors {
-    arc_length,
-    nearest,
-};
-
 /// How a CurveMap is built.
 struct CurveMapOptions
 {
@@ -82,7 +59,9 @@ struct CurveMapOptions
     Smoothing smoothing = Smoothing::flatten;
     /// How the map follows an operation that moves a junction, an end or a feature point, welds
     /// two places on the curves into one, or leaves a chain folded back on itself (a turn of
-    /// more than 120 degrees between consecutive segments): see CurveAnchors.
+    /// more than 120 degrees between consecutive segments): see CurveAnchors. A smoothing step
+    /// only with Smoothing::flatten: barycentric keeps every point's coordinates, and a point
+    /// then rides along with a junction that slides.
     CurveAnchors anchors = CurveAnchors::arc_length;
 };
 
@@ -194,7 +173,10 @@ private:
         /// CurveAnchors::nearest, where an operation moves a junction, an end or a feature point,
         /// welds two places on the curves or folds a chain back: the changed segments before and
         /// after, by segment, with their corners' positions. A point on one goes to the nearest
-        /// point of the other side, instead of along the chains.
+        /// point of the other side, instead of along the chains. near_after also holds the
+        /// segments the operation left as they were that a changed one merged into: they are part
+        /// of what it became; and, where the last segment of a curve goes, those of the other
+        /// curves near it. Points on those stay where they are.
         std::vector<std::pair<uint64_t, std::array<Eigen::Vector3d, 2>>> near_before, near_after;
     };
 

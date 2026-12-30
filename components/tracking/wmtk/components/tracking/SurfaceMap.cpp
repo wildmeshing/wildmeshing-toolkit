@@ -1461,6 +1461,117 @@ bool same_loop(const std::vector<uint64_t>& loop, const std::vector<uint64_t>& i
     return true;
 }
 
+/// The point of triangle t nearest x, as barycentric coordinates: x projected onto its plane where
+/// that falls inside, or onto its edges, whichever is nearest once computed -- so a triangle too
+/// thin for its plane to mean anything still has its edges.
+Eigen::Vector3d nearest_on(const std::array<Eigen::Vector3d, 3>& t, const Eigen::Vector3d& x)
+{
+    double best = std::numeric_limits<double>::infinity();
+    Eigen::Vector3d b = Eigen::Vector3d::UnitX();
+    const auto offer = [&](const Eigen::Vector3d& l) {
+        const double d = (l[0] * t[0] + l[1] * t[1] + l[2] * t[2] - x).squaredNorm();
+        if (d < best) {
+            best = d;
+            b = l;
+        }
+    };
+    const Eigen::Vector3d l = barycentric3(x, t);
+    if (l.allFinite() && l.minCoeff() >= 0) offer(l);
+    for (int k = 0; k < 3; ++k) {
+        const int j = (k + 1) % 3;
+        const Eigen::Vector3d d = t[j] - t[k];
+        const double l2 = d.squaredNorm();
+        const double s = l2 > 0 ? std::clamp((x - t[k]).dot(d) / l2, 0., 1.) : 0.;
+        Eigen::Vector3d e = Eigen::Vector3d::Zero();
+        e[k] = 1 - s;
+        e[j] = s;
+        offer(e);
+    }
+    return b;
+}
+
+/// Whether x is off the polyline a, b, c by more than a thousandth of its length: the vertex b of a
+/// curve, between a and c, takes the curve off itself by moving to x. Less than that is the
+/// remeshing of a curve that bends, and moves its points as little.
+bool leaves_curve(
+    const Eigen::Vector3d& a,
+    const Eigen::Vector3d& b,
+    const Eigen::Vector3d& c,
+    const Eigen::Vector3d& x)
+{
+    const auto off = [&x](const Eigen::Vector3d& p, const Eigen::Vector3d& q) {
+        const Eigen::Vector3d d = q - p;
+        const double l2 = d.squaredNorm();
+        const double s = l2 > 0 ? std::clamp((x - p).dot(d) / l2, 0., 1.) : 0.;
+        return (p + s * d - x).norm();
+    };
+    return !(std::min(off(a, b), off(b, c)) <= 1e-3 * ((b - a).norm() + (c - b).norm()));
+}
+
+/// Lays `before` and `after` out by projecting both along the normal of `before` (its triangles'
+/// mean), on the outline of `before` (`slots`: its corners, one of each patch). False unless every
+/// triangle faces within 60 degrees of the normal and is positively oriented in the layout, and
+/// the outline does not cross itself: both are then laid out one to one. A point moves along the
+/// normal, from one patch onto the other, and across it only by as much as the outline itself
+/// moved: on a flat patch whose outline stays, not at all.
+bool projected_layout(
+    const Patch& before,
+    const Patch& after,
+    const std::vector<std::pair<uint64_t, uint64_t>>& slots,
+    UV& uv_b,
+    UV& uv_a)
+{
+    const std::vector<Tri> before_t = before.tris(), after_t = after.tris();
+    const auto normal = [](const Tri& t, const Positions& P) {
+        return Eigen::Vector3d((P.at(t[1]) - P.at(t[0])).cross(P.at(t[2]) - P.at(t[0])));
+    };
+    Eigen::Vector3d n = Eigen::Vector3d::Zero();
+    for (const Tri& t : before_t) n += normal(t, before.P);
+    if (!(n.norm() > 0)) return false;
+    n.normalize();
+    const Eigen::Vector3d o = before.P.at(slots.front().first);
+    const Eigen::Vector3d e0 = n.unitOrthogonal(), e1 = n.cross(e0);
+    const auto lay = [&](const std::vector<Tri>& ts, const Positions& P, UV& uv) {
+        uv.clear();
+        for (const Tri& t : ts) {
+            const Eigen::Vector3d m = normal(t, P);
+            if (!(m.dot(n) >= 0.5 * m.norm())) return false;
+            for (const uint64_t v : t) {
+                const Eigen::Vector3d d = P.at(v) - o;
+                uv[v] = Eigen::Vector2d(d.dot(e0), d.dot(e1));
+            }
+        }
+        return true;
+    };
+    if (!lay(before_t, before.P, uv_b) || !lay(after_t, after.P, uv_a)) return false;
+    for (const auto& [b, a] : slots) uv_a[a] = uv_b.at(b); // one outline, bit for bit
+    const auto laid_out = [](const std::vector<Tri>& ts, const UV& uv) {
+        return std::all_of(ts.begin(), ts.end(), [&uv](const Tri& t) {
+            return positive(uv.at(t[0]), uv.at(t[1]), uv.at(t[2]));
+        });
+    };
+    if (!laid_out(before_t, uv_b) || !laid_out(after_t, uv_a)) return false;
+    // Two edges of the outline that cross: the patch overlaps itself in the plane. The two banks
+    // of a cut lie on each other, which is not a crossing.
+    const auto side = [](const Eigen::Vector2d& a, const Eigen::Vector2d& b, const auto& c) {
+        using utils::predicates::Orientation;
+        const Orientation w = utils::predicates::orient2d(a, b, c);
+        return w == Orientation::POSITIVE ? 1 : w == Orientation::NEGATIVE ? -1 : 0;
+    };
+    const size_t m = slots.size();
+    for (size_t i = 0; i < m; ++i) {
+        const Eigen::Vector2d &a = uv_b.at(slots[i].first), &b = uv_b.at(slots[(i + 1) % m].first);
+        for (size_t j = i + 2; j < m; ++j) {
+            const Eigen::Vector2d &c = uv_b.at(slots[j].first),
+                                  &d = uv_b.at(slots[(j + 1) % m].first);
+            if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions& options)
@@ -1475,6 +1586,77 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
     bool curve_into_sheet_try = false;
     const auto layout = [](const Tri& t, const UV& uv) {
         return std::array<Eigen::Vector2d, 3>{{uv.at(t[0]), uv.at(t[1]), uv.at(t[2])}};
+    };
+    const bool nearest = options.anchors == CurveAnchors::nearest;
+    // The faces `fs` as they are now, for a step that takes points to the nearest place.
+    const auto near_faces = [&r](const std::vector<uint64_t>& fs) {
+        std::vector<Step::NearFace> out;
+        for (const uint64_t f : fs) {
+            const Tri& t = r.faces()[f];
+            const auto& P = r.vertices();
+            out.push_back({f, {{P[t[0]], P[t[1]], P[t[2]]}}, true});
+        }
+        return out;
+    };
+    // Makes `step` such a step: from the faces `before` to those `after`, or back. A face on both
+    // sides with its corners where they were does not change. Where nothing is left after -- the
+    // last face of a piece of the surface goes, as pieces cut off between two sheets do -- the
+    // points go to the rest of the surface as it is now, the faces that may hold the nearest
+    // point to one of `before`.
+    const auto go_nearest = [this, &r, &near_faces](
+                                Step& step,
+                                std::vector<Step::NearFace> before,
+                                std::vector<Step::NearFace> after) {
+        if (before.empty()) return;
+        if (after.empty()) {
+            const auto& P = r.vertices();
+            const auto& alive = r.face_alive();
+            Eigen::Vector3d c = Eigen::Vector3d::Zero();
+            for (const Step::NearFace& b : before) c += (b.p[0] + b.p[1] + b.p[2]) / 3;
+            c /= double(before.size());
+            double radius = 0;
+            for (const Step::NearFace& b : before) {
+                for (const Eigen::Vector3d& p : b.p) radius = std::max(radius, (p - c).norm());
+            }
+            std::vector<double> d(r.faces().size(), std::numeric_limits<double>::infinity());
+            for (uint64_t f = 0; f < d.size(); ++f) {
+                if (!alive[f]) continue;
+                const Tri& t = r.faces()[f];
+                const Eigen::Vector3d l = nearest_on({{P[t[0]], P[t[1]], P[t[2]]}}, c);
+                d[f] = (l[0] * P[t[0]] + l[1] * P[t[1]] + l[2] * P[t[2]] - c).norm();
+            }
+            const double reach = d.empty() ? 0 : *std::min_element(d.begin(), d.end()) + 2 * radius;
+            std::vector<uint64_t> near;
+            for (uint64_t f = 0; f < d.size(); ++f) {
+                if (alive[f] && d[f] <= reach) near.push_back(f);
+            }
+            after = near_faces(near);
+            for (Step::NearFace& a : after) a.changed = false;
+            if (after.empty()) return;
+        }
+        for (Step::NearFace& b : before) {
+            for (Step::NearFace& a : after) {
+                if (a.fid == b.fid && a.p == b.p) a.changed = b.changed = false;
+            }
+        }
+        step.near_before = std::move(before);
+        step.near_after = std::move(after);
+        ++m_nearest_steps;
+    };
+    // The vertices the curves of the surface join v to: on an edge of one face, of three or more,
+    // or a feature edge -- the edges sides_of() cuts at.
+    const auto curve_neighbors = [&r](const uint64_t v) {
+        std::map<uint64_t, int> n;
+        for (const uint64_t f : r.faces_of(v)) {
+            for (const uint64_t x : r.faces()[f]) {
+                if (x != v) ++n[x];
+            }
+        }
+        std::vector<uint64_t> out;
+        for (const auto& [x, cnt] : n) {
+            if (cnt != 2 || r.is_feature({{v, x}})) out.push_back(x);
+        }
+        return out;
     };
     const auto corners_of = [&r](const std::vector<uint64_t>& fs) {
         std::vector<Tri> ts;
@@ -1629,6 +1811,19 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
             !same_loop(*loop_a, outline_a)) {
             return false;
         }
+        const auto add = [&](std::vector<Face>& to, const Patch& p, const UV& uv) {
+            bool ok = true;
+            for (const Piece& piece : p.pieces) {
+                to.push_back({piece.fid, layout(piece.t, uv), piece.sub});
+                ok = positive(to.back().uv[0], to.back().uv[1], to.back().uv[2]) && ok;
+            }
+            return ok;
+        };
+        if (UV uv_b, uv_a; nearest && projected_layout(before, after, slots, uv_b, uv_a)) {
+            add(cell.before, before, uv_b);
+            add(cell.after, after, uv_a);
+            return true;
+        }
         const size_t n = slots.size();
         std::vector<double> len(n), s(n + 1, 0.);
         for (size_t i = 0; i < n; ++i) {
@@ -1659,16 +1854,9 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
             });
         };
         if (folded(before_t, before.P) || folded(after_t, after.P)) ++m_folded_cells;
-        bool ok = true;
-        const auto add = [&](std::vector<Face>& to, const Patch& p, const UV& uv) {
-            for (const Piece& piece : p.pieces) {
-                to.push_back({piece.fid, layout(piece.t, uv), piece.sub});
-                ok = positive(to.back().uv[0], to.back().uv[1], to.back().uv[2]) && ok;
-            }
-        };
-        add(cell.before, before, uv_b);
-        add(cell.after, after, uv_a);
-        if (!ok) ++m_build_warnings.inverted;
+        const bool before_ok = add(cell.before, before, uv_b);
+        const bool after_ok = add(cell.after, after, uv_a);
+        if (!before_ok || !after_ok) ++m_build_warnings.inverted;
         return true;
     };
 
@@ -2164,10 +2352,43 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
         }
     };
 
+    // Applies the move of one vertex, a step of its own: flattened (move_cells()), or keeping the
+    // points' coordinates.
+    const auto move_vertex =
+        [&](const history::VertexMove& m, const size_t edit_index, const bool flattened) {
+            std::vector<Cell> cells;
+            const bool moves = m.vid < r.vertex_alive().size() && r.vertex_alive()[m.vid] &&
+                               r.vertices()[m.vid] != m.pos && flattened;
+            // CurveAnchors::nearest: a vertex of a curve set off it, or one where curves meet.
+            std::vector<Step::NearFace> near_before;
+            bool moves_curve = false;
+            const size_t folds = m_folded_cells;
+            if (nearest && moves) {
+                near_before = near_faces(r.faces_of(m.vid));
+                const std::vector<uint64_t> cn = curve_neighbors(m.vid);
+                const auto& P = r.vertices();
+                moves_curve = !cn.empty() &&
+                              (cn.size() != 2 || leaves_curve(P[cn[0]], P[m.vid], P[cn[1]], m.pos));
+            }
+            const bool mapped = moves && move_cells(m.vid, m.pos, cells);
+            r.apply(Edit{EditKind::move_vertices, {}, {}, {m}});
+            Step moved{EditKind::move_vertices, {}, {}, {}, {}};
+            if (nearest && moves && (moves_curve || !mapped || m_folded_cells > folds)) {
+                go_nearest(moved, std::move(near_before), near_faces(r.faces_of(m.vid)));
+            }
+            if (!mapped) ++m_kept_moves;
+            if (!mapped && moved.near_before.empty()) return;
+            if (mapped) moved.cells = std::move(cells);
+            ++m_cells_by_kind[size_t(EditKind::move_vertices)];
+            m_steps.push_back(std::move(moved));
+            m_steps.back().edit = edit_index;
+        };
+
     for (size_t edit_index = 0; edit_index < h.edits.size(); ++edit_index) {
         const Edit& e = h.edits[edit_index];
         const size_t warnings_before = m_build_warnings.total();
         Step step{e.kind, {}, {}, {}, {}};
+        std::optional<history::VertexMove> move_after; // a collapse's, a step of its own
         switch (e.kind) {
         case EditKind::split_edge: {
             const uint64_t v0 = e.v[0], v1 = e.v[1], vn = e.v[2];
@@ -2264,24 +2485,41 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                     ++n_spanning;
                 }
             }
-            // On a curve of the complex: on an edge of one face, of three or more, or a feature
-            // edge -- the edges sides_of() cuts at. Read before the replay applies the collapse,
-            // which puts the survivor on the removed vertex's curves.
-            const auto curve_neighbors = [&r](const uint64_t v) {
-                std::map<uint64_t, int> n;
-                for (const uint64_t f : r.faces_of(v)) {
-                    for (const uint64_t x : r.faces()[f]) {
-                        if (x != v) ++n[x];
-                    }
-                }
-                std::vector<uint64_t> out;
-                for (const auto& [x, cnt] : n) {
-                    if (cnt != 2 || r.is_feature({{v, x}})) out.push_back(x);
-                }
-                return out;
-            };
+            // Read before the replay applies the collapse, which puts the survivor on the removed
+            // vertex's curves.
             const std::vector<uint64_t> rm_cn = curve_neighbors(removed);
             const std::vector<uint64_t> kp_cn = curve_neighbors(kept);
+            // Whether the collapse moves a curve (CurveAnchors::nearest): the removed vertex is on
+            // one, and goes off it, or along it to the next vertex but past a bend, which the
+            // curve then cuts short. An edge where sheets meet, or the boundary a merge leaves
+            // inside one, is free to do so wherever they lie within the envelope.
+            std::vector<Step::NearFace> near_before;
+            bool moves_curve = false;
+            Edit in_place;
+            if (nearest) {
+                near_before = near_faces(union_f);
+                if (!rm_cn.empty()) {
+                    const bool along = rm_cn.size() == 2 && (rm_cn[0] == kept || rm_cn[1] == kept);
+                    const auto& P = r.vertices();
+                    const uint64_t other = along && rm_cn[0] == kept ? rm_cn[1] : rm_cn[0];
+                    moves_curve = !along || leaves_curve(P[other], P[other], P[kept], P[removed]);
+                }
+                // A survivor on a curve that the collapse also moves -- to the middle of the edge,
+                // as shortest_edge_collapse does -- would take the outline there along with it.
+                // Mapped as two edits instead: the collapse onto the survivor where it is, then
+                // the survivor's move, which slides it along the curve or sets it off it. So is
+                // any survivor that moves under CollapsePatch::removed_star, whose cell does not
+                // hold all of the faces around it.
+                const auto it = std::find_if(e.moves.begin(), e.moves.end(), [&](const auto& m) {
+                    return m.vid == kept && m.pos != r.vertices()[kept];
+                });
+                if (!moves_curve && (star || !kp_cn.empty()) && it != e.moves.end()) {
+                    move_after = *it;
+                    in_place = e;
+                    in_place.moves.erase(in_place.moves.begin() + (it - e.moves.begin()));
+                }
+            }
+            const size_t undisked = m_build_warnings.not_a_disk, folds = m_folded_cells;
             const bool curve_into_sheet = star && !rm_cn.empty() && kp_cn.empty();
             // A vertex of one curve collapsed into one off every curve slides along the curve
             // (flatten()).
@@ -2292,9 +2530,10 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                 std::find(kp_cn.begin(), kp_cn.end(), removed) != kp_cn.end()) {
                 slide_other = (kp_cn[0] == removed) ? kp_cn[1] : kp_cn[0];
             }
-            r.apply(e);
+            r.apply(move_after ? in_place : e);
             const std::vector<uint64_t> after_f = r.faces_of(kept);
-            if (after_f.size() + n_spanning < both.f.size()) {
+            const bool merges = after_f.size() + n_spanning < both.f.size();
+            if (merges) {
                 m_build_warnings.merged_faces += both.f.size() - n_spanning - after_f.size();
             }
             // One cell per side of the curves through `b`; false if a side had to be relabelled.
@@ -2349,6 +2588,7 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                 }
                 return all;
             };
+            bool mapped = false;
             if (star && slide_other == kNone) {
                 const MapWarnings warnings = m_build_warnings;
                 const size_t curve_collapses = m_curve_collapses, folded = m_folded_cells;
@@ -2358,13 +2598,18 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                 curve_into_sheet_try = false;
                 if (star_ok) {
                     step = std::move(tried);
-                    break;
+                    mapped = true;
+                } else {
+                    m_build_warnings = warnings;
+                    m_curve_collapses = curve_collapses;
+                    m_folded_cells = folded;
                 }
-                m_build_warnings = warnings;
-                m_curve_collapses = curve_collapses;
-                m_folded_cells = folded;
             }
-            map_sides(both, step);
+            if (!mapped) map_sides(both, step);
+            if (nearest && (moves_curve || merges || m_build_warnings.not_a_disk > undisked ||
+                            m_folded_cells > folds)) {
+                go_nearest(step, std::move(near_before), near_faces(after_f));
+            }
             break;
         }
         case EditKind::swap_edge: {
@@ -2372,8 +2617,12 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
             const std::vector<Tri> before_t = corners_of(fs);
             const Positions P = positions_of(before_t);
             const auto before_features = features_in(before_t);
+            std::vector<Step::NearFace> near_before;
+            if (nearest) near_before = near_faces(fs);
+            const size_t folds = m_folded_cells;
             r.apply(e);
             Cell cell;
+            bool relabelled = false;
             if (flatten(
                     fs,
                     before_t,
@@ -2390,6 +2639,10 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
                 step.cells.push_back(std::move(cell));
             } else {
                 relabel(fs, fs, step);
+                relabelled = true;
+            }
+            if (nearest && (relabelled || m_folded_cells > folds)) {
+                go_nearest(step, std::move(near_before), near_faces(fs));
             }
             break;
         }
@@ -2487,32 +2740,21 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
         case EditKind::move_vertices: {
             // One vertex at a time, each its own step.
             for (const history::VertexMove& m : e.moves) {
-                std::vector<Cell> cells;
-                const bool mapped = m.vid < r.vertex_alive().size() && r.vertex_alive()[m.vid] &&
-                                    r.vertices()[m.vid] != m.pos &&
-                                    options.smoothing == Smoothing::flatten &&
-                                    move_cells(m.vid, m.pos, cells);
-                r.apply(Edit{EditKind::move_vertices, {}, {}, {m}});
-                if (!mapped) {
-                    ++m_kept_moves;
-                    continue;
-                }
-                ++m_cells_by_kind[size_t(EditKind::move_vertices)];
-                m_steps.push_back({EditKind::move_vertices, std::move(cells), {}, {}, {}});
-                m_steps.back().edit = edit_index;
+                move_vertex(m, edit_index, options.smoothing == Smoothing::flatten);
             }
             break;
         }
         default: r.apply(e); break;
         }
-        if (m_build_warnings.total() > warnings_before) m_warned_edits.push_back(edit_index);
-        if (step.cells.empty() && step.dead.empty() && step.born.empty() &&
-            step.kind != EditKind::consolidate && step.kind != EditKind::embed) {
-            continue;
+        if (!step.cells.empty() || !step.dead.empty() || !step.born.empty() ||
+            !step.near_before.empty() || step.kind == EditKind::consolidate ||
+            step.kind == EditKind::embed) {
+            ++m_cells_by_kind[size_t(e.kind) % m_cells_by_kind.size()];
+            m_steps.push_back(std::move(step));
+            m_steps.back().edit = edit_index;
         }
-        ++m_cells_by_kind[size_t(e.kind) % m_cells_by_kind.size()];
-        m_steps.push_back(std::move(step));
-        m_steps.back().edit = edit_index;
+        if (move_after) move_vertex(*move_after, edit_index, true);
+        if (m_build_warnings.total() > warnings_before) m_warned_edits.push_back(edit_index);
     }
 
     m_out_vertices = r.vertices();
@@ -2526,8 +2768,9 @@ SurfaceMap::SurfaceMap(const history::SurfaceHistory& h, const SurfaceMapOptions
     // every tetwild and simwild history -- are not certified: certify is off for them, and
     // MapWarnings::imprecise stays 0.
     m_source_accuracy = options.source_accuracy;
+    // Nor is a map with a step that takes points to the nearest place, which does not map back.
     m_certify = options.certify && std::none_of(m_steps.begin(), m_steps.end(), [](const Step& s) {
-                    return s.kind == EditKind::embed;
+                    return s.kind == EditKind::embed || !s.near_before.empty();
                 });
     m_in_scale = diagonal_of(m_in_vertices, m_in_faces, m_in_face_alive);
     m_out_scale = diagonal_of(m_out_vertices, m_out_faces, m_out_face_alive);
@@ -2721,6 +2964,47 @@ SurfaceMap::Raw SurfaceMap::map_raw(
             return;
         }
         landed.clear();
+        if (!s.near_before.empty()) {
+            // Each point on a face that changes, to the nearest point of the other side
+            // (CurveAnchors::nearest), in doubles: it does not map back in any case.
+            const auto& from = forward ? s.near_before : s.near_after;
+            const auto& to = forward ? s.near_after : s.near_before;
+            for (const Step::NearFace& f : from) {
+                if (!f.changed) continue;
+                const auto it = on_face.find(f.fid);
+                if (it == on_face.end()) continue;
+                const Eigen::Matrix3d Gc = barycentric_gradient(f.p);
+                for (const size_t i : it->second) {
+                    const Eigen::Vector3d b = pts[i].bary + lo[i];
+                    const double sum = b.sum();
+                    const Eigen::Vector3d x = (b[0] * f.p[0] + b[1] * f.p[1] + b[2] * f.p[2]) / sum;
+                    double best = std::numeric_limits<double>::infinity();
+                    const Step::NearFace* at = nullptr;
+                    for (const Step::NearFace& g : to) {
+                        const Eigen::Vector3d l = nearest_on(g.p, x);
+                        const double d =
+                            (l[0] * g.p[0] + l[1] * g.p[1] + l[2] * g.p[2] - x).squaredNorm();
+                        // Its own face, where two hold it alike.
+                        if (!(d < best || (d == best && g.fid == f.fid))) continue;
+                        best = d;
+                        at = &g;
+                        pts[i] = {g.fid, l};
+                    }
+                    Eigen::Matrix3d corners;
+                    for (int k = 0; k < 3; ++k) corners.col(k) = at->p[k];
+                    // As an embed's: coordinates before, to space, to coordinates after. A face
+                    // too thin for its gradient starts over.
+                    const Eigen::Matrix3d Kn = K[i] * Gc * corners;
+                    K[i] = Kn.allFinite() ? Kn : corners;
+                    lo[i].setZero();
+                    computed[i] = 1;
+                    landed.emplace_back(pts[i].face, i);
+                }
+                on_face.erase(it);
+            }
+            for (const auto& [f, i] : landed) on_face[f].push_back(i);
+            return;
+        }
         for (const Cell& c : s.cells) {
             const auto& from = forward ? c.before : c.after;
             const auto& to = forward ? c.after : c.before;

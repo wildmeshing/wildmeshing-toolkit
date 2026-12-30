@@ -404,22 +404,32 @@ TEST_CASE("curve-map-junction-moves-along-a-branch", "[tracking][curves]")
 }
 
 namespace {
-/// The largest distance, over points spread along the output, between a point and where the map
-/// sends it on the input.
-double largest_offset(const CurveMap& map)
+/// The largest distance between a point and where the map sends it, over points spread along the
+/// input (to the output) or the output (to the input).
+double largest_offset(const CurveMap& map, const bool on_input)
 {
-    const auto pts = random_points(map, false, 400);
-    const auto there = map.to_input(pts);
+    const auto pts = random_points(map, on_input, 400);
+    const auto there = on_input ? map.to_output(pts) : map.to_input(pts);
+    const auto& V = map.input_vertices();
+    const auto& F = map.input_segments();
+    const auto& W = map.output_vertices();
+    const auto& G = map.output_segments();
     double worst = 0;
     for (size_t i = 0; i < pts.size(); ++i) {
         REQUIRE(there[i].segment != kNoVertex);
         worst = std::max(
             worst,
-            (at(there[i], map.input_vertices(), map.input_segments()) -
-             at(pts[i], map.output_vertices(), map.output_segments()))
-                .norm());
+            on_input ? (at(there[i], W, G) - at(pts[i], V, F)).norm()
+                     : (at(there[i], V, F) - at(pts[i], W, G)).norm());
     }
     return worst;
+}
+
+tracking::CurveMapOptions nearest_anchors()
+{
+    tracking::CurveMapOptions options;
+    options.anchors = tracking::CurveAnchors::nearest;
+    return options;
 }
 } // namespace
 
@@ -443,10 +453,12 @@ TEST_CASE("curve-map-anchors-junction-slides-along-an-overlap", "[tracking][curv
     h.faces = {{{0, 1}}, {{1, 2}}, {{2, 3}}, {{4, 1}}, {{1, 5}}};
     h.face_alive.assign(5, 1);
     h.edits.push_back({EditKind::collapse_edge, {1, 2}, {}, {}});
-    CHECK(largest_offset(CurveMap(h)) > 1);
-    tracking::CurveMapOptions options;
-    options.anchors = tracking::CurveAnchors::nearest;
-    CHECK(largest_offset(CurveMap(h, options)) < 0.011);
+    CHECK(largest_offset(CurveMap(h), false) > 1);
+    CHECK(largest_offset(CurveMap(h), true) > 1);
+    const CurveMap nearest(h, nearest_anchors());
+    CHECK(nearest.nearest_steps() == 1);
+    CHECK(largest_offset(nearest, false) < 0.011);
+    CHECK(largest_offset(nearest, true) < 0.011);
 }
 
 TEST_CASE("curve-map-anchors-stroke-folded-back", "[tracking][curves]")
@@ -466,10 +478,70 @@ TEST_CASE("curve-map-anchors-stroke-folded-back", "[tracking][curves]")
     h.faces = {{{0, 1}}, {{1, 2}}, {{2, 3}}, {{3, 4}}};
     h.face_alive.assign(4, 1);
     h.edits.push_back({EditKind::collapse_edge, {2, 1}, {}, {}});
-    CHECK(largest_offset(CurveMap(h)) > 0.5);
-    tracking::CurveMapOptions options;
-    options.anchors = tracking::CurveAnchors::nearest;
-    CHECK(largest_offset(CurveMap(h, options)) < 0.011);
+    CHECK(largest_offset(CurveMap(h), false) > 0.5);
+    const CurveMap nearest(h, nearest_anchors());
+    CHECK(nearest.nearest_steps() == 1);
+    CHECK(largest_offset(nearest, false) < 0.011);
+    // The tip is gone: its points, up to 2 away from the new one at (2, 0), have nowhere nearer.
+    const auto tip = nearest.to_output({{1, Eigen::Vector2d(0, 1)}})[0];
+    CHECK(
+        (at(tip, nearest.output_vertices(), nearest.output_segments()) - Eigen::Vector3d(2, 0, 0))
+            .norm() < 0.011);
+}
+
+TEST_CASE("curve-map-anchors-weld-merges-a-segment", "[tracking][curves]")
+{
+    // Two strokes 0.01 apart that meet at 1 = (5, 0) and part after 2 = (10, 0) and
+    // 3 = (10, 0.01), and 3 welds onto 2: the segments 1-2 and 1-3 become one, which keeps the
+    // smaller id. A point on the one that goes maps onto the one that stays, whichever of the two
+    // that is and though the weld leaves it as it was; it does not go to the end of the next
+    // segment, 5 away.
+    for (const bool survivor_first : {true, false}) {
+        CAPTURE(survivor_first);
+        CurveHistory h;
+        h.vertices = {
+            Eigen::Vector3d(0, 0, 0),
+            Eigen::Vector3d(5, 0, 0),
+            Eigen::Vector3d(10, 0, 0),
+            Eigen::Vector3d(10, 0.01, 0),
+            Eigen::Vector3d(15, 5, 0),
+            Eigen::Vector3d(15, -5, 0)};
+        h.vertex_alive.assign(6, 1);
+        if (survivor_first) {
+            h.faces = {{{0, 1}}, {{1, 2}}, {{1, 3}}, {{3, 4}}, {{2, 5}}};
+        } else {
+            h.faces = {{{0, 1}}, {{1, 3}}, {{1, 2}}, {{3, 4}}, {{2, 5}}};
+        }
+        h.face_alive.assign(5, 1);
+        h.edits.push_back({EditKind::collapse_edge, {3, 2}, {}, {}});
+        const CurveMap map(h, nearest_anchors());
+        CHECK(map.nearest_steps() == 1);
+        CHECK(largest_offset(map, true) < 0.011);
+        CHECK(largest_offset(map, false) < 0.011);
+    }
+}
+
+TEST_CASE("curve-map-anchors-a-stroke-that-goes", "[tracking][curves]")
+{
+    // A short stroke on a long one, within the envelope, and its last segment collapses. By
+    // default its points have no image; with nearest they go to the long stroke under it, whose
+    // own points stay where they are.
+    CurveHistory h;
+    h.vertices = {
+        Eigen::Vector3d(0, 0, 0),
+        Eigen::Vector3d(5, 0, 0),
+        Eigen::Vector3d(10, 0, 0),
+        Eigen::Vector3d(4.8, 0.01, 0),
+        Eigen::Vector3d(5.1, 0.01, 0)};
+    h.vertex_alive.assign(5, 1);
+    h.faces = {{{0, 1}}, {{1, 2}}, {{3, 4}}};
+    h.face_alive.assign(3, 1);
+    h.edits.push_back({EditKind::collapse_edge, {3, 4}, {}, {}});
+    CHECK(CurveMap(h).to_output({{2, Eigen::Vector2d(0.5, 0.5)}})[0].segment == kNoVertex);
+    const CurveMap map(h, nearest_anchors());
+    CHECK(map.nearest_steps() == 1);
+    CHECK(largest_offset(map, true) < 0.011);
+    CHECK(largest_offset(map, false) == 0);
 }
 
 TEST_CASE("curve-map-end-erodes", "[tracking][curves]")

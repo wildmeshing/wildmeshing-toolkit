@@ -1440,3 +1440,186 @@ TEST_CASE("surface-map-curve-vertex-collapsed-off-the-curve", "[tracking][surfac
     CHECK(round_trip(map, sample(map.output_face_alive(), 10, 33), false, warnings) < kRoundTrip);
     CHECK(warnings == 0);
 }
+
+namespace {
+
+/// A surface history that starts at the triangles `faces`.
+history::SurfaceHistory start_at(
+    const std::vector<Eigen::Vector3d>& vertices,
+    const std::vector<std::array<uint64_t, 3>>& faces)
+{
+    history::SurfaceHistory h;
+    h.vertices = vertices;
+    h.vertex_alive.assign(vertices.size(), 1);
+    h.faces = faces;
+    h.face_alive.assign(faces.size(), 1);
+    return h;
+}
+
+/// The largest distance between a point and where the map sends it, over points on every face of
+/// the input (to the output) or the output (to the input); infinite if one is lost.
+double largest_offset(const SurfaceMap& map, const bool on_input)
+{
+    const auto& V = on_input ? map.input_vertices() : map.output_vertices();
+    const auto& F = on_input ? map.input_faces() : map.output_faces();
+    const auto& alive = on_input ? map.input_face_alive() : map.output_face_alive();
+    const auto& W = on_input ? map.output_vertices() : map.input_vertices();
+    const auto& G = on_input ? map.output_faces() : map.input_faces();
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<double> u(0, 1);
+    std::vector<SurfacePoint> pts;
+    for (uint64_t f = 0; f < F.size(); ++f) {
+        if (!alive[f]) continue;
+        for (int i = 0; i < 200; ++i) {
+            const Eigen::Vector3d b(u(rng), u(rng), u(rng));
+            pts.push_back({f, b / b.sum()});
+        }
+    }
+    const auto there = on_input ? map.to_output(pts) : map.to_input(pts);
+    double worst = 0;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        if (there[i].face == history::kNoVertex) return std::numeric_limits<double>::infinity();
+        worst = std::max(worst, (position(there[i], W, G) - position(pts[i], V, F)).norm());
+    }
+    return worst;
+}
+
+tracking::SurfaceMapOptions nearest_anchors()
+{
+    tracking::SurfaceMapOptions options;
+    options.anchors = tracking::CurveAnchors::nearest;
+    return options;
+}
+
+} // namespace
+
+TEST_CASE("surface-map-anchors-seam-slides-along-an-overlap", "[tracking][surfaces]")
+{
+    // Two sheets over [0, 10] x [0, 1], 0.01 apart at most, that cross along the seam at x = 5,
+    // and the seam's two vertices collapse into those at x = 8: within any envelope wider than
+    // 0.01, as the operations allow. The sides of the seam, each flattened on its own, stretch by
+    // the 3 the seam moved. Nearest keeps every point where it is, up to the gap.
+    using P = Eigen::Vector3d;
+    history::SurfaceHistory h = start_at(
+        {P(0, 0, 0),
+         P(0, 1, 0),
+         P(5, 0, 0),
+         P(5, 1, 0),
+         P(8, 0, 0),
+         P(8, 1, 0),
+         P(10, 0, 0),
+         P(10, 1, 0),
+         P(0, 0, -0.01),
+         P(0, 1, -0.01),
+         P(10, 0, 0.01),
+         P(10, 1, 0.01)},
+        {{{0, 2, 1}},
+         {{2, 3, 1}},
+         {{2, 4, 3}},
+         {{4, 5, 3}},
+         {{4, 6, 5}},
+         {{6, 7, 5}},
+         {{8, 2, 9}},
+         {{2, 3, 9}},
+         {{2, 10, 3}},
+         {{10, 11, 3}}});
+    h.edits.push_back({history::EditKind::collapse_edge, {2, 4}, {}, {}});
+    h.edits.push_back({history::EditKind::collapse_edge, {3, 5}, {}, {}});
+    CHECK(largest_offset(SurfaceMap(h), false) > 1);
+    const SurfaceMap map(h, nearest_anchors());
+    CHECK(map.nearest_steps() == 2);
+    CHECK(largest_offset(map, true) < 0.03);
+    CHECK(largest_offset(map, false) < 0.03);
+    // A curve is mapped by the local maps, the image of a segment being connected: one that crosses
+    // the seam on the first sheet still does, unbroken, where the seam is now.
+    const tracking::SurfaceCurve crossing = {
+        {1, {Eigen::Vector3d(0.2, 0.2, 0.6), Eigen::Vector3d(0.5, 0.5, 0)}},
+        {2, {Eigen::Vector3d(0.5, 0, 0.5), Eigen::Vector3d(0.1, 0.8, 0.1)}}};
+    tracking::MapWarnings w;
+    const auto image = map.curves_to_output({crossing}, &w);
+    CHECK(w.total() == 0);
+    REQUIRE(image.size() == 1);
+    CHECK(image[0].size() == 1);
+}
+
+TEST_CASE("surface-map-anchors-merged-sheet-keeps-its-points", "[tracking][surfaces]")
+{
+    // Two triangles on one edge, 0.01 apart at their third corners, which a collapse makes one:
+    // two sheets that lie on each other and merge. The points of the one that goes have no image
+    // by default, though the other is right there; nearest puts them on it. A third triangle
+    // that ends up alone above them goes altogether, with nothing left around the vertex it
+    // collapses into: its points go to the surface under it.
+    using P = Eigen::Vector3d;
+    history::SurfaceHistory h = start_at(
+        {P(0, 0, 0),
+         P(0, 1, 0),
+         P(1, 0.5, 0.01),
+         P(1, 0.5, 0),
+         P(0.2, 0.4, 0.02),
+         P(0.2, 0.6, 0.02),
+         P(0.6, 0.5, 0.02)},
+        {{{0, 2, 1}}, {{0, 3, 1}}, {{4, 6, 5}}});
+    h.edits.push_back({history::EditKind::collapse_edge, {2, 3}, {}, {}});
+    h.edits.push_back({history::EditKind::collapse_edge, {4, 5}, {}, {}});
+    const SurfaceMap plain(h);
+    CHECK(plain.build_warnings().merged_faces == 1);
+    const auto lost = [&plain](const uint64_t f) {
+        const auto q = plain.to_output({{f, Eigen::Vector3d::Constant(1. / 3)}})[0];
+        return q.face == history::kNoVertex;
+    };
+    CHECK(lost(0) != lost(1)); // the one of the two that goes
+    CHECK(lost(2));
+    for (const auto patch :
+         {tracking::CollapsePatch::both_stars, tracking::CollapsePatch::removed_star}) {
+        auto options = nearest_anchors();
+        options.collapse_patch = patch;
+        const SurfaceMap map(h, options);
+        CHECK(map.nearest_steps() == 2);
+        CHECK(largest_offset(map, true) < 0.025);
+        CHECK(largest_offset(map, false) < 0.025);
+    }
+}
+
+TEST_CASE("surface-map-anchors-collapse-to-the-middle-of-a-boundary-edge", "[tracking][surfaces]")
+{
+    // A flat strip whose boundary vertices 1 = (2, 0) and 2 = (6, 0) collapse to the middle of
+    // their edge, as shortest_edge_collapse does. Nothing moves in space, and with nearest no
+    // point does: the survivor slides along the boundary, a step of its own, and patches that are
+    // flat are laid out as they are. One to one, so certified.
+    using P = Eigen::Vector3d;
+    history::SurfaceHistory h = start_at(
+        {P(0, 0, 0), P(2, 0, 0), P(6, 0, 0), P(8, 0, 0), P(8, 3, 0), P(4, 3, 0), P(0, 3, 0)},
+        {{{0, 1, 6}}, {{1, 5, 6}}, {{1, 2, 5}}, {{2, 4, 5}}, {{2, 3, 4}}});
+    h.edits.push_back(
+        {history::EditKind::collapse_edge, {1, 2}, {}, {{2, Eigen::Vector3d(4, 0, 0)}}});
+    for (const auto patch :
+         {tracking::CollapsePatch::both_stars, tracking::CollapsePatch::removed_star}) {
+        auto options = nearest_anchors();
+        options.collapse_patch = patch;
+        const SurfaceMap map(h, options);
+        CHECK(map.output_vertices()[2] == P(4, 0, 0));
+        CHECK(map.nearest_steps() == 0);
+        CHECK(map.build_warnings().total() == 0);
+        CHECK(largest_offset(map, true) < 1e-12);
+        CHECK(largest_offset(map, false) < 1e-12);
+        tracking::MapWarnings warnings;
+        const SurfacePoint p{2, Eigen::Vector3d(0.2, 0.3, 0.5)};
+        const auto back = map.to_input(map.to_output({p}, &warnings), &warnings)[0];
+        CHECK(warnings.total() == 0);
+        CHECK(back.face == p.face);
+        CHECK((back.bary - p.bary).norm() < 1e-12);
+    }
+}
+
+TEST_CASE("surface-map-anchors-remeshing", "[tracking][surfaces]" + release_only)
+{
+    // A closed surface with no curves on it, remeshed: nothing for nearest to do but the few
+    // patches that fold over, so nothing is lost, and the points stay closer to where they were
+    // than a flattening leaves them.
+    const history::SurfaceHistory h = remesh("sphere.obj", 0, 0.6, 2);
+    const SurfaceMap plain(h), map(h, nearest_anchors());
+    CHECK(20 * map.nearest_steps() <= h.edits.size());
+    for (const bool on_input : {true, false}) {
+        CHECK(largest_offset(map, on_input) <= 1.1 * largest_offset(plain, on_input));
+    }
+}

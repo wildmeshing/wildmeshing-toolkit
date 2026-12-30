@@ -551,11 +551,52 @@ void CurveMap::build_local(
         const VertexState sa = state(va, v);
         anchor_moves = ends_chains(sb) && sb.alive && sa.alive && !(sa.p == sb.p);
     }
-    if (nearest && !changed_before.empty() && !changed_after.empty() &&
-        (anchor_moves || welded || folds_any(before, after))) {
+    if (nearest && (anchor_moves || welded || folds_any(before, after))) {
+        // What the changed segments became: the changed ones after, and those left as they were
+        // that one of them merged into -- a weld of two curves that meet at the next vertex makes
+        // two segments between the same two vertices, and the one with the smaller id stays.
+        std::set<uint64_t> became = changed_after;
+        for (const uint64_t f : changed_before) {
+            if (after.count(f)) continue;
+            const Segment c = {
+                {renamed(before.at(f).corners[0]), renamed(before.at(f).corners[1])}};
+            for (const auto& [g, geom] : after) {
+                if (same(geom.corners, c)) became.insert(g);
+            }
+        }
         for (const uint64_t f : changed_before) step.near_before.push_back({f, before.at(f).p});
-        for (const uint64_t g : changed_after) step.near_after.push_back({g, after.at(g).p});
-        ++m_nearest_steps;
+        for (const uint64_t g : became) step.near_after.push_back({g, after.at(g).p});
+        // The last segment of a curve collapsed, and nothing is left of it: to the rest of the
+        // curves, the segments that may hold the nearest point to one of it.
+        if (after.empty() && !step.near_before.empty()) {
+            const Eigen::Vector3d c =
+                (step.near_before.front().second[0] + step.near_before.front().second[1]) / 2;
+            double radius = 0;
+            for (const auto& [f, ends] : step.near_before) {
+                for (const Eigen::Vector3d& x : ends) radius = std::max(radius, (x - c).norm());
+            }
+            const size_t n = r.faces().size();
+            std::vector<double> d(n, std::numeric_limits<double>::infinity());
+            for (uint64_t g = 0; g < n; ++g) {
+                if (!r.face_alive()[g]) continue;
+                const auto [a, b] = geometry(r, g).p;
+                const double l2 = (b - a).squaredNorm();
+                const double t = l2 > 0 ? std::clamp((c - a).dot(b - a) / l2, 0., 1.) : 0.;
+                d[g] = (a + t * (b - a) - c).norm();
+            }
+            const double reach = *std::min_element(d.begin(), d.end()) + 2 * radius;
+            for (uint64_t g = 0; g < n; ++g) {
+                if (r.face_alive()[g] && d[g] <= reach) {
+                    step.near_after.push_back({g, geometry(r, g).p});
+                }
+            }
+        }
+        if (step.near_before.empty() || step.near_after.empty()) {
+            step.near_before.clear();
+            step.near_after.clear();
+        } else {
+            ++m_nearest_steps;
+        }
     }
 
     const auto by_segment = [](const auto& x, const auto& y) { return x.first < y.first; };
