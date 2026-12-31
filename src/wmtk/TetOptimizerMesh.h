@@ -634,12 +634,13 @@ public:
      * @{
      */
     using CoverList = std::vector<utils::InputCover<3>::Piece>;
-    /// Hold the edges of the triangles (V, F), each once per label of its triangles (`F_labels`;
-    /// empty: label 0) and by faces of that label. A part already farther than eps from all of
-    /// those is not held. Returns the lengths {held, not held}.
+    /// Hold the edges of the triangles (V, F), each once per label of its triangles (`F_labels`, as
+    /// many as F or none) and by faces of that label; those of one without a label by any. A part
+    /// already farther than eps from all of those is not held. What an earlier call held is
+    /// dropped. Returns the lengths {held, not held}.
     std::pair<double, double> cover_input(
         const std::vector<Eigen::Vector3d>& V,
-        const std::vector<std::array<size_t, 3>>& F,
+        const std::vector<Eigen::Vector3i>& F,
         const std::vector<LabelIds>& F_labels,
         double eps);
     /// {the length of the input held, how far the worst of it is from the face that holds it, in
@@ -654,7 +655,10 @@ public:
 protected:
     bool m_cover_input = false;
     utils::InputCover<3> m_input_cover;
-    std::vector<LabelId> m_cover_labels; // per input edge, its label
+    std::vector<int> m_cover_labels; // per input edge, its label; -1: any face may hold it
+    /// Whether tracked face `f` is one of input `label` (-1: of any), and can hold it. simwild asks
+    /// the tags too: a face can keep the label of a region it no longer bounds.
+    virtual bool face_holds(const Tuple& f, int label) const;
     double m_cover_length = 0; // what cover_input() held
     /// Per tracked face, what it holds of the input.
     AttributeCollection<CoverList> m_face_cover;

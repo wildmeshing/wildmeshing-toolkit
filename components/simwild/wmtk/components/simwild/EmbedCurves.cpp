@@ -401,6 +401,11 @@ void EmbedCurves::tag_from_winding_number(const std::vector<bool>& is_curve)
         const MatrixXd& V = m_Vs[input_idx];
         const MatrixXi& E = m_Es[input_idx];
 
+        // A curve input encloses nothing by its type, as a surface input in 3D, and its column is
+        // dropped (read_curves()). Skipped, as this takes #faces x #segments: 77 s of the 83 s of
+        // a run on challenging_triwild_196407, 55k segments.
+        if (input_idx < is_curve.size() && is_curve[input_idx]) continue;
+
         VectorXd W;
         utils::winding_number_2d(V, E, C, W, m_num_threads);
 
@@ -409,9 +414,7 @@ void EmbedCurves::tag_from_winding_number(const std::vector<bool>& is_curve)
         if (utils::orient_winding_number(W)) {
             logger().info("Correcting winding number for input {}", input_idx);
         }
-        // A curve input encloses nothing by its type, as a surface input in 3D.
-        const bool curve = input_idx < is_curve.size() && is_curve[input_idx];
-        if (!curve && !utils::any_winding_number_inside(W)) {
+        if (!utils::any_winding_number_inside(W)) {
             logger().warn(
                 "No winding number above 0.5 for input {}: it tags no face. An open polyline "
                 "encloses nothing, so it cannot define a material.",

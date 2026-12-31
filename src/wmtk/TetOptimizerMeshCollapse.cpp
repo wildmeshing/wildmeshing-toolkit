@@ -620,9 +620,16 @@ bool TetOptimizerMesh::collapse_edge_after(const Tuple& loc)
             if (std::find(f.begin(), f.end(), v1_id) != f.end()) {
                 pieces.insert(pieces.end(), held.begin(), held.end());
             } else if (std::find(f.begin(), f.end(), v2_id) != f.end()) {
-                // One a removed tet had: it stays where it is, in another slot perhaps.
-                if (const auto found = try_tuple_from_face(f); found.has_value())
-                    set_face_cover(std::get<1>(found.value()), held);
+                // One a removed tet had: it stays where it is, in another slot perhaps -- or, for
+                // simwild, bounds no region any more.
+                const auto found = try_tuple_from_face(f);
+                CoverList keeps;
+                for (const auto& p : held) {
+                    const bool holds =
+                        found && face_holds(std::get<0>(*found), m_cover_labels[p.segment]);
+                    (holds ? keeps : pieces).push_back(p);
+                }
+                if (found) set_face_cover(std::get<1>(*found), keeps);
             }
         }
         if (!pieces.empty() && !hand_over_cover(tracked_faces_at(v2_id), pieces)) {

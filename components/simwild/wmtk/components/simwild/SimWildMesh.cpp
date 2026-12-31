@@ -300,6 +300,19 @@ void SimWildMesh::update_attributes()
     }
 }
 
+bool SimWildMesh::face_holds(const Tuple& f, const int label) const
+{
+    const LabelIds& labels = m_face_attribute.at(f.fid(*this)).labels();
+    if (label >= 0 && !labels.contains(LabelId(label))) return false;
+    const int n = int(m_face_tag_names.size());
+    if (label < 0 ? has_face_tag(labels) : label < n) return true;
+    const auto opposite = f.switch_tetrahedron(*this);
+    if (!opposite) return false;
+    const CellTag& in = m_tet_attribute.at(f.tid(*this)).tags;
+    const CellTag& out = m_tet_attribute.at(opposite->tid(*this)).tags;
+    return label < 0 ? in != out : in.count(label - n) != out.count(label - n);
+}
+
 std::vector<size_t> SimWildMesh::active_vertices() const
 {
     // SimWild's quality target is per tag. Normalize each cell by its own target before

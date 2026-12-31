@@ -1277,10 +1277,13 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
         mesh_new.m_input_envelopes.set(std::move(input_envelopes));
         // The other side: the input itself, whatever the envelopes are around.
         if (params.two_sided_envelope) {
-            std::vector<LabelIds> tri_labels(per_input ? tris.size() : 0);
-            for (size_t i = 0; i < tri_labels.size(); ++i)
-                tri_labels[i] = LabelIds{LabelId(tri_input[i])};
-            mesh_new.cover_input(verts, tris, tri_labels, tet_eps);
+            std::vector<Eigen::Vector3i> F(tris.size());
+            std::vector<LabelIds> F_labels(per_input ? tris.size() : 0);
+            for (size_t i = 0; i < F.size(); ++i) {
+                F[i] << int(tris[i][0]), int(tris[i][1]), int(tris[i][2]);
+                if (per_input) F_labels[i] = LabelIds{LabelId(tri_input[i])};
+            }
+            mesh_new.cover_input(verts, F, F_labels, tet_eps);
         }
 
         // The insertion's output now lives in mesh_new. These are function locals, so without this
@@ -1481,7 +1484,7 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
                     n);
             }
         }
-        if (params.two_sided_envelope) mesh_new.cover_input(verts, tris, F_sets, tet_eps);
+        if (params.two_sided_envelope) mesh_new.cover_input(verts, env_F, F_sets, tet_eps);
         // With a reference, the feature tubes around its curves rather than the edges received,
         // and, before the optimization holds the mesh to it, what was received must already lie
         // in it: the exact check simwild's remeshing runs.

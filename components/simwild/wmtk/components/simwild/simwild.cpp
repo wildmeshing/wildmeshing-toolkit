@@ -60,6 +60,31 @@ void set_overlays(MeshT& mesh, const InputData& input_data, const nlohmann::json
     if (!names.empty()) logger().info("overlay tags: {}", names);
 }
 
+/// A remeshing's simplification after the insertion, where it runs there (simplification_runs()).
+/// With two_sided_envelope the mesh holds the input near it from here on, within eps_simplify
+/// through the simplification and within eps after it: `V`, `F` and `labels`, what the envelopes
+/// are around at load, by value, as under envelope_reference "simplified" that simplification
+/// replaces them.
+template <typename MeshT, typename Vector, typename Cell>
+void simplify_and_cover(
+    MeshT& mesh,
+    const Parameters& params,
+    const bool simplify_after_insertion,
+    const std::vector<Vector> V,
+    const std::vector<Cell> F,
+    std::vector<LabelIds> labels)
+{
+    if (params.operation != "remeshing") return;
+    if (!params.per_input_envelopes) labels.clear();
+    if (params.simplify && (params.preserve_topology || simplify_after_insertion)) {
+        if (params.two_sided_envelope) mesh.cover_input(V, F, labels, params.eps_simplify);
+        // collapse for getting the right edge length
+        logger().info("Simplify after insertion");
+        mesh.simplify();
+    }
+    if (params.two_sided_envelope) mesh.cover_input(V, F, labels, params.eps);
+}
+
 /// `sizing_mesh`: the `sizing_mesh` option, or none; remeshing alone reads it.
 template <typename MeshT>
 void apply_operation(
@@ -88,6 +113,7 @@ void apply_operation(
         if (sizing_mesh) mesh.set_sizing_mesh(sizing_mesh);
         mesh.set_quality_field(json_params["quality_field"]);
         mesh.mesh_improvement(json_params["max_iterations"]); // <-- tetwild
+        mesh.report_covered_input();
         if constexpr (std::is_same_v<MeshT, SimWildMesh>) {
             // The order-2 guarantee, audited: every edge still carrying the input's order-2 tag
             // lies in its tube (tag_order2_edges()). Edges the operations made order-2 carry no
@@ -317,11 +343,17 @@ namespace {
  *  - Each tagged region keeps its topology: the tags sit on the cells, no collapse changes them,
  *    and the surface is exactly the faces between unlike tags, held by the link condition above.
  * Not measured: the cost, an insertion of the input at full resolution.
+ *
+ * With two_sided_envelope after the insertion too when preserve_topology is off
+ * (InputData::simplify_after_insertion): it has to keep every region, also one thinner than eps.
+ * Before the insertion a region is only the surface around it, which can fold flat or through
+ * itself, and its cells are then tagged by the input as read: on a plate half an eps thick its
+ * tagged region stuck out of the simplified surface, 180 faces outside their envelope.
  */
 bool simplification_runs(const Parameters& params)
 {
     if (!params.simplify) return false;
-    if (!params.preserve_topology) return true; // pre-insertion
+    if (!params.preserve_topology) return true; // pre-insertion, or with two_sided_envelope after
     return params.operation == "remeshing"; // post-insertion
 }
 
@@ -345,7 +377,9 @@ bool simplification_runs(const Parameters& params)
  */
 double envelope_eps_and_check(const Parameters& params, const InputData& input_data)
 {
-    const bool after_insertion = params.preserve_topology && simplification_runs(params);
+    const bool after_insertion =
+        (params.preserve_topology || input_data.simplify_after_insertion) &&
+        simplification_runs(params);
     wmtk::utils::check_envelope_reference(
         params.eps,
         params.eps_simplify,
@@ -665,11 +699,13 @@ void run_3D(
         mesh.record_volume_history();
     }
 
-    if (params.operation == "remeshing" && params.preserve_topology && params.simplify) {
-        // collapse for getting the right edge length
-        logger().info("Simplify after insertion");
-        mesh.simplify();
-    }
+    simplify_and_cover(
+        mesh,
+        params,
+        input_data.simplify_after_insertion,
+        mesh.m_V_envelope,
+        mesh.m_F_envelope,
+        mesh.m_F_envelope_labels.empty() ? mesh.m_F_envelope_face_sets : mesh.m_F_envelope_labels);
 
     // /////////apply operation
     apply_operation(mesh, json_params, sizing_mesh);
@@ -881,10 +917,13 @@ void run_2D(
 
     // As in run_3D: under preserve_topology the curves are simplified here, after the
     // insertion, rather than before it in read_curves.
-    if (params.operation == "remeshing" && params.preserve_topology && params.simplify) {
-        logger().info("Simplify after insertion");
-        mesh.simplify();
-    }
+    simplify_and_cover(
+        mesh,
+        params,
+        input_data.simplify_after_insertion,
+        mesh.m_V_envelope,
+        mesh.m_E_envelope,
+        mesh.m_E_envelope_labels.empty() ? mesh.m_E_envelope_edge_sets : mesh.m_E_envelope_labels);
 
     // /////////apply operation
     apply_operation(mesh, json_params, sizing_mesh);

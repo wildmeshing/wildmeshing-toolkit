@@ -513,11 +513,15 @@ public:
      * them. Registered, and paid for, only once cover_input() ran.
      * @{
      */
-    /// Hold the curves (V, E), each segment of input `E_input` (none: input 0). A part already
-    /// farther than eps from every tracked segment of its input is not held. Returns the lengths
+    /// Hold the curves (V, E), each segment once per label (`E_labels`, as many as E or none) and
+    /// by tracked segments of that label; one without a label by any. A part already farther than
+    /// eps from all of those is not held. What an earlier call held is dropped. Returns the lengths
     /// {held, not held}.
-    std::pair<double, double>
-    cover_input(const MatrixXd& V, const MatrixXi& E, const std::vector<int>* E_input, double eps);
+    std::pair<double, double> cover_input(
+        const std::vector<Vector2d>& V,
+        const std::vector<Vector2i>& E,
+        const std::vector<LabelIds>& E_labels,
+        double eps);
     /// {the length of the input held, how far the worst of it is from the segment that holds it, in
     /// eps}: what the operations keep, measured on the mesh as it is.
     std::pair<double, double> covered_input() const;
@@ -1170,7 +1174,10 @@ public:
     using CoverList = std::vector<utils::InputCover<2>::Piece>;
     bool m_cover_input = false;
     utils::InputCover<2> m_input_cover;
-    std::vector<LabelId> m_cover_labels; // per input segment, its input
+    std::vector<int> m_cover_labels; // per input segment, its label; -1: any segment may hold it
+    /// Whether tracked edge `e` is one of input `label` (-1: of any), and can hold it. simwild asks
+    /// the tags too: an edge can keep the label of a region it no longer bounds.
+    virtual bool edge_holds(const Tuple& e, int label) const;
     double m_cover_length = 0; // what cover_input() held
     /// Per tracked segment, what it holds of the input.
     AttributeCollection<CoverList> m_edge_cover;

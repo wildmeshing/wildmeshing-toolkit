@@ -189,6 +189,12 @@ InputData read_image_msh(const std::string& path, const MeshData* envelope)
     return read_mesh_data(mesh, envelope);
 }
 
+/// two_sided_envelope, which a remeshing alone reads.
+static bool holds_input_near_output(const nlohmann::json& json_params)
+{
+    return json_params["two_sided_envelope"] && json_params["operation"] == "remeshing";
+}
+
 InputData read_mesh(
     const std::vector<std::string>& input_paths,
     const std::string& output_filename,
@@ -292,7 +298,9 @@ InputData read_mesh(
     MatrixXd V_read;
     MatrixXi F_read;
     std::vector<size_t> F_read_input;
-    if (!preserve_topology && simplify) {
+    input_data.simplify_after_insertion =
+        !preserve_topology && simplify && holds_input_near_output(json_params);
+    if (!preserve_topology && simplify && !input_data.simplify_after_insertion) {
         /**
          * Simplify the input surface only if topology preservation is not required, since
          * simplification can change the topology. If topology preservation is required,
@@ -567,7 +575,9 @@ InputData read_curves(
     MatrixXd V_read;
     MatrixXi E_read;
     std::vector<size_t> E_read_input;
-    if (!preserve_topology && simplify) {
+    input_data.simplify_after_insertion =
+        !preserve_topology && simplify && holds_input_near_output(json_params);
+    if (!preserve_topology && simplify && !input_data.simplify_after_insertion) {
         // Same condition the 3D route uses: simplification can change the topology of the
         // input, so it only runs when the caller has said that is acceptable.
         if (envelope_around_input) {

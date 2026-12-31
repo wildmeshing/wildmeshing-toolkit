@@ -82,7 +82,7 @@ struct OptimizerParameters
      * folded onto itself, collapses back along the other part and stays inside. With it every
      * stretch of the input (in 3D, of its triangles' edges) is held by one tracked simplex of its
      * input within eps, and an operation that leaves one held by none is refused
-     * (utils::InputCover, cover_input()). Read by tetwild and triwild.
+     * (utils::InputCover, cover_input()). Read by tetwild, triwild and simwild's remeshing.
      */
     bool two_sided_envelope = false;
     /**

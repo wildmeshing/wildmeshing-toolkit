@@ -213,22 +213,28 @@ void tracked_edges(const TriWildMesh& mesh, MatrixXd& V, MatrixXi& E)
     }
 }
 
+std::vector<Vector2d> points_2d(const MatrixXd& V)
+{
+    std::vector<Vector2d> v(V.rows());
+    for (Eigen::Index i = 0; i < V.rows(); ++i) v[i] = V.row(i).head<2>().transpose();
+    return v;
+}
+
+std::vector<Vector2i> segments_2d(const MatrixXi& E)
+{
+    std::vector<Vector2i> e(E.rows());
+    for (Eigen::Index i = 0; i < E.rows(); ++i) e[i] = E.row(i).transpose();
+    return e;
+}
+
 /**
  * @brief Build a 2D envelope over the segments (V, E). eps is irrelevant here: only
  * nearest_point() is used, and that ignores the thickness.
  */
 std::shared_ptr<Envelope> envelope_over(const MatrixXd& V, const MatrixXi& E)
 {
-    std::vector<Vector2d> v(V.rows());
-    for (int i = 0; i < V.rows(); ++i) {
-        v[i] = V.row(i);
-    }
-    std::vector<Vector2i> e(E.rows());
-    for (int i = 0; i < E.rows(); ++i) {
-        e[i] = E.row(i);
-    }
     auto env = std::make_shared<Envelope>();
-    env->init(v, e, 0);
+    env->init(points_2d(V), segments_2d(E), 0);
     return env;
 }
 
@@ -865,8 +871,13 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             per_input ? &E_env_input : nullptr,
             per_input ? &E_input_set : nullptr,
             per_input_orientation ? &E_input_orientation : nullptr);
-        if (params.two_sided_envelope)
-            mesh.cover_input(V_in, E_in, per_input ? &E_in_input : nullptr, envelope_eps);
+        // The other side: the input itself, whatever the envelopes are around.
+        if (params.two_sided_envelope) {
+            std::vector<LabelIds> E_labels;
+            for (size_t i = 0; per_input && i < E_in_input.size(); ++i)
+                E_labels.push_back(LabelIds{LabelId(E_in_input[i])});
+            mesh.cover_input(points_2d(V_in), segments_2d(E_in), E_labels, envelope_eps);
+        }
         if (record_history) {
             input_history = history::curves_from_input(
                 read,
@@ -1011,7 +1022,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             edge_tags.size() > 1 ? &E_env_input : nullptr,
             &in.E_sets,
             SurfaceTagAttributes::per_input_orientation ? &in.E_input_orientation : nullptr);
-        if (params.two_sided_envelope) mesh.cover_input(V_in, E_env, &E_env_input, envelope_eps);
+        if (params.two_sided_envelope)
+            mesh.cover_input(points_2d(V_in), segments_2d(E_in), E_in_sets, envelope_eps);
         // The wall, as tetwild's: the boundary edges, untracked, each on a line of the box, which
         // init_mesh() flagged as it flags every edge on one -- the mesh fills its box, as the
         // arrangement's padded box does (require_box_boundary() says why).
