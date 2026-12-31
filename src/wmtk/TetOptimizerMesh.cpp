@@ -2549,7 +2549,7 @@ std::pair<double, double> TetOptimizerMesh::cover_input(
         size = std::max(4 * size / double(S.size()), eps);
         Envelope tracked(false);
         tracked.init(P, S, eps);
-        std::vector<int64_t> near;
+        std::vector<int64_t> nearby;
         std::vector<utils::InputCover<3>::Holder> at;
         std::vector<std::pair<size_t, utils::InputCover<3>::Piece>> out;
         const Eigen::Vector3d reach = Eigen::Vector3d::Constant(1.0001 * eps);
@@ -2564,17 +2564,17 @@ std::pair<double, double> TetOptimizerMesh::cover_input(
                 tracked.primitives_in_box(
                     Eigen::Vector3d(p.cwiseMin(q) - reach),
                     Eigen::Vector3d(p.cwiseMax(q) + reach),
-                    near);
+                    nearby);
                 at.clear();
-                for (const int64_t s : near) at.push_back({{P[S[s][0]], P[S[s][1]], P[S[s][2]]}});
+                for (const int64_t s : nearby) at.push_back({{P[S[s][0]], P[S[s][1]], P[S[s][2]]}});
                 const auto own_input = [&](const uint32_t, const size_t j) {
-                    return m_face_attribute[fids[near[j]]].labels().contains(m_cover_labels[i]);
+                    return m_face_attribute[fids[nearby[j]]].labels().contains(m_cover_labels[i]);
                 };
                 CoverList part{{i, t0, t1}};
                 const double lost = m_input_cover.hand_over(part, at, own_input, out, false);
                 held += (t1 - t0 - lost) * l;
                 not_held += lost * l;
-                for (const auto& [j, piece] : out) m_face_cover[fids[near[j]]].push_back(piece);
+                for (const auto& [j, piece] : out) m_face_cover[fids[nearby[j]]].push_back(piece);
             }
         }
     }

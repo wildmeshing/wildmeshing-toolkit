@@ -899,7 +899,7 @@ std::pair<double, double> TriOptimizerMesh::cover_input(
     if (!S.empty()) {
         Envelope tracked(false);
         tracked.init(P, S, eps);
-        std::vector<int64_t> near;
+        std::vector<int64_t> nearby;
         std::vector<utils::InputCover<2>::Holder> at;
         std::vector<std::pair<size_t, utils::InputCover<2>::Piece>> out;
         const Vector2d reach = Vector2d::Constant(1.0001 * eps);
@@ -908,18 +908,18 @@ std::pair<double, double> TriOptimizerMesh::cover_input(
             tracked.primitives_in_box(
                 Vector2d(a.cwiseMin(b) - reach),
                 Vector2d(a.cwiseMax(b) + reach),
-                near);
+                nearby);
             at.clear();
-            for (const int64_t s : near) at.push_back({{P[S[s][0]], P[S[s][1]]}});
+            for (const int64_t s : nearby) at.push_back({{P[S[s][0]], P[S[s][1]]}});
             const auto own_input = [&](const uint32_t, const size_t k) {
-                return m_edge_attribute[eids[near[k]]].labels().contains(m_cover_labels[i]);
+                return m_edge_attribute[eids[nearby[k]]].labels().contains(m_cover_labels[i]);
             };
             CoverList whole{{i, 0, 1}};
             const double lost = m_input_cover.hand_over(whole, at, own_input, out, false);
             const double l = (b - a).norm();
             held += (1 - lost) * l;
             not_held += lost * l;
-            for (const auto& [k, p] : out) m_edge_cover[eids[near[k]]].push_back(p);
+            for (const auto& [k, p] : out) m_edge_cover[eids[nearby[k]]].push_back(p);
         }
     }
     logger().info(
