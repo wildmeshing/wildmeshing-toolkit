@@ -157,7 +157,29 @@ default `envelope_reference`: lower both together.
 The distance is what [`DEBUG_hausdorff`](../reference/tetwild.md#DEBUG_hausdorff) measures and the
 report stores as `hausdorff`: the largest distance from a point of the output's surface to the
 input, sampled. It stays below \(\varepsilon\) in every run. The other direction, `coverage`, is
-not bounded: the simplification may remove a feature thinner than \(\varepsilon\).
+not bounded unless `two_sided_envelope` is on: the simplification may remove a feature thinner than
+\(\varepsilon\).
+
+### Surfaces that come back: `two_sided_envelope`
+
+Where the input comes back within \(\varepsilon\) of itself, a part of it can recede along the
+other: the crease of a sheet folded onto itself, or one of two sheets that share a border. Every
+face left is still near the input, so the envelope does not see it.
+[`two_sided_envelope`](../reference/tetwild.md#two_sided_envelope) (default false) also keeps the
+input near the output: an operation is refused if it would leave a stretch of an input triangle's
+edge farther than \(\varepsilon\) from every output face of its input
+([how](../concepts/robust-geometry.md#the-input-near-the-output-two_sided_envelope)). The length of
+the input's edges farther than 1.05 \(\varepsilon\) from the output:
+
+| input | false (default) | true |
+|---|---|---|
+| a sheet folded back on itself, 0.3 \(\varepsilon\) apart | 28% | 0 |
+| two sheets with one border, half an \(\varepsilon\) apart | 5% to 10% | 0 |
+| Thingi10K 104509 | 0.64% | 0 |
+
+On seven ordinary models the number of tets changes by -1% to +13%, and the time stays about the
+same on all but one (14 to 21 s). The guarantee is along the triangles' edges; nothing is asked of
+their inside.
 
 ### The edge length: `length_rel`
 

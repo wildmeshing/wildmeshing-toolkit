@@ -135,3 +135,23 @@ remeshed, report = wm.simwild(
 )
 print(report["#t"], "tets after remeshing:", regions(remeshed["mesh"]))
 # --8<-- [end:envelope]
+
+# --8<-- [start:two_sided]
+# A square, and on its top side a strip a quarter of an eps thick, each a region.
+def outline(x0, y0, x1, y1):
+    return np.array([[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]], float)
+
+
+eps = 0.002 * 10 * 2**0.5
+closed = {"edge": {"connectivity": np.array([[0, 1], [1, 2], [2, 3], [3, 0]])}}
+layers = {"body": {"V": outline(0, 0, 10, 10), "cells": closed},
+          "coating": {"V": outline(1, 10, 9, 10 + eps / 4), "cells": closed}}
+for two_sided in [False, True]:
+    outputs, report = wm.simwild(
+        {"input": ["body", "coating"], "input_names": ["body", "coating"],
+         "preserve_topology": False, "two_sided_envelope": two_sided}, layers)
+    tags = outputs["mesh"]["cells"]["triangle"]["attributes"]["tags"]
+    count = dict(zip(tags["labels"], np.asarray(tags["values"]).sum(axis=0)))
+    print(f"two_sided_envelope {two_sided}: {count.get('coating', 0)} triangles in the coating, "
+          f"{report['#t']} in all, max energy {report['max_energy']:.1f}")
+# --8<-- [end:two_sided]

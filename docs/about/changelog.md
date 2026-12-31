@@ -24,7 +24,11 @@ and, in progress, prismatic meshes and C1 simplification.
 ([#932](https://github.com/wildmeshing/wildmeshing-toolkit/pull/932),
 [#1075](https://github.com/wildmeshing/wildmeshing-toolkit/pull/1075)); geogram and TBB are no
 longer dependencies ([#951](https://github.com/wildmeshing/wildmeshing-toolkit/pull/951)); the
-envelope is one class, exact by default ([#1104](https://github.com/wildmeshing/wildmeshing-toolkit/pull/1104)).
+envelope is one class, exact by default ([#1104](https://github.com/wildmeshing/wildmeshing-toolkit/pull/1104));
+in tetwild, triwild and simwild it can also hold the input near the output, so that thin regions and
+strokes that come back on themselves are kept
+([`two_sided_envelope`](../concepts/robust-geometry.md#the-input-near-the-output-two_sided_envelope),
+[#1275](https://github.com/wildmeshing/wildmeshing-toolkit/pull/1275)).
 
 **TetWild and TriWild.** Feature curves and points; surface swaps
 ([#979](https://github.com/wildmeshing/wildmeshing-toolkit/pull/979)); vertex placement by a
