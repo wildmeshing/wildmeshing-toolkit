@@ -55,8 +55,9 @@ std::array<int, DIM> side_of(const MatrixXi& cells, const Eigen::Index c, const 
     return s;
 }
 
+/// keep_tags_in_envelopes() in DIM dimensions.
 template <int DIM>
-size_t keep_tags_in_envelopes(
+size_t keep_tags(
     MatrixSi& tags,
     const MatrixXd& V,
     const MatrixXi& cells,
@@ -188,8 +189,12 @@ size_t keep_tags_in_envelopes(
     for (const InputRows* rows : {&inserted, &reference}) {
         if (rows->input.size() != size_t(rows->F.rows())) return 0;
     }
-    const auto keep = V.cols() == 2 ? keep_tags_in_envelopes<2> : keep_tags_in_envelopes<3>;
-    return keep(tags, V, cells, inserted, reference, eps, exact, per_input, open, num_threads);
+    if (V.cols() == 2) {
+        return keep_tags<
+            2>(tags, V, cells, inserted, reference, eps, exact, per_input, open, num_threads);
+    }
+    return keep_tags<
+        3>(tags, V, cells, inserted, reference, eps, exact, per_input, open, num_threads);
 }
 
 } // namespace wmtk::components::simwild
