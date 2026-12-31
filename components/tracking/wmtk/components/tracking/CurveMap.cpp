@@ -117,6 +117,7 @@ CurveMap::CurveMap(const history::CurveHistory& h, const CurveMapOptions& option
     m_in_alive = r.face_alive();
     for (const auto& f : h.features) m_features.push_back({{f[0], f[0]}});
     const bool flatten = options.smoothing == Smoothing::flatten;
+    const bool nearest = options.anchors == CurveAnchors::nearest;
 
     for (size_t i = 0; i < h.edits.size(); ++i) {
         const Edit& e = h.edits[i];
@@ -145,7 +146,7 @@ CurveMap::CurveMap(const history::CurveHistory& h, const CurveMapOptions& option
         case EditKind::relabel: build_renumbering(r, e, step); break;
         case EditKind::embed: build_embed(r, e, step); break;
         case EditKind::replace_faces: build_replace(r, e, step); break;
-        default: build_local(r, e, step, flatten); break;
+        default: build_local(r, e, step, flatten, nearest); break;
         }
 
         std::map<std::array<double, 3>, uint64_t> vertex_at;
@@ -188,7 +189,12 @@ CurveMap::CurveMap(const history::CurveHistory& h, const CurveMapOptions& option
     for (const auto& f : r.features()) m_out_features.push_back(f[0]);
 }
 
-void CurveMap::build_local(CurveReplay& r, const Edit& e, Step& step, const bool flatten)
+void CurveMap::build_local(
+    CurveReplay& r,
+    const Edit& e,
+    Step& step,
+    const bool flatten,
+    const bool nearest)
 {
     // A move of low parts alone (history::VertexMove::lo; a rounding sweep): by less than a unit
     // in the last place of the doubles. Every point keeps its segment and coordinates.
@@ -517,6 +523,82 @@ void CurveMap::build_local(CurveReplay& r, const Edit& e, Step& step, const bool
     }
     if (unpaired || welded) ++m_build_warnings.topology;
 
+    // CurveAnchors::nearest: by nearest point where an anchor moves along the curves, a weld
+    // puts two places on them into one, or a chain folds back (Step::near_before).
+    const auto folds_any = [&](const std::map<uint64_t, Geometry>& gb,
+                               const std::map<uint64_t, Geometry>& ga) {
+        for (size_t q = 0; q < 2 * step.chains.size(); ++q) {
+            const Chain& c = q % 2 ? step.chains[q / 2].second : step.chains[q / 2].first;
+            const auto& geom = q % 2 ? ga : gb;
+            for (size_t k = 1; k < c.segments.size(); ++k) {
+                const auto dir = [&](const size_t x) {
+                    const auto it = geom.find(c.segments[x]);
+                    if (it == geom.end()) return Eigen::Vector3d(Eigen::Vector3d::Zero());
+                    const Eigen::Vector3d d = it->second.p[1] - it->second.p[0];
+                    return c.forward[x] ? d : Eigen::Vector3d(-d);
+                };
+                const Eigen::Vector3d u = dir(k - 1), v = dir(k);
+                const double n = u.norm() * v.norm();
+                if (n > 0 && u.dot(v) < -0.5 * n) return true;
+            }
+        }
+        return false;
+    };
+    // A junction, an end or a feature point that moves (not only one a collapse removes).
+    bool anchor_moves = moves_anchor;
+    for (const auto& [v, sb] : vb) {
+        if (anchor_moves) break;
+        const VertexState sa = state(va, v);
+        anchor_moves = ends_chains(sb) && sb.alive && sa.alive && !(sa.p == sb.p);
+    }
+    if (nearest && (anchor_moves || welded || folds_any(before, after))) {
+        // What the changed segments became: the changed ones after, and those left as they were
+        // that one of them merged into -- a weld of two curves that meet at the next vertex makes
+        // two segments between the same two vertices, and the one with the smaller id stays.
+        std::set<uint64_t> became = changed_after;
+        for (const uint64_t f : changed_before) {
+            if (after.count(f)) continue;
+            const Segment c = {
+                {renamed(before.at(f).corners[0]), renamed(before.at(f).corners[1])}};
+            for (const auto& [g, geom] : after) {
+                if (same(geom.corners, c)) became.insert(g);
+            }
+        }
+        for (const uint64_t f : changed_before) step.near_before.push_back({f, before.at(f).p});
+        for (const uint64_t g : became) step.near_after.push_back({g, after.at(g).p});
+        // The last segment of a curve collapsed, and nothing is left of it: to the rest of the
+        // curves, the segments that may hold the nearest point to one of it.
+        if (after.empty() && !step.near_before.empty()) {
+            const Eigen::Vector3d c =
+                (step.near_before.front().second[0] + step.near_before.front().second[1]) / 2;
+            double radius = 0;
+            for (const auto& [f, ends] : step.near_before) {
+                for (const Eigen::Vector3d& x : ends) radius = std::max(radius, (x - c).norm());
+            }
+            const size_t n = r.faces().size();
+            std::vector<double> d(n, std::numeric_limits<double>::infinity());
+            for (uint64_t g = 0; g < n; ++g) {
+                if (!r.face_alive()[g]) continue;
+                const auto [a, b] = geometry(r, g).p;
+                const double l2 = (b - a).squaredNorm();
+                const double t = l2 > 0 ? std::clamp((c - a).dot(b - a) / l2, 0., 1.) : 0.;
+                d[g] = (a + t * (b - a) - c).norm();
+            }
+            const double reach = *std::min_element(d.begin(), d.end()) + 2 * radius;
+            for (uint64_t g = 0; g < n; ++g) {
+                if (r.face_alive()[g] && d[g] <= reach) {
+                    step.near_after.push_back({g, geometry(r, g).p});
+                }
+            }
+        }
+        if (step.near_before.empty() || step.near_after.empty()) {
+            step.near_before.clear();
+            step.near_after.clear();
+        } else {
+            ++m_nearest_steps;
+        }
+    }
+
     const auto by_segment = [](const auto& x, const auto& y) { return x.first < y.first; };
     std::sort(step.before_at.begin(), step.before_at.end(), by_segment);
     std::sort(step.after_at.begin(), step.after_at.end(), by_segment);
@@ -690,6 +772,44 @@ void CurveMap::build_replace(CurveReplay& r, const Edit& e, Step& step)
     m_build_warnings.replaced += n_removed + n_added;
 }
 
+namespace {
+/// The nearest point to x of the segments `to` (Step::near_before).
+CurvePoint nearest_on(
+    const std::vector<std::pair<uint64_t, std::array<Eigen::Vector3d, 2>>>& to,
+    const Eigen::Vector3d& x)
+{
+    double best = std::numeric_limits<double>::infinity();
+    CurvePoint p{to.front().first, Eigen::Vector2d(1, 0), Eigen::Vector2d::Zero()};
+    for (const auto& [g, c] : to) {
+        const Eigen::Vector3d d = c[1] - c[0];
+        const double l2 = d.squaredNorm();
+        const double t = l2 > 0 ? std::clamp((x - c[0]).dot(d) / l2, 0., 1.) : 0.;
+        const double dist = (c[0] + d * t - x).squaredNorm();
+        if (dist < best) {
+            best = dist;
+            p = {g, Eigen::Vector2d(1 - t, t), Eigen::Vector2d::Zero()};
+        }
+    }
+    return p;
+}
+
+/// Maps p by nearest point if the step does (Step::near_before); false if it does not take p.
+template <typename List>
+bool by_nearest(const List& from, const List& to, CurvePoint& p)
+{
+    if (from.empty() || to.empty()) return false;
+    const auto it =
+        std::lower_bound(from.begin(), from.end(), p.segment, [](const auto& e, uint64_t k) {
+            return e.first < k;
+        });
+    if (it == from.end() || it->first != p.segment) return false;
+    const auto& c = it->second;
+    const double t = p.bary[1] + p.lo[1];
+    p = nearest_on(to, c[0] + (c[1] - c[0]) * t);
+    return true;
+}
+} // namespace
+
 CurvePoint CurveMap::along(
     const Chain& from,
     const size_t i,
@@ -783,6 +903,7 @@ bool CurveMap::forward(const Step& s, CurvePoint& p)
         return true;
     }
     default: {
+        if (by_nearest(s.near_before, s.near_after, p)) return true;
         if (const Place* at = find_in(s.before_at, p.segment)) {
             const auto& [b, a] = s.chains[at->first];
             p = along(b, at->second, p.bary, p.lo, a);
@@ -839,6 +960,7 @@ bool CurveMap::backward(const Step& s, CurvePoint& p)
         return true;
     }
     default: {
+        if (by_nearest(s.near_after, s.near_before, p)) return true;
         if (const Place* at = find_in(s.after_at, p.segment)) {
             const auto& [b, a] = s.chains[at->first];
             p = along(a, at->second, p.bary, p.lo, b);
