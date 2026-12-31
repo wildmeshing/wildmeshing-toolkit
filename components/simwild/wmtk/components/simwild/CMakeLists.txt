@@ -15,6 +15,9 @@ set(SRC_FILES
 	EmbedCurves.hpp
 	EmbedCurves.cpp
 
+	EnvelopeTags.hpp
+	EnvelopeTags.cpp
+
 	Parameters.h
 
 	QualityStats.hpp

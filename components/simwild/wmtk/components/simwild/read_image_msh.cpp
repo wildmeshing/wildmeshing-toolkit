@@ -8,12 +8,41 @@
 #include <wmtk/Types.hpp>
 #include <wmtk/components/simwild/EmbedCurves.hpp>
 #include <wmtk/components/simwild/EmbedSurface.hpp>
+#include <wmtk/components/simwild/EnvelopeTags.hpp>
 #include <wmtk/io/mesh_io.hpp>
 #include <wmtk/io/tagged_mesh_data.hpp>
 #include <wmtk/utils/Logger.hpp>
 #include <wmtk/utils/predicates.hpp>
 
 namespace wmtk::components::simwild {
+
+/// The winding-number tags of the arrangement of inputs simplified before the insertion, kept in
+/// the envelopes the optimizer will use (keep_tags_in_envelopes()).
+static void keep_tags_in_envelopes(
+    MatrixSi& tags,
+    const MatrixXd& V,
+    const MatrixXi& cells,
+    const InputRows& simplified,
+    const InputRows& reference,
+    const std::vector<bool>& open,
+    const nlohmann::json& json_params,
+    const double diag)
+{
+    // As Parameters::init() derives it.
+    double eps = json_params["eps"];
+    if (eps <= 0) eps = double(json_params["eps_rel"]) * diag;
+    keep_tags_in_envelopes(
+        tags,
+        V,
+        cells,
+        simplified,
+        reference,
+        eps,
+        !json_params["use_sample_envelope"],
+        json_params["per_input_envelopes"],
+        open,
+        json_params["num_threads"]);
+}
 
 Matrix3d get_input_transform_2d(const nlohmann::json& json_params, const size_t input_index)
 {
@@ -368,7 +397,22 @@ InputData read_mesh(
         input_data.input_history = image_mesh.input_history();
         input_data.facet_sources = std::move(image_mesh.facet_sources());
     }
-    const auto& T_tags = image_mesh.T_tags();
+    MatrixSi T_tags = image_mesh.T_tags();
+    if (input_data.simplified_before_insertion && tag_from_winding_number) {
+        std::vector<bool> is_surface = is_volume;
+        is_surface.flip();
+        keep_tags_in_envelopes(
+            T_tags,
+            input_data.V_input,
+            input_data.T_input,
+            {image_mesh.V_surface(), image_mesh.F_surface(), image_mesh.F_input()},
+            {input_data.V_envelope,
+             input_data.F_envelope,
+             envelope_is_read ? F_read_input : image_mesh.F_input()},
+            is_surface,
+            json_params,
+            input_data.diag);
+    }
     // An input's name, or tag_<i> without one; with face_labels, label k's: label_names[k - 1],
     // or label_<k> without one.
     auto name = [&](size_t i) {
@@ -622,13 +666,24 @@ InputData read_curves(
         input_data.V_input_r = curves.V_emb_r();
     }
     input_data.T_input = curves.F_emb();
+    MatrixSi F_tags = curves.F_tags();
+    if (input_data.simplified_before_insertion && tag_from_winding_number) {
+        keep_tags_in_envelopes(
+            F_tags,
+            input_data.V_input,
+            input_data.T_input,
+            {curves.V_curves(), curves.E_curves(), curves.E_input()},
+            {input_data.V_envelope, input_data.F_envelope, E_input},
+            is_curve,
+            json_params,
+            input_data.diag);
+    }
     if (!has_curve) {
-        input_data.T_input_tag = curves.F_tags();
+        input_data.T_input_tag = F_tags;
     } else {
         // A region input keeps its column of triangle tags; a curve input's column (its winding
         // number means nothing for an open curve) is dropped, and the constrained edges it tiles
         // get its name as an edge tag instead.
-        const MatrixSi& F_tags = curves.F_tags();
         input_data.T_input_tag.resize(F_tags.rows(), input_data.tag_names.size());
         for (int k = 0; k < F_tags.outerSize(); ++k)
             for (MatrixSi::InnerIterator it(F_tags, k); it; ++it)
