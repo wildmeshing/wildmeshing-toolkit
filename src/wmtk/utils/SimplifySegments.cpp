@@ -1,5 +1,6 @@
 #include "SimplifySegments.hpp"
 
+#include <wmtk/utils/InputCover.hpp>
 #include <wmtk/utils/Logger.hpp>
 
 #include <algorithm>
@@ -31,7 +32,8 @@ size_t simplify_segments(
     std::vector<int>* surviving_edges,
     std::vector<history::Edit>* collapses,
     std::vector<int>* surviving_vertices,
-    const std::vector<std::shared_ptr<Envelope>>* segment_envelopes)
+    const std::vector<std::shared_ptr<Envelope>>* segment_envelopes,
+    const double cover_eps)
 {
     const int nv = static_cast<int>(V.rows());
     const int ne = static_cast<int>(E.rows());
@@ -81,6 +83,22 @@ size_t simplify_segments(
     std::vector<char> frozen(nv, 0);
     for (int v = 0; v < nv; ++v) {
         frozen[v] = is_frozen(v);
+    }
+
+    // The input each segment holds.
+    const bool cover = cover_eps > 0;
+    InputCover<2> input;
+    std::vector<std::vector<InputCover<2>::Piece>> covers;
+    std::vector<InputCover<2>::Piece> pieces;
+    std::vector<int> candidates;
+    std::vector<InputCover<2>::Holder> candidates_at;
+    std::vector<std::pair<size_t, InputCover<2>::Piece>> handed, stay;
+    if (cover) {
+        std::vector<InputCover<2>::Segment> segments(ne);
+        for (int e = 0; e < ne; ++e) segments[e] = {{pos[E(e, 0)], pos[E(e, 1)]}};
+        input = InputCover<2>(std::move(segments), cover_eps);
+        covers.resize(ne);
+        for (int e = 0; e < ne; ++e) covers[e].push_back({uint32_t(e), 0, 1});
     }
 
     std::vector<char> edge_alive(ne, 1);
@@ -204,6 +222,45 @@ size_t simplify_segments(
         }
         if (!ok) {
             continue;
+        }
+
+        if (cover) {
+            // What the segments that move or go hold, to those there are at `keep` after it: each
+            // keeps what it still holds, and the rest goes to any of its own input's.
+            candidates.clear();
+            candidates_at.clear();
+            pieces = covers[e];
+            stay.clear();
+            for (const int f : touched) {
+                const bool goes = std::find(doomed.begin(), doomed.end(), f) != doomed.end();
+                const InputCover<2>::Holder s = {
+                    {position_after(seg[f][0]), position_after(seg[f][1])}};
+                for (const InputCover<2>::Piece& p : covers[f]) {
+                    if (!goes && input.holds(s, p))
+                        stay.emplace_back(candidates.size(), p);
+                    else
+                        pieces.push_back(p);
+                }
+                if (goes) continue;
+                candidates.push_back(f);
+                candidates_at.push_back(s);
+            }
+            if (m == pos[keep]) {
+                for (const int f : v2e[keep]) {
+                    if (f == e || !edge_alive[f]) continue;
+                    candidates.push_back(f);
+                    candidates_at.push_back({{pos[seg[f][0]], pos[seg[f][1]]}});
+                }
+            }
+            const auto own_input = [&](const uint32_t s, const size_t k) {
+                return !segment_envelopes ||
+                       (*segment_envelopes)[candidates[k]] == (*segment_envelopes)[s];
+            };
+            if (input.hand_over(pieces, candidates_at, own_input, handed) > 0) continue;
+            covers[e].clear();
+            for (const int f : touched) covers[f].clear();
+            for (const auto& [k, p] : stay) covers[candidates[k]].push_back(p);
+            for (const auto& [k, p] : handed) covers[candidates[k]].push_back(p);
         }
 
         // Apply.

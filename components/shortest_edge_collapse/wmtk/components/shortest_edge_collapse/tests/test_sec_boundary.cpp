@@ -265,3 +265,43 @@ TEST_CASE(
     }
     CHECK(inner >= 3);
 }
+
+// A sheet folded onto itself, half an eps apart: its crease recedes along the fold, every triangle
+// inside the envelope. With a cover_eps it stays.
+TEST_CASE("sec-holds-the-crease-of-a-folded-sheet", "[shortest_edge_collapse]")
+{
+    const double eps = 0.02;
+    const int n = 21, m = 11;
+    std::vector<Eigen::Vector3d> v;
+    std::vector<std::array<size_t, 3>> f;
+    for (int i = 0; i < 2 * n - 1; ++i) {
+        const double x = (i < n ? i : 2 * n - 2 - i) / double(n - 1);
+        for (int j = 0; j < m; ++j) v.emplace_back(x, j / double(m - 1), i < n ? 0 : 0.5 * eps);
+    }
+    for (int i = 0; i + 1 < 2 * n - 1; ++i) {
+        for (int j = 0; j + 1 < m; ++j) {
+            const size_t a = i * m + j, b = a + m;
+            f.push_back({{a, b, b + 1}});
+            f.push_back({{a, b + 1, a + 1}});
+        }
+    }
+    // How far the middle of the crease is from what is left.
+    const auto crease_off = [&](const double cover_eps) {
+        ShortestEdgeCollapse mesh(v, 0, true);
+        mesh.set_use_link_condition(false);
+        mesh.create_mesh(v.size(), f, {}, eps, eps, {}, true, cover_eps);
+        mesh.collapse_shortest(0);
+        double d = std::numeric_limits<double>::max();
+        const Eigen::Vector3d p(1, 0.5, 0);
+        for (const auto& t : mesh.get_faces()) {
+            const auto vs = mesh.oriented_tri_vertices(t);
+            wmtk::utils::InputCover<3>::Holder s;
+            for (int k = 0; k < 3; ++k) s[k] = mesh.vertex_attrs[vs[k].vid(mesh)].pos;
+            d = std::min(d, wmtk::utils::InputCover<3>::distance2(p, s));
+        }
+        CHECK(mesh.get_faces().size() < f.size() / 4);
+        return std::sqrt(d);
+    };
+    CHECK(crease_off(0) > 3 * eps); // what it is for
+    CHECK(crease_off(eps) < 1.01 * eps);
+}

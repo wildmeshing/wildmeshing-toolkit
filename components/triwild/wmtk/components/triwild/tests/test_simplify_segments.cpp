@@ -402,3 +402,35 @@ TEST_CASE("simplify-segments-reports-what-survives", "[triwild_operation][simpli
         }
     }
 }
+
+// A stroke out to x = 8 and back to x = 3, half an eps apart: the envelope lets the tip collapse
+// back along the other half, every segment inside. With a cover_eps it stays.
+TEST_CASE("simplify-segments-holds-a-stroke-out-and-back", "[simplify_segments]")
+{
+    const double eps = 0.05;
+    std::vector<Vector2d> pts;
+    for (int i = 0; i <= 60; ++i) pts.emplace_back(2 + 0.1 * i, 0);
+    for (int i = 0; i <= 50; ++i) pts.emplace_back(8 - 0.1 * i, 0.5 * eps);
+    const auto [V_in, E_in] = open_chain(pts);
+    const auto farthest = [&](const double cover_eps) {
+        MatrixXd V = V_in;
+        MatrixXi E = E_in;
+        utils::simplify_segments(
+            V,
+            E,
+            make_envelope(V_in, E_in, eps),
+            false,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            cover_eps);
+        check_well_formed(V, E);
+        CHECK(E.rows() < 10);
+        double d = 0;
+        for (const Vector2d& p : pts) d = std::max(d, distance_to(V, E, p));
+        return d;
+    };
+    CHECK(farthest(0) > 10 * eps); // what it is for
+    CHECK(farthest(eps) < 1.01 * eps);
+}

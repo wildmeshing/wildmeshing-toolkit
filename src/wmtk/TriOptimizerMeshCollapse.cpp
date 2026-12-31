@@ -379,6 +379,29 @@ bool TriOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
         }
     }
 
+    if (m_cover_input) {
+        cache.cover.clear();
+        cache.cover_ends.clear();
+        const auto take = [&](const size_t eid) {
+            const CoverList& pieces = m_edge_cover.at(eid);
+            cache.cover.insert(cache.cover.end(), pieces.begin(), pieces.end());
+        };
+        if (VA[v1_id].m_is_on_surface) {
+            const simplex::SimplexCollection surf =
+                get_surface_edges_for_vertex(v1_id); // named: edges() is a reference
+            for (const simplex::Edge& e : surf.edges()) {
+                const auto& vs = e.vertices();
+                take(std::get<1>(tuple_from_edge(vs)));
+                const size_t x = vs[0] == v1_id ? vs[1] : vs[0];
+                if (x != v2_id) cache.cover_ends.push_back(x);
+            }
+        }
+        for (const auto& [_, vids] : cache.changed_edges) {
+            take(std::get<1>(tuple_from_edge({{v2_id, vids[1]}})));
+            cache.cover_ends.push_back(vids[1]);
+        }
+    }
+
     // Last, so a candidate rejected above never pays for the ball walk.
     if (m_coarsen_mode) {
         const size_t seeds[2] = {v1_id, v2_id};
@@ -447,6 +470,12 @@ bool TriOptimizerMesh::collapse_edge_after(const Tuple& loc)
     }
 
     collapse_after_vertex(v1_id, v2_id);
+
+    if (m_cover_input) {
+        for (const size_t x : cache.cover_ends)
+            set_edge_cover(std::get<1>(tuple_from_edge({{v2_id, x}})), {});
+        if (!hand_over_cover(v2_id, cache.cover)) return false;
+    }
 
     if (!m_coarsen_mode) {
         return true;

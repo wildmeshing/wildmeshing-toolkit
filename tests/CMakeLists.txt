@@ -35,6 +35,7 @@ set(TEST_SOURCES
     test_slot_allocation.cpp
     test_screening.cpp
     test_history.cpp
+    test_input_cover.cpp
     test_tracked_curves.cpp
     test_ball_refinement.cpp
     test_simplicial_embedding.cpp

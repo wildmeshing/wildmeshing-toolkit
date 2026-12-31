@@ -156,6 +156,7 @@ bool TetOptimizerMesh::swap_edge_before(const Tuple& t)
     cache.max_energy = max_energy;
 
     face_attribute_tracker(*this, incident_tets, m_face_attribute, cache.changed_faces);
+    if (m_cover_input) cache_covers(incident_tets, cache.changed_covers);
     if (m_track_feature_edges) {
         feature_edges_cache(incident_tets, cache.changed_edges);
     }
@@ -489,6 +490,14 @@ bool TetOptimizerMesh::swap_edge_after(const Tuple& t)
         cnt_surface_swap++;
         cnt_surface_swap_32++;
     }
+    if (m_cover_input) {
+        const std::array<size_t, 4> flip{{cache.sf_a, cache.sf_b, cache.sf_c, cache.sf_d}};
+        if (!restore_covers(
+                new_tids,
+                cache.changed_covers,
+                cache.is_surface_flip ? &flip : nullptr))
+            return swap_reject(SwapReject::after_envelope);
+    }
 
     cnt_swap++;
 
@@ -581,6 +590,7 @@ bool TetOptimizerMesh::swap_face_before(const Tuple& t)
     }
 
     face_attribute_tracker(*this, twotets, m_face_attribute, cache.changed_faces);
+    if (m_cover_input) cache_covers(twotets, cache.changed_covers);
     if (m_track_feature_edges) {
         feature_edges_cache(twotets, cache.changed_edges);
     }
@@ -608,6 +618,7 @@ bool TetOptimizerMesh::swap_face_after(const Tuple& t)
     if (m_track_feature_edges) {
         feature_edges_restore_region(incident_tets, swap_cache.local().changed_edges);
     }
+    if (m_cover_input) restore_covers(new_tids, swap_cache.local().changed_covers, nullptr);
 
 
     cnt_swap++;
@@ -738,6 +749,7 @@ bool TetOptimizerMesh::swap_edge_44_before(const Tuple& t)
     cache.max_energy = max_energy;
 
     face_attribute_tracker(*this, incident_tets, m_face_attribute, cache.changed_faces);
+    if (m_cover_input) cache_covers(incident_tets, cache.changed_covers);
     if (m_track_feature_edges) {
         feature_edges_cache(incident_tets, cache.changed_edges);
     }
@@ -815,6 +827,14 @@ bool TetOptimizerMesh::swap_edge_44_after(const Tuple& t)
         cnt_surface_swap++;
         cnt_surface_swap_44++;
     }
+    if (m_cover_input) {
+        const std::array<size_t, 4> flip{{cache.sf_a, cache.sf_b, cache.sf_c, cache.sf_d}};
+        if (!restore_covers(
+                new_tids,
+                cache.changed_covers,
+                cache.is_surface_flip ? &flip : nullptr))
+            return swap_reject(SwapReject::after_envelope);
+    }
 
     cnt_swap++;
     swap_stage(SwapStage::accepted);
@@ -891,6 +911,7 @@ bool TetOptimizerMesh::swap_edge_56_before(const Tuple& t)
     cache.max_energy = max_energy;
 
     face_attribute_tracker(*this, incident_tets, m_face_attribute, cache.changed_faces);
+    if (m_cover_input) cache_covers(incident_tets, cache.changed_covers);
     if (m_track_feature_edges) {
         feature_edges_cache(incident_tets, cache.changed_edges);
     }
@@ -967,6 +988,11 @@ bool TetOptimizerMesh::swap_edge_56_after(const Tuple& t)
         m_face_attribute[fid2].m_is_surface_fs = true;
         cnt_surface_swap++;
         cnt_surface_swap_56++;
+    }
+    if (m_cover_input) {
+        const std::array<size_t, 4> flip{{cache.sf_a, cache.sf_b, cache.sf_c, cache.sf_d}};
+        if (!restore_covers(tids, cache.changed_covers, cache.is_surface_flip ? &flip : nullptr))
+            return swap_reject(SwapReject::after_envelope);
     }
 
     cnt_swap++;

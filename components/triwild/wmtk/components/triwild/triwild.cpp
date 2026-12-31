@@ -654,7 +654,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
                 &surviving,
                 record_history ? &collapses : nullptr,
                 record_history ? &surviving_vertices : nullptr,
-                &segment_envelopes);
+                &segment_envelopes,
+                params.two_sided_envelope ? simplify_eps : 0);
             E_simp_input.resize(surviving.size());
             for (size_t i = 0; i < surviving.size(); ++i) {
                 E_simp_input[i] = E_in_input[surviving[i]];
@@ -864,6 +865,8 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             per_input ? &E_env_input : nullptr,
             per_input ? &E_input_set : nullptr,
             per_input_orientation ? &E_input_orientation : nullptr);
+        if (params.two_sided_envelope)
+            mesh.cover_input(V_in, E_in, per_input ? &E_in_input : nullptr, envelope_eps);
         if (record_history) {
             input_history = history::curves_from_input(
                 read,
@@ -1008,6 +1011,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
             edge_tags.size() > 1 ? &E_env_input : nullptr,
             &in.E_sets,
             SurfaceTagAttributes::per_input_orientation ? &in.E_input_orientation : nullptr);
+        if (params.two_sided_envelope) mesh.cover_input(V_in, E_env, &E_env_input, envelope_eps);
         // The wall, as tetwild's: the boundary edges, untracked, each on a line of the box, which
         // init_mesh() flagged as it flags every edge on one -- the mesh fills its box, as the
         // arrangement's padded box does (require_box_boundary() says why).
@@ -1046,6 +1050,7 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
     /////////mesh improvement
     mesh.mesh_improvement(max_its);
     mesh.consolidate_mesh();
+    mesh.report_covered_input();
 
     bool all_rounded = true;
     for (const auto& v : mesh.get_vertices()) {

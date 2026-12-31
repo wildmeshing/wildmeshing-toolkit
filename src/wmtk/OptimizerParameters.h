@@ -76,6 +76,16 @@ struct OptimizerParameters
      */
     bool per_input_envelopes = true;
     /**
+     * two_sided_envelope (default false): hold the input near the output too. The envelopes hold
+     * the output near the input, and nothing then notices input that is lost where it comes back
+     * within eps of itself: the tip of a stroke that runs out and back, or the crease of a sheet
+     * folded onto itself, collapses back along the other part and stays inside. With it every
+     * stretch of the input (in 3D, of its triangles' edges) is held by one tracked simplex of its
+     * input within eps, and an operation that leaves one held by none is refused
+     * (utils::InputCover, cover_input()). Read by tetwild and triwild.
+     */
+    bool two_sided_envelope = false;
+    /**
      * zero_width_envelope (default false): hold the input's tracked surfaces, curves and points
      * exactly, at width zero, instead of within eps (Envelope::zero_width). A surface vertex
      * moves or collapses only within the input surface, a curve vertex only along the input

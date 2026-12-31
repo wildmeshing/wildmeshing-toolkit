@@ -436,6 +436,7 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
 
     params.preserve_topology = json_params["preserve_topology"];
     params.per_input_envelopes = json_params["per_input_envelopes"];
+    params.two_sided_envelope = json_params["two_sided_envelope"];
     // preserve_topology holds the input simplification to the link condition as well, so the
     // surface handed to the arrangement has the input's topology.
     const bool simplify_use_link_condition = params.preserve_topology;
@@ -829,7 +830,8 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
             simplify_eps,
             simplify_boundary_eps,
             tri_input,
-            params.per_input_envelopes);
+            params.per_input_envelopes,
+            params.two_sided_envelope ? simplify_eps : 0);
         assert(surf_mesh.check_mesh_connectivity_validity());
 
         if (simplify) {
@@ -1273,6 +1275,13 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
             &features,
             per_input_orientation ? &facet_input_orientation : nullptr);
         mesh_new.m_input_envelopes.set(std::move(input_envelopes));
+        // The other side: the input itself, whatever the envelopes are around.
+        if (params.two_sided_envelope) {
+            std::vector<LabelIds> tri_labels(per_input ? tris.size() : 0);
+            for (size_t i = 0; i < tri_labels.size(); ++i)
+                tri_labels[i] = LabelIds{LabelId(tri_input[i])};
+            mesh_new.cover_input(verts, tris, tri_labels, tet_eps);
+        }
 
         // The insertion's output now lives in mesh_new. These are function locals, so without this
         // they -- the rational coordinates above all -- would be held through the optimization,
@@ -1472,6 +1481,7 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
                     n);
             }
         }
+        if (params.two_sided_envelope) mesh_new.cover_input(verts, tris, F_sets, tet_eps);
         // With a reference, the feature tubes around its curves rather than the edges received,
         // and, before the optimization holds the mesh to it, what was received must already lie
         // in it: the exact check simwild's remeshing runs.
@@ -1625,6 +1635,7 @@ static TetWildMesh::ExportStruct run(nlohmann::json json_params, io::ComponentIO
     } else {
         logger().info("order-2 edges outside their tube: 0");
     }
+    mesh_new.report_covered_input();
     log_orientation_check("after optimization");
     t_optimize = phase_timer.getElapsedTime(); // optimization done
     phase_timer.start(); // finalize (winding/flood/filter) begins

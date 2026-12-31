@@ -71,6 +71,8 @@ namespace wmtk::utils {
  *                   ShortestEdgeCollapse holds each face to its own input's: the optimizer
  *                   after holds each segment to its own input, so one the simplification lets
  *                   drift onto another input starts there outside.
+ * @param cover_eps  positive: refuse a collapse that leaves a part of the input farther than this
+ *                   from the curves (InputCover), so that no input is lost. 0: not asked.
  * @return the number of vertices removed
  */
 size_t simplify_segments(
@@ -81,7 +83,8 @@ size_t simplify_segments(
     std::vector<int>* surviving_edges = nullptr,
     std::vector<history::Edit>* collapses = nullptr,
     std::vector<int>* surviving_vertices = nullptr,
-    const std::vector<std::shared_ptr<Envelope>>* segment_envelopes = nullptr);
+    const std::vector<std::shared_ptr<Envelope>>* segment_envelopes = nullptr,
+    double cover_eps = 0);
 
 /**
  * @brief Per row of E, its own input's envelope -- around that input's rows of (V, E) alone, at

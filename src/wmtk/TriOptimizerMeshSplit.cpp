@@ -159,6 +159,8 @@ bool TriOptimizerMesh::split_edge_before(const Tuple& loc0)
     cache.v2_id = loc0.switch_vertex(*this).vid(*this);
 
     cache.old_e_attrs = m_edge_attribute[loc0.eid(*this)];
+    cache.changed_covers.clear();
+    if (m_cover_input) cache.cover = m_edge_cover.at(loc0.eid(*this));
 
     const simplex::Edge edge(cache.v1_id, cache.v2_id);
 
@@ -208,6 +210,7 @@ bool TriOptimizerMesh::split_edge_before(const Tuple& loc0)
             }
             auto [_, eid] = tuple_from_edge(e.vertices());
             cache.changed_edges[e] = m_edge_attribute[eid];
+            if (m_cover_input) cache.changed_covers.emplace_back(e, m_edge_cover.at(eid));
         }
     }
 
@@ -423,6 +426,16 @@ bool TriOptimizerMesh::split_edge_after(const Tuple& loc)
     for (const auto& [e, e_attr] : cache.changed_edges) {
         auto [_, eid] = tuple_from_edge(e.vertices());
         m_edge_attribute[eid] = e_attr;
+    }
+    if (m_cover_input) {
+        for (const auto& [e, pieces] : cache.changed_covers)
+            set_edge_cover(std::get<1>(tuple_from_edge(e.vertices())), pieces);
+        for (const auto& [vid, _] : cache.faces)
+            set_edge_cover(std::get<1>(tuple_from_edge({{v_id, vid}})), {});
+        for (const size_t v : {v1_id, v2_id})
+            set_edge_cover(std::get<1>(tuple_from_edge({{v_id, v}})), {});
+        // The halves are the edge, up to the rounding of the midpoint: never refused.
+        if (cache.old_e_attrs.m_is_surface_fs) hand_over_cover(v_id, cache.cover, nullptr, false);
     }
 
     // A split midpoint stands for no input feature: the endpoints keep theirs, and the new

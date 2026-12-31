@@ -442,6 +442,8 @@ bool TetOptimizerMesh::collapse_edge_before(const Tuple& loc) // input is an edg
         }
     }
 
+    if (m_cover_input) cache_covers(n1_locs, cache.changed_covers);
+
     // Last, so a candidate rejected above never pays for the ball walk.
     if (m_coarsen_mode) {
         const size_t seeds[2] = {v1_id, v2_id};
@@ -601,6 +603,32 @@ bool TetOptimizerMesh::collapse_edge_after(const Tuple& loc)
     // Now that the vertex flag OR (above) and the face tags (the loop above) are the
     // post-collapse truth, decide whether the survivor keeps its open-boundary flag.
     collapse_after_vertex(v1_id, v2_id);
+
+    // The other side of the envelope: what v1's faces held of the input goes to the faces v2 has
+    // now (cover_input()).
+    if (m_cover_input) {
+        for (const size_t tid : cache.changed_tids) {
+            for (int j = 0; j < 4; ++j) {
+                const Tuple f = tuple_from_face(tid, j);
+                const auto vids = get_face_vids(f);
+                if (std::find(vids.begin(), vids.end(), v2_id) != vids.end())
+                    set_face_cover(f.fid(*this), {});
+            }
+        }
+        CoverList pieces;
+        for (const auto& [f, held] : cache.changed_covers) {
+            if (std::find(f.begin(), f.end(), v1_id) != f.end()) {
+                pieces.insert(pieces.end(), held.begin(), held.end());
+            } else if (std::find(f.begin(), f.end(), v2_id) != f.end()) {
+                // One a removed tet had: it stays where it is, in another slot perhaps.
+                if (const auto found = try_tuple_from_face(f); found.has_value())
+                    set_face_cover(std::get<1>(found.value()), held);
+            }
+        }
+        if (!pieces.empty() && !hand_over_cover(tracked_faces_at(v2_id), pieces)) {
+            return collapse_reject(CollapseReject::after_envelope);
+        }
+    }
 
     if (!m_coarsen_mode) {
         return true;
@@ -766,9 +794,16 @@ bool TetOptimizerMesh::smooth_vertex_reversible(const size_t vid, CoarsenScratch
     const bool check_extrusion =
         m_params.check_extrusion_directions && m_vertex_attribute.at(vid).m_is_on_surface;
     std::vector<size_t> around, infeasible;
+    std::vector<std::pair<size_t, CoverList>> covers; // what an accepted move hands around
     if (check_extrusion) {
         around = face_corners(tracked_faces_around({vid}, false));
         infeasible = extrusion_infeasible_among(around);
+        if (m_cover_input) {
+            for (const auto& f : tracked_faces_at(vid)) {
+                const size_t fid = std::get<1>(tuple_from_face(f));
+                covers.emplace_back(fid, m_face_cover.at(fid));
+            }
+        }
     }
 
     if (smooth_before(t) && smooth_after(t)) {
@@ -777,6 +812,7 @@ bool TetOptimizerMesh::smooth_vertex_reversible(const size_t vid, CoarsenScratch
     }
 
     m_vertex_attribute[vid] = scr.saved_vertex;
+    for (const auto& [fid, held] : covers) set_face_cover(fid, held);
     for (const auto& [tid, quality] : scr.saved_qualities) {
         set_cell_quality(tid, quality);
     }
