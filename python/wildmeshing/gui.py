@@ -12,7 +12,8 @@ window takes what a headless run ran from the cache -- printing each stage's log
 starts (run_headless); the exit status is 0 once every stage succeeded. --no-sim, with
 --headless only, leaves out the simulation stages (polyfem_sim) and the stages that read them.
 
-The "pipeline" window lists the inputs first, a table: name (editable; every reference follows a
+The "specification" window has two titled sections: "Meshes", the inputs, and "Intent
+specification", the stages. The inputs are a table: name (editable; every reference follows a
 rename), file path ("..." for the system's file dialog; a 2D polyline .txt is read as its
 curves), "move", "overlay", "x"; its last row adds one, and "+ box", "+ circle" (2D curves) and
 "+ cube" (a surface) write a unit primitive next to the pipeline file and add it, an overlay by
@@ -179,7 +180,7 @@ root.withdraw()
 root.attributes("-topmost", True)
 print(tkinter.filedialog.askopenfilename(parent=root, title="mesh file", initialdir=sys.argv[1]))
 """
-RIGHT = 520  # the right column's width at start: "pipeline" and "view"
+RIGHT = 520  # the right column's width at start: "specification" and "view"
 
 
 def _new(rules, pointer):
@@ -709,7 +710,7 @@ class Gui:
         # The inputs "+ box", "+ circle", "+ cube" added this session: overlays by default, in a
         # simwild stage chained onto the inputs (_chained) or reading them when added
         self.primitives = set()
-        self.column = RIGHT  # the right column's width, as the pipeline window is dragged
+        self.column = RIGHT  # the right column's width, as the specification window is dragged
         self.viewer = self.ps = self.psim = None  # set by run_window()
 
     def spec(self, component):
@@ -2498,10 +2499,21 @@ class Gui:
                 self.error = text
                 sys.stderr.write(text)
 
+    def _section(self, text):
+        """A section's title in a window, a rule after it to the right edge."""
+        psim = self.psim
+        psim.Spacing()
+        psim.PushStyleVar(psim.ImGuiStyleVar_SeparatorTextPadding, (0.0, 4.0))
+        psim.PushStyleVar(psim.ImGuiStyleVar_SeparatorTextBorderSize, 2.0)
+        psim.PushStyleColor(psim.ImGuiCol_Separator, (1.0, 1.0, 1.0, 0.5))
+        psim.SeparatorText(text)
+        psim.PopStyleColor()
+        psim.PopStyleVar(2)
+
     def _panel(self):
         """What the run finished, then the windows. polyscope's own on the left,
-        folded at start; on the right "pipeline" and "view" (the stages' panel) below it, which
-        takes the height the pipeline leaves; "log" along the bottom between the two columns,
+        folded at start; on the right "specification" and "view" (the stages' panel) below it, which
+        takes the height the specification leaves; "log" along the bottom between the two columns,
         folded at start and unrolling upwards."""
         psim = self.psim
         self.poll()
@@ -2510,13 +2522,13 @@ class Gui:
         _viewer.polyscope_panels(self.ps, psim)
         width, height = psim.GetIO().DisplaySize
         left = 2 * MARGIN + LEFT * self.ps.get_ui_scale()
-        # The right column keeps to the right edge at the width the pipeline window is dragged
-        # to (by its left edge), from RIGHT at start.
+        # The right column keeps to the right edge at the width the specification window is
+        # dragged to (by its left edge), from RIGHT at start.
         psim.SetNextWindowPos((width - self.column - MARGIN, MARGIN), psim.ImGuiCond_Always)
         psim.SetNextWindowSize((self.column, 0.6 * height), psim.ImGuiCond_Once)
         psim.SetNextWindowSizeConstraints((300, 60), (max(width - left - MARGIN, 300),
                                                       height - 2 * MARGIN))
-        psim.Begin("pipeline", True, psim.ImGuiWindowFlags_HorizontalScrollbar)
+        psim.Begin("specification", True, psim.ImGuiWindowFlags_HorizontalScrollbar)
         _, self.path = psim.InputText("pipeline file", self.path)
         if psim.Button("save"):
             self.asking = self.conflict(self.path)
@@ -2540,7 +2552,7 @@ class Gui:
             psim.TextUnformatted(f"running {running[0]}" if running else "running")
         if self.message:
             psim.TextWrapped(self.message)
-        psim.Separator()
+        self._section("Meshes")
         psim.BeginDisabled(busy)
         if psim.BeginTable("inputs", 5):
             psim.TableSetupColumn("input name", psim.ImGuiTableColumnFlags_WidthFixed, 90)
@@ -2563,19 +2575,19 @@ class Gui:
             psim.SameLine()
         psim.NewLine()
         psim.EndDisabled()
-        psim.Separator()
+        self._section("Intent specification")
         for i, stage in enumerate(list(self.pipeline.stages)):
             self._stage(i, stage)  # editing off while busy, browsing on
         psim.Separator()
         psim.BeginDisabled(busy)
         self._add()
         psim.EndDisabled()
-        pipeline_height = psim.GetWindowHeight()  # its title bar only, when folded
+        specification_height = psim.GetWindowHeight()  # its title bar only, when folded
         self.column = psim.GetWindowWidth()
         psim.End()
 
         right = width - self.column - MARGIN
-        top = 2 * MARGIN + pipeline_height
+        top = 2 * MARGIN + specification_height
         psim.SetNextWindowPos((right, top), psim.ImGuiCond_Always)
         psim.SetNextWindowSize((self.column, max(height - top - MARGIN, 60)),
                                psim.ImGuiCond_Always)

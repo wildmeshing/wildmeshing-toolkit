@@ -1,10 +1,10 @@
 """Laplacian smoothing: one surface (2D: curve) smoothed, the rest of the tracked structure held.
 
-The surface terms on their own (surface_terms, one_ring, gradient_operator): on a regular polygon
+The surface terms on their own (surface_terms, cut_sheets, gradient_operator): on a regular polygon
 the fitting, bilaplacian and Laplacian energies are exact and do not depend on the units; a plane
-with its two outer layers pinned costs the bilaplacian nothing, and is where the Laplacian is
-stationary with its boundary pinned; the per-element gradients give the cotangent Laplacian
-exactly, negative weights included. In process (a wildmeshing built with WMTK_WITH_POLYFEM), the
+costs the bilaplacian nothing, up to its boundary, which holds the surface's tangent there, each
+sheet's its own; a plane is where the Laplacian is stationary with its boundary pinned; the
+per-element gradients give the cotangent Laplacian exactly, negative weights included. In process (a wildmeshing built with WMTK_WITH_POLYFEM), the
 solve in both smoothing modes: PolyFEM starts from AMIPS (by cell volume, either use_rest_pose)
 plus the surface terms, a staircase interface gets straighter with every cell valid, which
 vertices stay and which move, the selection's checks, the options' checks, the report."""
@@ -14,11 +14,13 @@ from itertools import permutations
 import numpy as np
 import pytest
 import scipy.sparse as sp
+from scipy.sparse.linalg import spsolve
 
 import wildmeshing as wm
 from wildmeshing.polyfem_ops.constraints import get_stiffness_matrix
-from wildmeshing.polyfem_ops.laplacian_smoothing import (_validated, gradient_operator, one_ring,
-                                                       problem, smooth, surface_terms)
+from wildmeshing.polyfem_ops.laplacian_smoothing import (_validated, cut_sheets,
+                                                       gradient_operator, problem, smooth,
+                                                       surface_terms)
 from wildmeshing.polyfem_ops.surface_selection import select_surface
 
 from conftest import needs_in_process
@@ -95,23 +97,79 @@ def _planar_patch(k=7):
     return X, faces, inner
 
 
-def test_a_plane_costs_nothing_and_the_ring_reaches_the_boundary():
-    # The cotangent Laplacian of a planar patch's coordinates is 0 at every interior vertex, so
-    # with the boundary held and its one-ring pinned the plane is where the surface terms are 0.
-    # The one-ring's rows reach the held boundary: position and tangent.
-    k = 7
-    X, faces, inner = _planar_patch(k)
-    boundary = ~inner
-    ring = one_ring(faces, boundary)
-    assert ring.sum() == 4 * k - 8 and (inner & ~ring).sum() == (k - 3) ** 2
-    free = np.flatnonzero(inner)
-    fitting, bilaplacian, _ = surface_terms(X, faces, np.flatnonzero(inner & ~ring), free, 2.0,
-                                            1.0)
+def test_a_plane_costs_nothing_up_to_its_boundary():
+    # C x + N is 0 at every vertex of a planar patch, the boundary's and its corners' included,
+    # and of a straight curve, its ends included: the plane is where the surface terms are 0.
+    X, faces, inner = _planar_patch()
+    every, zero = np.arange(len(X)), np.zeros_like(X)
+    fitting, bilaplacian, _ = surface_terms(X, faces, np.flatnonzero(inner), every, 2.0, 1.0)
     np.testing.assert_allclose(bilaplacian["b"], 0, atol=1e-12)
-    zero = np.zeros_like(X)
     assert _energy(fitting, zero) == 0 and _energy(bilaplacian, zero) < 1e-24
-    ring_rows = np.flatnonzero(ring[free])
-    assert abs(_matrix(bilaplacian)[ring_rows][:, np.flatnonzero(boundary)]).sum() > 0
+    line = np.array([[0.0, 0.0], [1.0, 0.5], [3.0, 1.5], [4.0, 2.0]])
+    _, bilaplacian, _ = surface_terms(line, np.array([[0, 1], [2, 1], [2, 3]]), [1, 2],
+                                      np.arange(4), 2.0, 1.0)
+    np.testing.assert_allclose(bilaplacian["b"], 0, atol=1e-12)
+
+
+def _cap(n, height):
+    """A shallow cap over the unit disk, z = height (1 - r^2), of n rings around its top (vertex
+    0): (X, faces, the number of vertices off its boundary, which come first)."""
+    X, faces, start = [(0.0, 0.0)], [], [0] + [1 + 3 * k * (k - 1) for k in range(1, n + 1)]
+    for k in range(1, n + 1):
+        a = 2 * np.pi * np.arange(6 * k) / (6 * k)
+        X += (np.stack([np.cos(a), np.sin(a)], axis=1) * k / n).tolist()
+        size = max(6 * (k - 1), 1)
+        for i in range(6 * k):
+            j, after = i * (k - 1) // k, (i + 1) * (k - 1) // k
+            p, q = start[k] + i, start[k] + (i + 1) % (6 * k)
+            faces.append((start[k - 1] + j % size, p, q))
+            if after != j:
+                faces.append((start[k - 1] + j % size, q, start[k - 1] + after % size))
+    X = np.array(X)
+    z = height * (1 - (X ** 2).sum(axis=1))
+    return np.concatenate([X, z[:, None]], axis=1), np.array(faces, dtype=np.int64), start[n]
+
+
+def test_the_bilaplacian_keeps_the_tangent_at_the_boundary():
+    # A shallow cap, its boundary's position pinned, the bilaplacian alone (z = 1 - r^2 is where
+    # it is least for the position and slope it has at r = 1). With the boundary's rows the cap
+    # keeps its height, the better the finer; without them nothing asks for a slope, and it falls
+    # flat onto the plane of its boundary.
+    def top(n, boundary_rows):
+        X, faces, free = _cap(n, 0.03)
+        rows = np.arange(len(X) if boundary_rows else free)
+        _, term, _ = surface_terms(X, faces, np.arange(free), rows, 1.0, 1.0)
+        A = _matrix(term)[:, :free]
+        return 1 + spsolve((A.T @ A).tocsc(), A.T @ term["b"][:, 2])[0] / 0.03
+    assert 0 < 1 - top(20, True) < 0.6 * (1 - top(10, True)) < 0.06
+    assert abs(top(10, False)) < 1e-6
+
+
+def test_each_sheet_keeps_its_own_tangent():
+    # Three half-planes meeting along a line, and two squares touching at a corner: a row per
+    # sheet at the shared vertices, each 0 where its own sheet is flat, though the sheets'
+    # tangents there differ.
+    V = np.array([(0, 0, 0), (0, 1, 0), (0, 2, 0), (1, 0, 0), (1, 1, 0), (1, 2, 0),
+                  (-1, 0, 1), (-1, 1, 1), (-1, 2, 1), (0, 0, -1), (0, 1, -1), (0, 2, -1)], float)
+    faces = np.array([f for o in (3, 6, 9) for i in (0, 1)
+                      for f in ((i, i + 1, o + i), (i + 1, o + i + 1, o + i))])
+    cut, vertex = cut_sheets(faces)
+    copies = np.bincount(vertex, minlength=len(V))
+    assert copies[:3].tolist() == [3, 3, 3] and (copies[3:] == 1).all()
+    np.testing.assert_array_equal(vertex[cut], faces)
+    _, bilaplacian, _ = surface_terms(V, faces, np.arange(3, 12), np.arange(12), 2.0, 1.0)
+    assert bilaplacian["A_triplets/shape"].tolist() == [3 * 3 + 9, 12]
+    np.testing.assert_allclose(bilaplacian["b"], 0, atol=1e-12)
+    # one with the rows of a vertex left out, as a freed one's
+    _, fewer, _ = surface_terms(V, faces, np.arange(3, 12), np.arange(1, 12), 2.0, 1.0)
+    assert fewer["A_triplets/shape"].tolist() == [2 * 3 + 9, 12]
+
+    touching = np.array([(0, 1, 2), (0, 2, 3), (0, 4, 5), (0, 5, 6)])
+    V = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (-1, 0, 0), (-1, 0, 1), (0, 0, 1)],
+                 float)
+    assert np.bincount(cut_sheets(touching)[1]).tolist() == [2, 1, 1, 1, 1, 1, 1]
+    _, bilaplacian, _ = surface_terms(V, touching, [], np.arange(7), 2.0, 1.0)
+    np.testing.assert_allclose(bilaplacian["b"], 0, atol=1e-12)
 
 
 def test_the_laplacian_term_of_a_regular_polygon_is_exact():
@@ -311,9 +369,9 @@ def test_smoothing_reduces_interface_roughness(jagged2d, tmp_path):
 def test_the_solve_is_amips_plus_the_fitting_and_bilaplacian_terms():
     """What PolyFEM gets: AMIPS against the regular cell, one material per distinct cell weight
     w_A V_T / V (every cell here has area 0.5, so one material), or against the rest cell, one
-    material w_A / (V scale^d); the fitting term on the free vertices but the held ends' one-ring,
-    the bilaplacian's rows on every free vertex, its columns on every vertex of the surface; every
-    vertex held off the mesh boundary and the one-ring pinned."""
+    material w_A / (V scale^d); the fitting term on the free vertices, the bilaplacian's rows and
+    columns on every vertex of the surface, its held ends included; every vertex held off the mesh
+    boundary pinned, and no other."""
     mesh = grid_2d(14, 8, bar)
     pr = problem(_validated({"input": "m", "selection": "left & right", "t": 1.0}), mesh)
     j, res, surface, info = pr["sim_json"], pr["resources"], pr["surface"], pr["info"]
@@ -323,18 +381,15 @@ def test_the_solve_is_amips_plus_the_fitting_and_bilaplacian_terms():
     assert j["constraints"] == {"soft": [{"data": "fitting.hdf5", "weight": 1.0},
                                          {"data": "bilaplacian.hdf5", "weight": 1.0}],
                                 "hard": ["fixed_vertices.hdf5"]}
-    edges = {tuple(sorted(e)) for e in surface["simplices"].tolist()}
-    held = set(surface["vertices"].tolist()) - set(surface["free"].tolist())
-    ring = {v for e in edges for v in e if set(e) & held} - held
-    assert set(pr["fitted"].tolist()) == set(surface["free"].tolist()) - ring
-    assert pr["rows"].tolist() == surface["free"].tolist()
-    assert set(res["fixed_vertices.hdf5/local2global"].tolist()) == set(
-        surface["frozen"].tolist()) | ring
-    assert info["fitted"] == len(pr["fitted"]) and info["ring"] == len(ring) == 2
+    assert pr["fitted"].tolist() == surface["free"].tolist()
+    assert pr["rows"].tolist() == surface["vertices"].tolist()
+    assert len(surface["vertices"]) == len(surface["free"]) + 2
+    assert res["fixed_vertices.hdf5/local2global"].tolist() == surface["frozen"].tolist()
+    assert info["fitted"] == info["free"] == len(surface["free"])
+    assert info["pinned"] == len(surface["frozen"]) and "ring" not in info
     np.testing.assert_array_equal(res["fitting.hdf5/local2global"], pr["fitted"])
     np.testing.assert_array_equal(res["bilaplacian.hdf5/local2global"], surface["vertices"])
-    assert res["bilaplacian.hdf5/A_triplets/shape"].tolist() == [len(surface["free"]),
-                                                                 len(surface["vertices"])]
+    assert res["bilaplacian.hdf5/A_triplets/shape"].tolist() == [len(surface["vertices"])] * 2
     rest = problem(_validated({"input": "m", "selection": "left & right", "t": 1.0,
                                "use_rest_pose": True}), mesh)
     assert rest["sim_json"]["materials"] == [
@@ -366,6 +421,9 @@ def test_the_surface_moves_and_everything_held_stays():
     d = moved(mesh, out)
     assert d[surface["frozen"]].max() == 0 and d[surface["outer"]].max() == 0
     assert d[surface["free"]].max() > 1e-3
+    held = np.isin(surface["simplices"], ends)
+    ring = surface["simplices"][held.any(axis=1)][~held[held.any(axis=1)]]
+    assert len(ring) == 2 and d[ring].min() > 0  # the ends' neighbours move too
     assert report["selected"] == len(surface["simplices"]) and report["free"] == len(surface["free"])
     assert report["frozen"] == len(surface["frozen"])
     assert report["stop_reason"] != "unknown" and report["iterations"] > 0
@@ -499,9 +557,9 @@ def test_codimension_2_smooths_the_boundary_of_an_open_surface_and_holds_the_res
 
 
 @needs_in_process
-def test_codimension_2_picks_a_curve_on_no_face_too_short_to_smooth():
-    """The curve where a, b and c meet: three edges, its two free vertices the one-ring of its
-    held ends, which is pinned too: nothing is left to move."""
+def test_codimension_2_picks_a_curve_on_no_face():
+    """The curve where a, b and c meet: three edges, its two free vertices move in either
+    mode, its held ends stay."""
     mesh = grid_3d(4, 4, 4, stepped_junction)
     with pytest.warns(UserWarning, match="3 edges and 0 vertices"):
         with pytest.raises(ValueError, match="codimension_2 smooths those"):
@@ -512,11 +570,11 @@ def test_codimension_2_picks_a_curve_on_no_face_too_short_to_smooth():
     assert at_points(mesh, [(2, 2, 1), (2, 3, 3)]) <= set(surface["frozen"].tolist())  # its ends
     options = {"input": "m", "selection": "a & b & c", "smooth_dimension": "codimension_2",
                "t": 1.0}
-    with pytest.raises(ValueError, match="nothing to smooth: the 2 free vertices"):
-        smooth(options, {"m": mesh})
-    # laplacian_c0 pins its ends only: its two free vertices move
-    _, report = smooth(dict(options, smoothing_mode="laplacian_c0"), {"m": mesh})
-    assert (report["ring"], report["fitted"], report["pinned"]) == (0, 2, len(surface["frozen"]))
+    for mode in ("bilaplacian_c1", "laplacian_c0"):
+        out, report = smooth(dict(options, smoothing_mode=mode), {"m": mesh})
+        assert (report["fitted"], report["pinned"]) == (2, len(surface["frozen"]))
+        d = moved(mesh, out)
+        assert d[surface["free"]].min() > 0 and d[surface["frozen"]].max() == 0
 
 
 def test_codimension_2_refuses_a_closed_surface_with_no_curve():
@@ -569,7 +627,7 @@ def test_laplacian_c0_pins_only_the_held_vertices():
                                 "hard": ["fixed_vertices.hdf5"]}
     assert set(res["fixed_vertices.hdf5/local2global"].tolist()) == set(surface["frozen"].tolist())
     assert pr["fitted"].tolist() == surface["free"].tolist() and pr["rows"] is None
-    assert info["ring"] == 0 and info["fitted"] == len(surface["free"])
+    assert info["fitted"] == len(surface["free"])
     assert res["laplacian.hdf5/A_triplets/shape"].tolist() == [len(surface["simplices"]),
                                                                len(surface["vertices"])]
     edges = {tuple(sorted(e)) for e in surface["simplices"].tolist()}
@@ -586,7 +644,7 @@ def test_laplacian_c0_pins_only_the_held_vertices():
 def test_freed_vertices_are_neither_pinned_nor_fitted_and_move():
     """free_selection "left & right" frees the seam's two ends (on the bar's edges, held by the
     selection): they are not pinned and have no fitting term and no bilaplacian row of their own;
-    their one-ring is pinned; they move."""
+    they move."""
     mesh = grid_2d(14, 8, bar)
     surface = select_surface(mesh, "left & right", free_selection="left & right")
     ends = sorted(set(surface["vertices"].tolist()) - set(surface["free"].tolist()))
@@ -597,7 +655,7 @@ def test_freed_vertices_are_neither_pinned_nor_fitted_and_move():
     assert not set(ends) & set(pr["resources"]["fixed_vertices.hdf5/local2global"].tolist())
     assert not set(ends) & set(pr["fitted"].tolist())
     assert not set(ends) & set(pr["rows"].tolist())
-    assert pr["info"]["ring"] == 2
+    assert pr["fitted"].tolist() == pr["rows"].tolist() == surface["free"].tolist()
     out, report = smooth(options, {"m": mesh})
     d = moved(mesh, out)
     assert d[ends].max() > 1e-3

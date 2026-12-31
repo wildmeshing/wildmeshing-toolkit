@@ -4,7 +4,8 @@ a low-pass filter of the surface S's positions x (mesh units), smoothing_mode sa
 
   bilaplacian_c1 (the default)
     E(x) = sum_T w_T AMIPS_T(x)
-           + 1 / (|S| t) [ 1/2 sum_{i in F} m_i |x_i - X_i|^2 + t^2 / 2 sum_{i in R} |(C x)_i|^2 / m_i ]
+           + 1 / (|S| t) [ 1/2 sum_{i in F} m_i |x_i - X_i|^2
+                           + t^2 / 2 sum_{i in R} |(C x)_i + N_i|^2 / m_i ]
   laplacian_c0
     E(x) = sum_T w_T AMIPS_T(x)
            + 1 / (|S| t) [ 1/2 sum_{i in F} m_i |x_i - X_i|^2 + t / 2 x^T (-C) x ].
@@ -19,14 +20,24 @@ half the incident edges' lengths on a curve), both from the rest surface as it i
 retriangulation); |S| is M's trace.
 
 What is pinned (hard constraints): what surface_selection holds -- every other region boundary and
-tracked simplex, the boundary of what is smoothed and its non-manifold vertices -- and, in
-bilaplacian_c1, the one-ring of those on the surface: the two outermost layers fix the position
-and the tangent at the boundary (C1), which the fourth-order bilaplacian needs. In laplacian_c0
-those vertices alone (C0, the position), all the second-order Laplacian needs. The mesh boundary is
-fixed (Dirichlet). F, the fitted vertices: the free ones but the pinned one-ring; R, the
-bilaplacian's rows: every free vertex, the one-ring's included. A vertex free_selection frees is
-not pinned and has no fitting term (nor a bilaplacian row of its own); in bilaplacian_c1 its
-one-ring is pinned as the held vertices' is.
+tracked simplex, the boundary of what is smoothed and its non-manifold vertices. The mesh boundary
+is fixed (Dirichlet). F, the fitted vertices: the free ones.
+
+At the boundary, laplacian_c0 fixes the position alone (C0), all the second-order Laplacian needs.
+The fourth-order bilaplacian needs the tangent too: bilaplacian_c1 asks for it weakly, in its
+rows. N_i is the boundary term of the Laplacian integrated against vertex i's hat function,
+the integral over S's boundary of that function times g (boundary_flux): g the direction in which
+the rest surface leaves S there, the unit vector in the boundary edge's own face, normal to the
+edge, pointing out (on a curve, its end edge's direction). (C x)_i + N_i is 0 on a flat surface
+that meets its boundary along g, so N, which does not depend on x, only shifts the constraint's
+right-hand side; it is 0 off the boundary. R, the rows: every vertex of S, the held ones included
+(theirs are the only rows N enters), but those free_selection frees. The tangent is a term of the
+energy, traded against the fitting and AMIPS, not a constraint.
+
+Where S is not manifold, or touches itself at a vertex, each of its sheets has its own row there,
+on its own faces and mass (cut_sheets): one row for all would only hold the sum of their tangents.
+
+A vertex free_selection frees is not pinned and has no fitting term, nor a bilaplacian row.
 
 The Laplacian term is (1/2) ||G x||^2 / |S| with G the per-element gradients (gradient_operator):
 G^T G = -C exactly, an obtuse triangle's negative cotangent weights included, so it is a PolyFEM
@@ -46,6 +57,7 @@ the solve stopped (from its log) and after how many Newton iterations.
 
 import numpy as np
 import scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components
 
 from .. import spec as _spec
 from ..constraints import get_mass_matrix, get_stiffness_matrix, pin_constraint
@@ -55,8 +67,7 @@ from ..surface_selection import select_surface
 
 
 # The names the smoothing JSON gives the mesh and the constraints (the fitting soft constraint,
-# the smoothing mode's soft constraint, the hard pin of the held vertices and, in bilaplacian_c1,
-# their one-ring).
+# the smoothing mode's soft constraint, the hard pin of the held vertices).
 _MESH = "smoothing_mesh"
 _FITTING = "fitting.hdf5"
 _SMOOTHING = {"bilaplacian_c1": "bilaplacian.hdf5", "laplacian_c0": "laplacian.hdf5"}
@@ -84,14 +95,73 @@ def _edges(simplices: np.ndarray) -> np.ndarray:
     return np.unique(np.sort(e, axis=1), axis=0)
 
 
-def one_ring(simplices: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """The vertices that share an edge of `simplices` with a vertex of `mask` (a boolean array
-    over the vertices), those of `mask` excepted."""
-    E = _edges(simplices)
-    ring = np.zeros(len(mask), dtype=bool)
-    ring[E[mask[E[:, 0]], 1]] = True
-    ring[E[mask[E[:, 1]], 0]] = True
-    return ring & ~mask
+def _sides(simplices: np.ndarray) -> tuple:
+    """The sides of a surface's faces (its edges) or of a curve's edges (its vertices), side j
+    opposite corner j: (corners, count), the corners of each side (a row per side) and how many
+    simplices share it (simplices x sides)."""
+    corners = np.array([[1, 2], [2, 0], [0, 1]] if simplices.shape[1] == 3 else [[1], [0]])
+    sides = np.sort(simplices[:, corners], axis=2).reshape(-1, corners.shape[1])
+    _, index, count = np.unique(sides, axis=0, return_inverse=True, return_counts=True)
+    return corners, count[index.reshape(-1)].reshape(len(simplices), -1)
+
+
+def cut_sheets(simplices: np.ndarray) -> tuple:
+    """A surface (rows of 3) or curve (rows of 2) cut into its sheets: a vertex is copied once per
+    fan of simplices around it, two simplices in one fan when a side only they share joins them.
+    Returns (cut, vertex): the same simplices on the copies, and each copy's vertex. A vertex
+    with one fan, as every free one, has one copy."""
+    corners, count = _sides(simplices)
+    k, size = simplices.shape
+    # each side shared by exactly two simplices, with its two (simplex, side)
+    simplex, side = np.nonzero(count == 2)
+    keys = np.sort(simplices[simplex[:, None], corners[side]], axis=1)
+    order = np.lexsort(keys.T)
+    first, second = order[::2], order[1::2]
+    # join their corners at each vertex of the side
+    joined = []
+    for which in (first, second):
+        c = corners[side[which]]
+        v = simplices[simplex[which][:, None], c]
+        c = np.take_along_axis(c, np.argsort(v, axis=1), axis=1)
+        joined.append((size * simplex[which][:, None] + c).reshape(-1))
+    graph = sp.coo_matrix((np.ones(len(joined[0])), tuple(joined)), shape=(size * k, size * k))
+    _, copy = connected_components(graph, directed=False)
+    _, start = np.unique(copy, return_index=True)
+    return copy.reshape(k, size).astype(np.int64), simplices.reshape(-1)[start]
+
+
+def boundary_flux(X: np.ndarray, simplices: np.ndarray, copies: np.ndarray,
+                  n: int) -> np.ndarray:
+    """N (n x dim) at the n copies of cut_sheets (`copies`, its simplices on them): the integral
+    over the sheets' boundary of each copy's hat function times the unit direction that leaves
+    the surface X there, in the boundary edge's face and normal to the edge -- half of length
+    times direction from each boundary edge; on a curve, the direction of its end edge. 0 off the
+    boundary: the sides not shared by exactly two simplices. ValueError for a boundary face with
+    no area or an edge with no length."""
+    corners, count = _sides(simplices)
+    N = np.zeros((n, X.shape[1]))
+    simplex, side = np.nonzero(count != 2)
+    c = corners[side]
+    P = X[simplices[simplex[:, None], c]]
+    out = P[:, 0] - X[simplices[simplex, side]]
+    share = np.ones(len(simplex))
+    if simplices.shape[1] == 3:
+        along = P[:, 1] - P[:, 0]
+        length2 = (along ** 2).sum(axis=1)
+        if not np.all(length2 > 0):
+            raise ValueError(f"laplacian_smoothing: {int((length2 <= 0).sum())} edges of the "
+                             "surface's boundary have no length; its tangent there needs every one")
+        out = out - ((out * along).sum(axis=1) / length2)[:, None] * along
+        share = np.sqrt(length2) / 2
+    norm = np.linalg.norm(out, axis=1)
+    if not np.all(norm > 0):
+        what = "faces" if simplices.shape[1] == 3 else "edges"
+        raise ValueError(f"laplacian_smoothing: {int((norm <= 0).sum())} {what} at the boundary "
+                         "are degenerate; the surface's tangent there needs every one")
+    flux = (share / norm)[:, None] * out
+    for j in range(c.shape[1]):
+        np.add.at(N, copies[simplex, c[:, j]], flux)
+    return N
 
 
 def _surface_lists(simplices: np.ndarray) -> tuple:
@@ -143,34 +213,35 @@ def gradient_operator(X: np.ndarray, simplices: np.ndarray) -> sp.csr_matrix:
 
 
 def _positions_constraint(A_mesh: sp.spmatrix, X: np.ndarray, scale: float,
-                          ids: np.ndarray) -> dict:
-    """(1/2) ||A_mesh x||^2 on the positions x = X + u / scale as PolyFEM's soft constraint
-    (1/2) ||A u - b||^2 on the displacements u (solver units): A = A_mesh / scale,
-    b = -A_mesh X; as {dataset path: array}, local2global `ids`."""
+                          ids: np.ndarray, target=0.0) -> dict:
+    """(1/2) ||A_mesh x - target||^2 on the positions x = X + u / scale as PolyFEM's soft
+    constraint (1/2) ||A u - b||^2 on the displacements u (solver units): A = A_mesh / scale,
+    b = target - A_mesh X; as {dataset path: array}, local2global `ids`."""
     A = (sp.csr_matrix(A_mesh) / scale).tocoo()
     return {"local2global": ids,
             "A_triplets/rows": A.row.astype(np.int32),
             "A_triplets/cols": A.col.astype(np.int32),
             "A_triplets/values": A.data.astype(np.float64),
             "A_triplets/shape": np.array([A_mesh.shape[0], len(X)], dtype=np.int64),
-            "b": np.asarray(-(A_mesh @ X), dtype=np.float64)}
+            "b": np.asarray(target - A_mesh @ X, dtype=np.float64)}
 
 
 def surface_terms(X: np.ndarray, simplices: np.ndarray, fitted: np.ndarray, rows: np.ndarray,
                   t: float, scale: float, node_ids=None, mode: str = "bilaplacian_c1") -> tuple:
     """The surface terms of the energy, 1 / (|S| t) [ 1/2 sum_{i in fitted} m_i |x_i - X_i|^2 +
-    the smoothing term ], the smoothing term t^2 / 2 sum_{i in rows} |(C x)_i|^2 / m_i
+    the smoothing term ], the smoothing term t^2 / 2 sum_{i in rows} |(C x)_i + N_i|^2 / m_i
     (bilaplacian_c1) or t / 2 x^T (-C) x (laplacian_c0, over every element; `rows` unused), as two
     PolyFEM soft constraints (1/2) ||A u - b||^2 on the displacements u (solver units,
     x = X + u / scale). Fitting: A = diag(sqrt(m_i / (|S| t))) / scale on the fitted vertices,
-    b = 0. Bilaplacian: A = sqrt(t / |S|) M_rows^-1/2 S_rows / scale, S = -C. Laplacian:
-    A = G / (sqrt|S| scale), G the gradient_operator. Both smoothing terms on the positions:
-    b = -A X scale. X (n x dim) is the surface's rest positions (mesh units), simplices its faces
-    (rows of 3: cotangent weights, barycentric areas) or edges (rows of 2: 1/length weights, half
-    the incident edges' lengths), fitted and rows local vertex indices, |S| the trace of M (every
-    vertex's mass), node_ids the vertices' mesh ids (local2global; default 0..n-1). Returns
+    b = 0. Bilaplacian: A = K S / scale, b = K (N - S X), K = sqrt(t / |S|) M^-1/2, S = -C and N
+    boundary_flux at X, one row per vertex of `rows` and sheet there (cut_sheets), in the order
+    of the vertices. Laplacian: A = G / (sqrt|S| scale), G the gradient_operator, b = -A X scale.
+    X (n x dim) is the surface's rest positions (mesh units), simplices its faces (rows of 3:
+    cotangent weights, barycentric areas) or edges (rows of 2: 1/length weights, half the incident
+    edges' lengths), fitted and rows local vertex indices, |S| the trace of M (every vertex's
+    mass), node_ids the vertices' mesh ids (local2global; default 0..n-1). Returns
     (fitting, smoothing, |S|), each term as {dataset path: array}. ValueError for a vertex with no
-    mass, for an unknown mode, and from gradient_operator."""
+    mass, for an unknown mode, and from gradient_operator and boundary_flux."""
     n = len(X)
     local = np.arange(n)
     edges, faces = _surface_lists(simplices)
@@ -193,16 +264,25 @@ def surface_terms(X: np.ndarray, simplices: np.ndarray, fitted: np.ndarray, rows
                "b": np.zeros((k, X.shape[1]), dtype=np.float64)}
 
     if mode == "bilaplacian_c1":
-        r, c, v = get_stiffness_matrix(X, edges, local, False, interface_faces=faces)
-        S = sp.coo_matrix((v, (r, c)), shape=(n, n)).tocsr()      # -C
-        rows = np.asarray(rows, dtype=np.int64)
-        A_mesh = sp.diags(np.sqrt(t / area) / np.sqrt(m[rows])) @ S[rows]
+        simplices = np.asarray(simplices, dtype=np.int64)
+        cut, vertex = cut_sheets(simplices)
+        k = len(vertex)
+        edges, faces = _surface_lists(cut)
+        r, c, v = get_stiffness_matrix(X[vertex], edges, np.arange(k), False,
+                                       interface_faces=faces)
+        S = sp.coo_matrix((v, (r, vertex[c])), shape=(k, n)).tocsr()      # -C, a row per copy
+        _, _, mass = get_mass_matrix(X[vertex], edges, np.arange(k), False, interface_faces=faces)
+        N = boundary_flux(X, simplices, cut, k)
+        kept = np.flatnonzero(np.isin(vertex, rows))
+        kept = kept[np.argsort(vertex[kept], kind="stable")]
+        K = np.sqrt(t / area) / np.sqrt(np.asarray(mass, dtype=np.float64)[kept])
+        A_mesh, target = sp.diags(K) @ S[kept], K[:, None] * N[kept]
     elif mode == "laplacian_c0":
-        A_mesh = gradient_operator(X, simplices) / np.sqrt(area)
+        A_mesh, target = gradient_operator(X, simplices) / np.sqrt(area), 0.0
     else:
         raise ValueError(f"laplacian_smoothing: smoothing_mode {mode!r}: bilaplacian_c1 or "
                          "laplacian_c0")
-    return fitting, _positions_constraint(A_mesh, X, scale, ids), area
+    return fitting, _positions_constraint(A_mesh, X, scale, ids, target), area
 
 
 def _sim_json(scale: float, dim: int, max_nl_iterations: int, materials: list, smoothing: str,
@@ -238,13 +318,11 @@ def _sim_json(scale: float, dim: int, max_nl_iterations: int, materials: list, s
 def problem(p: dict, mesh: dict) -> dict:
     """What PolyFEM is handed for the validated options `p` on the mesh dictionary `mesh`:
     {"sim_json", "resources", "attributes" (the mesh and the constraints under the names sim_json
-    gives them), "scale", "fitted" (the fitted vertices F, mesh ids), "rows" (the bilaplacian's
-    rows R, mesh ids; None in laplacian_c0, whose rows are the elements), "surface"
+    gives them), "scale", "fitted" (the fitted vertices F, mesh ids), "rows" (the vertices R with
+    a bilaplacian row, mesh ids; None in laplacian_c0, whose rows are the elements), "surface"
     (select_surface()'s result), "info" (sizes: "selected", "free", "frozen", "freed",
-    "ignored_edges", "ignored_vertices" as select_surface counts them; "ring" = the free vertices
-    the held ones' one-ring pins (0 in laplacian_c0), "fitted" = |F|, "pinned" = all the pins;
-    "surface_measure" = |S|, mesh units; "smoothing_mode")}. ValueError when nothing is left to
-    move."""
+    "ignored_edges", "ignored_vertices" as select_surface counts them; "fitted" = |F|, "pinned" =
+    the pins; "surface_measure" = |S|, mesh units; "smoothing_mode")}."""
     scale = p["scale"]
     mode = p["smoothing_mode"]
     codimension = 2 if p["smooth_dimension"] == "codimension_2" else 1
@@ -256,17 +334,10 @@ def problem(p: dict, mesh: dict) -> dict:
     local[nodes] = np.arange(len(nodes))
     simplices = local[surface["simplices"]]
     free = np.isin(nodes, surface["free"])
-    # bilaplacian_c1: the held (or freed) vertices' one-ring is pinned too (C1)
-    ring = (one_ring(simplices, ~free) if mode == "bilaplacian_c1"
-            else np.zeros(len(nodes), dtype=bool))
-    fitted = free & ~ring
-    if not fitted.any():
-        raise ValueError(
-            f"laplacian_smoothing: nothing to smooth: the {int(free.sum())} free vertices of the "
-            "surface all lie within one ring of a held vertex (bilaplacian_c1 pins that ring; "
-            "smoothing_mode laplacian_c0 pins the held vertices only)")
+    # bilaplacian_c1: a row at every vertex but the freed ones, the held ones' with the tangent
+    rows = ~np.isin(nodes, surface["freed"])
     fitting, smoothing, area = surface_terms(
-        tagged.coords[nodes], simplices, np.flatnonzero(fitted), np.flatnonzero(free), p["t"],
+        tagged.coords[nodes], simplices, np.flatnonzero(free), np.flatnonzero(rows), p["t"],
         scale, node_ids=nodes, mode=mode)
 
     # Every tagged cell; AMIPS against the regular cell counts each cell once (PolyFEM normalizes
@@ -291,7 +362,7 @@ def problem(p: dict, mesh: dict) -> dict:
              "body_ids": np.asarray(body).reshape(-1).astype(np.int64) + 1}
 
     constraints = {_FITTING: fitting, _SMOOTHING[mode]: smoothing}
-    pins = np.union1d(surface["frozen"], nodes[ring])
+    pins = surface["frozen"]
     if len(pins):
         constraints[_PIN], _ = pin_constraint(pins, dim)
     sim_json = _sim_json(scale, dim, p["max_nl_iterations"], materials, _SMOOTHING[mode],
@@ -303,11 +374,11 @@ def problem(p: dict, mesh: dict) -> dict:
             "frozen": int(len(surface["frozen"])), "freed": int(len(surface["freed"])),
             "ignored_edges": surface["ignored_edges"],
             "ignored_vertices": surface["ignored_vertices"],
-            "ring": int(ring.sum()), "fitted": int(fitted.sum()), "pinned": int(len(pins)),
+            "fitted": int(free.sum()), "pinned": int(len(pins)),
             "surface_measure": area, "smoothing_mode": mode}
     return {"sim_json": sim_json, "resources": resources, "attributes": attributes,
-            "scale": scale, "fitted": nodes[fitted],
-            "rows": nodes[free] if mode == "bilaplacian_c1" else None, "surface": surface,
+            "scale": scale, "fitted": nodes[free],
+            "rows": nodes[rows] if mode == "bilaplacian_c1" else None, "surface": surface,
             "info": info}
 
 
@@ -331,8 +402,8 @@ def smooth(options: dict, meshes: dict) -> tuple:
     print(f"[laplacian_smoothing] max_nl_iterations {p['max_nl_iterations']}")
     print(f"  {info['smoothing_mode']}, t {p['t']:g}, surface measure "
           f"{info['surface_measure']:.6g} (mesh units), {info['fitted']} fitted vertices, "
-          f"{info['ring']} more pinned as one-ring, {info['pinned']} pinned in all; AMIPS against "
-          f"the {'rest' if p['use_rest_pose'] else 'regular'} cell, amips_weight "
+          f"{info['pinned']} pinned; AMIPS against the "
+          f"{'rest' if p['use_rest_pose'] else 'regular'} cell, amips_weight "
           f"{p['amips_weight']:g}")
     result = _core.polyfem_simulate(pr["sim_json"], pr["resources"], pr["attributes"])
     reason, iterations = polyfem_stop(result.get("log", []))
