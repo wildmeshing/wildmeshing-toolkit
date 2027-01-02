@@ -29,6 +29,17 @@ public:
     /// A face and a tet by their sorted vertices.
     using F3 = std::array<size_t, 3>;
     using T4 = std::array<size_t, 4>;
+    using Cell = T4;
+    using Facet = F3;
+    using FoldPlace = E2;
+    using Front = std::pair<std::vector<E2>, std::vector<F3>>;
+    /// Numbered simplices by their sorted vertices, for acyclic().
+    struct Simplices
+    {
+        std::map<size_t, size_t> v;
+        std::map<E2, size_t> e;
+        std::map<F3, size_t> f;
+    };
     void read_features();
     void forget_features();
     const std::vector<size_t>& group() const { return m_group; }
@@ -36,9 +47,9 @@ public:
     void write_frame(const std::string& path, const Eigen::VectorXd& f);
     void forget_changes();
     size_t changes() const { return m_changes; }
-    size_t tets_changed(size_t v) const
+    size_t cells_changed(size_t v) const
     {
-        return v < m_changed.size() ? m_changed[v].tets_changed : 0;
+        return v < m_changed.size() ? m_changed[v].cells_changed : 0;
     }
     size_t star_changed(size_t v) const
     {
@@ -53,47 +64,59 @@ public:
     void add_input_envelope();
     /// Throws where the rules are not stated: a vertex of I_{<k} on the boundary of the domain.
     void check_input();
+    /// The cells or labels at the vertices vs have changed.
     void changed_at(const std::vector<size_t>& vs);
     /// Per point the tet where its smallest barycentric coordinate, in doubles, is largest.
-    std::vector<T4> tets_at(const std::vector<Vector3d>& xs);
+    std::vector<T4> cells_at_points(const std::vector<Vector3d>& xs);
     std::vector<std::array<size_t, 4>> feature_counts();
     const Vector3d& position(size_t v);
-    size_t eid_of(size_t a, size_t b);
+    size_t eid_of(const E2& e);
     size_t fid_of(const F3& f);
-    T4 sorted_tet(size_t tid);
+    T4 vids(size_t tid);
+    T4 sorted_cell(size_t tid);
     F3 face_opposite(size_t v, size_t t);
-    static std::array<F3, 4> faces_of(const T4& t);
-    static std::array<E2, 6> edges_of_tet(const T4& t);
-    static std::array<E2, 3> edges_of_face(const F3& f);
+    static std::array<F3, 4> facets_of(const T4& t);
+    static std::array<E2, 6> edges_of(const T4& t);
+    static std::array<E2, 3> edges_of(const F3& f);
     /// A copy: the splits change the mesh's own.
-    std::vector<size_t> tids_at(size_t v);
-    std::vector<size_t> tids_at_edge(size_t a, size_t b);
-    std::vector<size_t> tids_at_face(const F3& f);
-    std::vector<F3> faces_at_edge(size_t a, size_t b);
+    std::vector<size_t> cells_at(size_t v);
+    std::vector<size_t> cells_at(const E2& e);
+    std::vector<size_t> cells_at(const F3& f);
+    std::vector<F3> facets_at(const E2& e);
     std::vector<size_t> link(size_t v);
     std::vector<size_t> all_vids();
     std::vector<E2> all_edges();
     std::vector<F3> all_faces();
-    std::vector<size_t> all_tids();
+    std::vector<size_t> all_cells();
+    size_t cell_capacity();
     bool is_live(size_t v);
-    int& label_t(size_t t);
+    bool is_inverted(size_t t);
+    int& label_cell(size_t t);
     int& label_f(const F3& f);
     int& label_e(const E2& e);
     int& label_v(size_t v);
-    bool inO_t(size_t t);
+    bool inO_cell(size_t t);
     bool inO_f(const F3& f);
-    bool inO_e(size_t a, size_t b);
+    bool inO_e(const E2& e);
     bool inO_v(size_t v);
     bool on_front(size_t v);
     /// Whether f is a face of exactly one tet of O.
-    bool front_face(const F3& f);
+    bool front_facet(const F3& f);
     /// The front faces at the vertices vs (sorted) and their edges, sorted.
-    std::pair<std::vector<E2>, std::vector<F3>> front_simplices(const std::vector<size_t>& vs);
+    Front front_simplices(const std::vector<size_t>& vs);
+    /// Where a fold can be, and is forgotten if it is none, after a change at the vertices vs with
+    /// the front there. 2D differs: also places that are no longer on the front.
+    static std::vector<E2> fold_places(const std::vector<size_t>&, const Front& front)
+    {
+        return front.first;
+    }
     /// The fold edges among es, read as GrowthMesh3d::count_folds() reads the whole front.
     std::set<E2> folds_among(const std::vector<E2>& es);
+    /// The edges of the front triangles that are on no surface of the input.
+    std::set<E2> places_off_input(const Front& front);
     bool allowed(int feature);
-    bool allowed_t(size_t t);
-    bool allowed_f(const F3& f);
+    bool allowed_cell(size_t t);
+    bool allowed_facet(const F3& f);
     bool allowed_e(const E2& e);
     bool allowed_v(size_t v);
     bool has_forbidden_face(size_t t);
@@ -106,11 +129,15 @@ public:
     bool links_ok(const std::vector<size_t>& T);
     /// Whether the numbered simplices and the tets have homology 0 over Z2, relative to their faces
     /// that are not numbered.
-    bool acyclic(
-        const std::map<size_t, size_t>& nv,
-        const std::map<E2, size_t>& ne,
-        const std::map<F3, size_t>& nf,
-        const std::vector<size_t>& tets);
+    bool acyclic(const Simplices& x, const std::vector<size_t>& tets);
+    /// Adds to `off` the simplices of tet t that are not in O, but t; the tets at the new ones.
+    std::vector<size_t> add_simplices_off(size_t t, Simplices& off);
+    /// Whether O keeps its topology if it claims the tets of a gap, whose lower simplices off O are
+    /// `off`. V - E + F - T is not enough: it is 0 too where two classes cancel.
+    bool gap_keeps_topology(const Simplices& off, const std::vector<size_t>& tets)
+    {
+        return acyclic(off, tets);
+    }
     /// Whether the tets T, none of them in O, meet O in a contractible set; not asked if O may
     /// touch itself.
     bool meeting_set_ok(const std::vector<size_t>& T);
@@ -167,7 +194,7 @@ private:
     /// Per vertex, by the count m_changes.
     struct Changed
     {
-        size_t tets_changed = 0; // the last change of a tet at s, or of its label
+        size_t cells_changed = 0; // the last change of a tet at s, or of its label
         size_t star_changed = 0; // the last change of a simplex of Cl St(s), or of its label
         std::optional<bool> lower; // in_lower_input_v(), which growth does not change
     };

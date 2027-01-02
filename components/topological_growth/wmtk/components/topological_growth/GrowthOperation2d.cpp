@@ -43,7 +43,7 @@ void GrowthOperation2d::cut_before_pass()
     start_cut();
 }
 
-double GrowthOperation2d::distance_off_v(const size_t v)
+double GrowthOperation2d::distance_off(const size_t v)
 {
     return std::abs(dist(v) - m_delta);
 }
@@ -57,12 +57,12 @@ bool GrowthOperation2d::reaches_beyond(const E2& e)
 std::vector<size_t> GrowthOperation2d::cells_to_relabel(const size_t s, const bool claim)
 {
     std::vector<size_t> T;
-    for (const size_t f : m_scaffold.fids_at(s)) {
+    for (const size_t f : m_scaffold.cells_at(s)) {
         const F3 q = m_mesh.oriented_tri_vids(f);
         const bool changes =
-            claim ? !m_scaffold.inO_f(f) &&
+            claim ? !m_scaffold.inO_cell(f) &&
                         std::none_of(q.begin(), q.end(), [&](const size_t v) { return beyond(v); })
-                  : m_scaffold.label_f(f) == 2;
+                  : m_scaffold.label_cell(f) == 2;
         if (changes && m_scaffold.claimable(s, f)) T.push_back(f);
     }
     return T;
@@ -143,7 +143,7 @@ Rational GrowthOperation2d::cut_at(const E2& e)
     return rise_or_dip(e, rule == CutRule::Rise)->t;
 }
 
-size_t GrowthOperation2d::cut_edge(const E2& e)
+size_t GrowthOperation2d::cut(const E2& e)
 {
     return m_scaffold.split_edge(e, cut_at(e));
 }
@@ -154,9 +154,9 @@ std::vector<std::pair<E2, Rational>> GrowthOperation2d::give_up_cuts(const std::
 {
     std::vector<E2> es;
     for (const size_t v : vs)
-        for (const size_t f : m_scaffold.fids_at(v)) {
-            if (m_scaffold.label_f(f) != 2) continue;
-            for (const E2& e : m_scaffold.edges_of(m_scaffold.sorted_tri(f))) {
+        for (const size_t f : m_scaffold.cells_at(v)) {
+            if (m_scaffold.label_cell(f) != 2) continue;
+            for (const E2& e : m_scaffold.edges_of(m_scaffold.sorted_cell(f))) {
                 const grow_exact::Side a = f_at(e[0]).side, b = f_at(e[1]).side;
                 if (a != grow_exact::Side::Beyond && b != grow_exact::Side::Beyond &&
                     (a == grow_exact::Side::Inside || b == grow_exact::Side::Inside))
@@ -183,11 +183,11 @@ bool GrowthOperation2d::cut_star(const size_t s)
 {
     const bool give_up = beyond(s);
     std::vector<size_t> vs{s}; // and the vertices of the root cuts
-    for (bool cut = false;; cut = true) {
+    for (bool has_cut = false;; has_cut = true) {
         std::vector<E2> es;
-        for (const size_t f : m_scaffold.fids_at(s)) {
-            if (!m_scaffold.allowed_f(f)) continue;
-            for (const E2& e : m_scaffold.edges_of(m_scaffold.sorted_tri(f))) {
+        for (const size_t f : m_scaffold.cells_at(s)) {
+            if (!m_scaffold.allowed_cell(f)) continue;
+            for (const E2& e : m_scaffold.edges_of(m_scaffold.sorted_cell(f))) {
                 const CutRule rule = edge_rule(e, false);
                 if (rule == CutRule::Root || (rule == CutRule::Rise && !near_cut(e, cut_at(e))))
                     es.push_back(e);
@@ -196,20 +196,20 @@ bool GrowthOperation2d::cut_star(const size_t s)
         std::vector<std::pair<E2, Rational>> between;
         if (give_up) between = give_up_cuts(vs);
         std::erase_if(between, [&](const auto& x) { return near_cut(x.first, x.second); });
-        if (es.empty() && between.empty()) return cut;
+        if (es.empty() && between.empty()) return has_cut;
         vector_unique(es);
         for (const E2& e : es) { // a cut of this pass may be near by now
-            if (m_scaffold.fids_at(e).empty()) continue;
+            if (m_scaffold.cells_at(e).empty()) continue;
             const bool root = edge_rule(e, false) == CutRule::Root;
             if (!root && near_cut(e, cut_at(e))) continue;
-            const size_t m = cut_edge(e);
+            const size_t m = cut(e);
             if (root)
                 vs.push_back(m);
             else
                 m_cut_points.push_back(grow_exact::lift(m_scaffold.position(m)));
         }
         for (const auto& [e, t] : between) {
-            if (m_scaffold.fids_at(e).empty() || near_cut(e, t)) continue;
+            if (m_scaffold.cells_at(e).empty() || near_cut(e, t)) continue;
             const size_t m = m_scaffold.split_edge(e, t);
             m_cut_points.push_back(grow_exact::lift(m_scaffold.position(m)));
         }
@@ -283,8 +283,8 @@ void GrowthOperation2d::cut_level_set_crossings()
 {
     const double spacing = crossing_spacing(m_tau, m_l);
     std::vector<Vector2d> crossings;
-    for (const size_t f : m_scaffold.all_fids()) {
-        if (m_scaffold.inO_f(f) || !m_scaffold.allowed_f(f)) continue;
+    for (const size_t f : m_scaffold.all_cells()) {
+        if (m_scaffold.inO_cell(f) || !m_scaffold.allowed_cell(f)) continue;
         const F3 q = m_mesh.oriented_tri_vids(f);
         const std::array<Vector3d, 3> p{
             {grow_exact::lift(m_scaffold.position(q[0])),
@@ -348,9 +348,9 @@ void GrowthOperation2d::add_forbidden_level_set()
 {
     std::set<E2> es;
     std::set<size_t> vs;
-    for (const size_t f : m_scaffold.all_fids()) {
-        if (!m_scaffold.allowed_f(f)) continue;
-        const F3 q = m_scaffold.sorted_tri(f);
+    for (const size_t f : m_scaffold.all_cells()) {
+        if (!m_scaffold.allowed_cell(f)) continue;
+        const F3 q = m_scaffold.sorted_cell(f);
         for (const E2& e : m_scaffold.edges_of(q))
             if (!m_scaffold.allowed_e(e)) es.insert(e);
         for (const size_t v : q)
@@ -377,7 +377,7 @@ Key GrowthOperation2d::key(const size_t v)
     return Key{f_at(v).f2, v};
 }
 
-double GrowthOperation2d::distance_off_e(const E2& e)
+double GrowthOperation2d::distance_off(const E2& e)
 {
     if (!past_max_tol(edge_rule(e))) return 0.;
     double d = rise_or_dip(e, true) ? farthest_point(e).first : 0.;
@@ -421,7 +421,7 @@ grow_exact::InputComplex GrowthOperation2d::input_complex()
         }
     };
     for (const Tuple& t : m_mesh.get_faces())
-        if (m_scaffold.label_f(t.fid(m_mesh)) == 1) add(m_mesh.oriented_tri_vids(t));
+        if (m_scaffold.label_cell(t.fid(m_mesh)) == 1) add(m_mesh.oriented_tri_vids(t));
     for (const Tuple& t : m_mesh.get_edges())
         if (m_mesh.m_edge_extra[t.eid(m_mesh)].label == 1)
             add(E2{{t.vid(m_mesh), t.switch_vertex(m_mesh).vid(m_mesh)}});
@@ -469,19 +469,27 @@ bool GrowthOperation2d::off_level_set(const size_t v)
     if (!m_scaffold.inO_v(v) || f_at(v).side == grow_exact::Side::OnLevelSet ||
         fixed_input_vertex(v))
         return false;
-    const std::vector<size_t> fs = m_scaffold.fids_at(v);
-    return std::any_of(fs.begin(), fs.end(), [&](const size_t f) { return !m_scaffold.inO_f(f); });
+    const std::vector<size_t> fs = m_scaffold.cells_at(v);
+    return std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
+        return !m_scaffold.inO_cell(f);
+    });
+}
+
+std::vector<size_t> GrowthOperation2d::all_off_level_set()
+{
+    std::vector<size_t> vs = m_scaffold.all_vids();
+    std::erase_if(vs, [&](const size_t v) { return !off_level_set(v); });
+    return vs;
 }
 
 bool GrowthOperation2d::place_on_level_set(const size_t v)
 {
     if (f_at(v).side == grow_exact::Side::OnLevelSet) return false;
     if (m_scaffold.label_v(v) == 1 || m_mesh.vertex_is_on_region(v)) return false;
-    const std::vector<E2> es = m_scaffold.front_edges_at({v});
-    std::vector<size_t> vs{v}; // the angles of the front that change with v
-    for (const E2& e : es) vs.push_back(e[0] == v ? e[1] : e[0]);
-    const std::set<size_t> folds = m_scaffold.folds_among(vs);
-    const std::vector<size_t> fs = m_scaffold.fids_at(v);
+    const auto front = m_scaffold.front_simplices({v});
+    const auto places = m_scaffold.fold_places({v}, front);
+    const auto folds = m_scaffold.folds_among(places);
+    const std::vector<size_t> fs = m_scaffold.cells_at(v);
 
     VertexAttributes& at = m_mesh.m_vertex_attribute[v];
     const VertexAttributes middle = at;
@@ -493,8 +501,8 @@ bool GrowthOperation2d::place_on_level_set(const size_t v)
 
     bool ok = f_at(v).side == grow_exact::Side::OnLevelSet;
     for (const size_t f : fs) ok = ok && !m_mesh.is_inverted(m_mesh.tuple_from_tri(f));
-    ok = ok && set_includes(folds, m_scaffold.folds_among(vs));
-    for (const E2& e : es) ok = ok && !past_max_tol(edge_rule(e));
+    ok = ok && set_includes(folds, m_scaffold.folds_among(places));
+    for (const E2& e : front.first) ok = ok && !past(e);
     if (!ok) {
         at = middle;
         return false;

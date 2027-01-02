@@ -8,8 +8,7 @@
 #include <wmtk/components/simwild/expression_parser/Parser.hpp>
 #include <wmtk/components/simwild/read_image_msh.hpp>
 #include <wmtk/components/simwild/simwild.hpp>
-#include <wmtk/components/topological_growth/Growth2d.hpp>
-#include <wmtk/components/topological_growth/Growth3d.hpp>
+#include <wmtk/components/topological_growth/Growth.hpp>
 #include <wmtk/components/topological_growth/topological_growth.hpp>
 #include <wmtk/io/tagged_mesh_data.hpp>
 
@@ -43,8 +42,6 @@ namespace {
 
 template <int D>
 using GrowthMesh = std::conditional_t<D == 2, GrowthMesh2d, GrowthMesh3d>;
-template <int D>
-using Growth = std::conditional_t<D == 2, Growth2d, Growth3d>;
 template <int D>
 constexpr CellType cell_type = D == 2 ? CellType::Triangle : CellType::Tetrahedron;
 

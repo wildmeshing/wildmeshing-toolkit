@@ -31,7 +31,7 @@ void GrowthOperation3d::cut_before_pass()
     start_cut();
 }
 
-double GrowthOperation3d::distance_off_v(const size_t v)
+double GrowthOperation3d::distance_off(const size_t v)
 {
     return std::abs(dist(v) - m_delta);
 }
@@ -45,12 +45,12 @@ bool GrowthOperation3d::reaches_beyond(const E2& e)
 std::vector<size_t> GrowthOperation3d::cells_to_relabel(const size_t s, const bool claim)
 {
     std::vector<size_t> T;
-    for (const size_t t : m_scaffold.tids_at(s)) {
-        const T4 q = m_scaffold.sorted_tet(t);
+    for (const size_t t : m_scaffold.cells_at(s)) {
+        const T4 q = m_scaffold.sorted_cell(t);
         const bool changes =
-            claim ? !m_scaffold.inO_t(t) &&
+            claim ? !m_scaffold.inO_cell(t) &&
                         std::none_of(q.begin(), q.end(), [&](const size_t v) { return beyond(v); })
-                  : m_scaffold.label_t(t) == 2;
+                  : m_scaffold.label_cell(t) == 2;
         if (changes && m_scaffold.claimable(s, t)) T.push_back(t);
     }
     return T;
@@ -112,12 +112,31 @@ void GrowthOperation3d::read_ahead(const std::vector<size_t>& ts)
     std::vector<E2> es;
     std::vector<F3> fs;
     for (const size_t t : ts) {
-        const T4 q = m_scaffold.sorted_tet(t);
-        if (!m_scaffold.allowed_t(t) || m_not_cut_memo.count(ids_of(q))) continue;
-        for (const E2& e : m_scaffold.edges_of_tet(q)) es.push_back(e);
-        for (const F3& f : m_scaffold.faces_of(q)) fs.push_back(f);
+        const T4 q = m_scaffold.sorted_cell(t);
+        if (!m_scaffold.allowed_cell(t) || m_not_cut_memo.count(ids_of(q))) continue;
+        for (const E2& e : m_scaffold.edges_of(q)) es.push_back(e);
+        for (const F3& f : m_scaffold.facets_of(q)) fs.push_back(f);
     }
     read_ahead(std::move(es), std::move(fs), false);
+}
+
+void GrowthOperation3d::read_ahead_of_pass()
+{
+    std::vector<size_t> ts = m_scaffold.all_cells();
+    std::erase_if(ts, [&](const size_t t) {
+        const T4 q = m_mesh.oriented_tet_vids(t);
+        return !m_scaffold.allowed_cell(t) || std::none_of(q.begin(), q.end(), [&](const size_t v) {
+            return f_is_read(v) && f_at(v).side == grow_exact::Side::Inside;
+        });
+    });
+    read_ahead(ts);
+}
+
+GrowthScaffold3d::Front GrowthOperation3d::front_simplices(const std::vector<size_t>& vs)
+{
+    GrowthScaffold3d::Front front = m_scaffold.front_simplices(vs);
+    read_ahead(front.first, front.second, true);
+    return front;
 }
 
 const OptionalCut& GrowthOperation3d::rise_or_dip(const E2& e, const bool rise)
@@ -163,7 +182,7 @@ const GrowthOperation3d::OptionalPoint& GrowthOperation3d::rise_or_dip(const F3&
     // no vertex on the side `bad`, and no edge that the same rule cuts
     const grow_exact::Side bad = rise ? grow_exact::Side::Beyond : grow_exact::Side::Inside;
     bool open = a.side != bad && b.side != bad && c.side != bad;
-    for (const E2& e : m_scaffold.edges_of_face(f)) open = open && !rise_or_dip(e, rise);
+    for (const E2& e : m_scaffold.edges_of(f)) open = open && !rise_or_dip(e, rise);
     const auto rule = rise ? grow_exact::rise_on_triangle : grow_exact::dip_on_triangle;
     x = open ? rule(m_I0, a.p, b.p, c.p, a.f2, b.f2, c.f2, m_cp) : std::nullopt;
     return *x;
@@ -219,12 +238,12 @@ Rational GrowthOperation3d::cut_at(const E2& e)
     return *t;
 }
 
-size_t GrowthOperation3d::cut_edge(const E2& e)
+size_t GrowthOperation3d::cut(const E2& e)
 {
     return m_scaffold.split_edge(e, cut_at(e));
 }
 
-size_t GrowthOperation3d::cut_triangle(const F3& f)
+size_t GrowthOperation3d::cut(const F3& f)
 {
     return m_scaffold.split_face(f, *triangle_cut(f));
 }
@@ -235,9 +254,9 @@ std::vector<std::pair<E2, Rational>> GrowthOperation3d::give_up_cuts(const std::
 {
     std::vector<E2> es;
     for (const size_t v : vs)
-        for (const size_t t : m_scaffold.tids_at(v)) {
-            if (m_scaffold.label_t(t) != 2) continue;
-            for (const E2& e : m_scaffold.edges_of_tet(m_scaffold.sorted_tet(t))) {
+        for (const size_t t : m_scaffold.cells_at(v)) {
+            if (m_scaffold.label_cell(t) != 2) continue;
+            for (const E2& e : m_scaffold.edges_of(m_scaffold.sorted_cell(t))) {
                 const grow_exact::Side a = f_at(e[0]).side, b = f_at(e[1]).side;
                 if (a != grow_exact::Side::Beyond && b != grow_exact::Side::Beyond &&
                     (a == grow_exact::Side::Inside || b == grow_exact::Side::Inside))
@@ -277,22 +296,22 @@ bool GrowthOperation3d::cut_star(const size_t s)
 {
     const bool give_up = beyond(s);
     std::vector<size_t> vs{s}; // and the vertices of the root cuts
-    for (bool cut = false;; cut = true) {
-        const std::vector<size_t> ts = m_scaffold.tids_at(s);
+    for (bool has_cut = false;; has_cut = true) {
+        const std::vector<size_t> ts = m_scaffold.cells_at(s);
         read_ahead(ts);
         std::vector<E2> es;
         std::vector<F3> fs;
         for (const size_t t : ts) {
-            const T4 q = m_scaffold.sorted_tet(t), ids = ids_of(q);
-            if (!m_scaffold.allowed_t(t) || m_not_cut_memo.count(ids)) continue;
+            const T4 q = m_scaffold.sorted_cell(t), ids = ids_of(q);
+            if (!m_scaffold.allowed_cell(t) || m_not_cut_memo.count(ids)) continue;
             bool none = true; // no rule applies
-            for (const E2& e : m_scaffold.edges_of_tet(q)) {
+            for (const E2& e : m_scaffold.edges_of(q)) {
                 const CutRule rule = edge_rule(e, false);
                 none = none && rule == CutRule::None;
                 if (rule == CutRule::Root || (rule == CutRule::Rise && !near_cut(e)))
                     es.push_back(e);
             }
-            for (const F3& f : m_scaffold.faces_of(q)) {
+            for (const F3& f : m_scaffold.facets_of(q)) {
                 if (!rise_or_dip(f, true)) continue;
                 none = false;
                 if (!near_cut(f)) fs.push_back(f);
@@ -302,24 +321,24 @@ bool GrowthOperation3d::cut_star(const size_t s)
         std::vector<std::pair<E2, Rational>> between;
         if (give_up) between = give_up_cuts(vs);
         std::erase_if(between, [&](const auto& x) { return near_cut(x.first, x.second); });
-        if (es.empty() && fs.empty() && between.empty()) return cut;
+        if (es.empty() && fs.empty() && between.empty()) return has_cut;
         vector_unique(es);
         vector_unique(fs);
         for (const E2& e : es) { // a cut of this pass may be near by now
-            if (m_scaffold.tids_at_edge(e[0], e[1]).empty()) continue;
+            if (m_scaffold.cells_at(e).empty()) continue;
             const bool root = edge_rule(e, false) == CutRule::Root;
             if (!root && near_cut(e)) continue;
-            const size_t m = cut_edge(e);
+            const size_t m = cut(e);
             if (root)
                 vs.push_back(m);
             else
                 m_cut_points.push_back(m_scaffold.position(m));
         }
         for (const F3& f : fs)
-            if (!m_scaffold.tids_at_face(f).empty() && !near_cut(f))
-                m_cut_points.push_back(m_scaffold.position(cut_triangle(f)));
+            if (!m_scaffold.cells_at(f).empty() && !near_cut(f))
+                m_cut_points.push_back(m_scaffold.position(cut(f)));
         for (const auto& [e, t] : between)
-            if (!m_scaffold.tids_at_edge(e[0], e[1]).empty() && !near_cut(e, t))
+            if (!m_scaffold.cells_at(e).empty() && !near_cut(e, t))
                 m_cut_points.push_back(m_scaffold.position(m_scaffold.split_edge(e, t)));
     }
 }
@@ -392,8 +411,7 @@ void GrowthOperation3d::start_cut()
     read_f(vs);
     std::vector<E2> es = m_scaffold.all_edges();
     std::erase_if(es, [&](const E2& e) {
-        return is_far[e[0]] || is_far[e[1]] || m_scaffold.inO_e(e[0], e[1]) || beyond(e[0]) ||
-               beyond(e[1]);
+        return is_far[e[0]] || is_far[e[1]] || m_scaffold.inO_e(e) || beyond(e[0]) || beyond(e[1]);
     });
     start_cuts(std::move(es), &GrowthOperation3d::start_cut_at);
 }
@@ -403,7 +421,7 @@ void GrowthOperation3d::start_cut_beside_forbidden()
     read_f(m_scaffold.all_vids());
     std::vector<E2> es = m_scaffold.all_edges();
     std::erase_if(es, [&](const E2& e) {
-        return m_scaffold.inO_e(e[0], e[1]) || !beyond(e[0]) || !beyond(e[1]);
+        return m_scaffold.inO_e(e) || !beyond(e[0]) || !beyond(e[1]);
     });
     start_cuts(std::move(es), &GrowthOperation3d::forbidden_start_cut_at);
 }
@@ -414,9 +432,9 @@ void GrowthOperation3d::cut_level_set_crossings()
 {
     const double spacing = crossing_spacing(m_tau, m_l);
     std::vector<F3> fs;
-    for (const size_t t : m_scaffold.all_tids())
-        if (m_scaffold.allowed_t(t))
-            for (const F3& f : m_scaffold.faces_of(m_scaffold.sorted_tet(t))) fs.push_back(f);
+    for (const size_t t : m_scaffold.all_cells())
+        if (m_scaffold.allowed_cell(t))
+            for (const F3& f : m_scaffold.facets_of(m_scaffold.sorted_cell(t))) fs.push_back(f);
     vector_unique(fs);
     const std::vector<size_t> vs = m_scaffold.all_vids();
     std::vector<char> on_crossing(m_mesh.vert_capacity(), 0);
@@ -442,7 +460,7 @@ void GrowthOperation3d::cut_level_set_crossings()
     for (size_t i = 0; i < fs.size(); ++i) {
         const F3& f = fs[i];
         const auto& w = ws[i];
-        if (m_scaffold.tids_at_face(f).empty()) continue;
+        if (m_scaffold.cells_at(f).empty()) continue;
         const std::array<Vector3d, 3> p{
             {m_scaffold.position(f[0]), m_scaffold.position(f[1]), m_scaffold.position(f[2])}};
         const Vector3d x =
@@ -454,7 +472,7 @@ void GrowthOperation3d::cut_level_set_crossings()
             continue;
         }
         bool on_edge = false;
-        for (const E2& e : m_scaffold.edges_of_face(f)) {
+        for (const E2& e : m_scaffold.edges_of(f)) {
             const Vector3d a = m_scaffold.position(e[0]), u = m_scaffold.position(e[1]) - a;
             const double s = (x - a).dot(u) / u.squaredNorm();
             if (on_edge || !(s > 0 && s < 1 && (a + s * u - x).norm() < spacing)) continue;
@@ -472,7 +490,7 @@ std::optional<std::vector<size_t>> GrowthOperation3d::beyond_in_star(const size_
     if (!m_I0.has_forbidden()) return std::nullopt;
     std::vector<size_t> vs;
     for (const size_t t : m_mesh.get_one_ring_tids_for_vertex(s))
-        for (const size_t v : m_scaffold.sorted_tet(t))
+        for (const size_t v : m_scaffold.sorted_cell(t))
             if (beyond(v)) vs.push_back(v);
     vector_unique(vs);
     return vs;
@@ -483,12 +501,12 @@ void GrowthOperation3d::add_forbidden_level_set()
     std::set<F3> fs;
     std::set<E2> es;
     std::set<size_t> vs;
-    for (const size_t t : m_scaffold.all_tids()) {
-        if (!m_scaffold.allowed_t(t)) continue;
-        const T4 q = m_scaffold.sorted_tet(t);
-        for (const F3& f : m_scaffold.faces_of(q))
-            if (!m_scaffold.allowed_f(f)) fs.insert(f);
-        for (const E2& e : m_scaffold.edges_of_tet(q))
+    for (const size_t t : m_scaffold.all_cells()) {
+        if (!m_scaffold.allowed_cell(t)) continue;
+        const T4 q = m_scaffold.sorted_cell(t);
+        for (const F3& f : m_scaffold.facets_of(q))
+            if (!m_scaffold.allowed_facet(f)) fs.insert(f);
+        for (const E2& e : m_scaffold.edges_of(q))
             if (!m_scaffold.allowed_e(e)) es.insert(e);
         for (const size_t v : q)
             if (!m_scaffold.allowed_v(v)) vs.insert(v);
@@ -529,7 +547,7 @@ Key GrowthOperation3d::key(const size_t v)
     return Key{f_at(v).f2, v};
 }
 
-double GrowthOperation3d::distance_off_e(const E2& e)
+double GrowthOperation3d::distance_off(const E2& e)
 {
     if (!past_max_tol(edge_rule(e))) return 0.;
     double d = rise_or_dip(e, true) ? farthest_point(e).first : 0.;
@@ -538,7 +556,7 @@ double GrowthOperation3d::distance_off_e(const E2& e)
     return d;
 }
 
-double GrowthOperation3d::distance_off_f(const F3& f)
+double GrowthOperation3d::distance_off(const F3& f)
 {
     const OptionalPoint& cut = triangle_cut(f);
     if (!cut) return 0.;
@@ -587,7 +605,7 @@ grow_exact::InputComplex GrowthOperation3d::input_complex()
         }
     };
     for (const Tuple& t : m_mesh.get_tets())
-        if (m_scaffold.label_t(t.tid(m_mesh)) == 1) add(m_mesh.oriented_tet_vids(t));
+        if (m_scaffold.label_cell(t.tid(m_mesh)) == 1) add(m_mesh.oriented_tet_vids(t));
     for (const Tuple& t : m_mesh.get_faces())
         if (m_mesh.m_face_extra[t.fid(m_mesh)].label == 1) add(m_mesh.get_face_vids(t));
     for (const Tuple& t : m_mesh.get_edges())
@@ -665,7 +683,18 @@ bool GrowthOperation3d::off_level_set(const size_t v)
         fixed_input_vertex(v))
         return false;
     const std::vector<size_t>& ts = m_mesh.get_one_ring_tids_for_vertex(v);
-    return std::any_of(ts.begin(), ts.end(), [&](const size_t t) { return !m_scaffold.inO_t(t); });
+    return std::any_of(ts.begin(), ts.end(), [&](const size_t t) {
+        return !m_scaffold.inO_cell(t);
+    });
+}
+
+std::vector<size_t> GrowthOperation3d::all_off_level_set()
+{
+    std::vector<size_t> vs = m_scaffold.all_vids();
+    std::erase_if(vs, [&](const size_t v) { return !m_scaffold.inO_v(v); });
+    read_f(vs);
+    std::erase_if(vs, [&](const size_t v) { return !off_level_set(v); });
+    return vs;
 }
 
 GrowthOperation3d::T4 GrowthOperation3d::ids_of(const T4& t)

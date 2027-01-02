@@ -1,4 +1,4 @@
-// What the growth loops on triangle meshes (Growth2d.hpp) and tet meshes (Growth3d.hpp) share.
+// What the growth loop (Growth.hpp) and its 2D and 3D parts share.
 #pragma once
 
 #include "Parameters.h"

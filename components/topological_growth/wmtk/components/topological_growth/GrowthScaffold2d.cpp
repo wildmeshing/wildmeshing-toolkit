@@ -139,7 +139,12 @@ size_t GrowthScaffold2d::eid_of(const E2& e)
     return std::get<1>(m_mesh.tuple_from_edge(e));
 }
 
-GrowthScaffold2d::F3 GrowthScaffold2d::sorted_tri(const size_t f)
+GrowthScaffold2d::F3 GrowthScaffold2d::vids(const size_t f)
+{
+    return m_mesh.oriented_tri_vids(f);
+}
+
+GrowthScaffold2d::F3 GrowthScaffold2d::sorted_cell(const size_t f)
 {
     return sorted<3>(m_mesh.oriented_tri_vids(f));
 }
@@ -149,12 +154,12 @@ std::array<E2, 3> GrowthScaffold2d::edges_of(const F3& f)
     return {{{{f[0], f[1]}}, {{f[0], f[2]}}, {{f[1], f[2]}}}};
 }
 
-std::vector<size_t> GrowthScaffold2d::fids_at(const size_t v)
+std::vector<size_t> GrowthScaffold2d::cells_at(const size_t v)
 {
     return m_mesh.get_one_ring_fids_for_vertex(v);
 }
 
-std::vector<size_t> GrowthScaffold2d::fids_at(const E2& e)
+std::vector<size_t> GrowthScaffold2d::cells_at(const E2& e)
 {
     return m_mesh.get_incident_fids_for_edge(e[0], e[1]);
 }
@@ -180,11 +185,16 @@ std::vector<E2> GrowthScaffold2d::all_edges()
     return es;
 }
 
-std::vector<size_t> GrowthScaffold2d::all_fids()
+std::vector<size_t> GrowthScaffold2d::all_cells()
 {
     std::vector<size_t> fs;
     for (const Tuple& f : m_mesh.get_faces()) fs.push_back(f.fid(m_mesh));
     return fs;
+}
+
+size_t GrowthScaffold2d::cell_capacity()
+{
+    return m_mesh.tri_capacity();
 }
 
 bool GrowthScaffold2d::is_live(const size_t v)
@@ -192,7 +202,12 @@ bool GrowthScaffold2d::is_live(const size_t v)
     return v < m_mesh.vert_capacity() && m_mesh.tuple_from_vertex(v).is_valid(m_mesh);
 }
 
-int& GrowthScaffold2d::label_f(const size_t f)
+bool GrowthScaffold2d::is_inverted(const size_t f)
+{
+    return m_mesh.is_inverted(f);
+}
+
+int& GrowthScaffold2d::label_cell(const size_t f)
 {
     return m_mesh.m_face_extra[f].label;
 }
@@ -207,9 +222,9 @@ int& GrowthScaffold2d::label_v(const size_t v)
     return m_mesh.m_vertex_extra[v].label;
 }
 
-bool GrowthScaffold2d::inO_f(const size_t f)
+bool GrowthScaffold2d::inO_cell(const size_t f)
 {
-    return label_f(f) != 0;
+    return label_cell(f) != 0;
 }
 
 bool GrowthScaffold2d::inO_e(const E2& e)
@@ -227,40 +242,64 @@ bool GrowthScaffold2d::on_front(const size_t v)
 {
     if (!inO_v(v)) return false;
     if (m_mesh.vertex_is_on_domain_boundary(v)) return true;
-    const std::vector<size_t> fs = fids_at(v);
-    return std::any_of(fs.begin(), fs.end(), [&](const size_t f) { return !inO_f(f); });
+    const std::vector<size_t> fs = cells_at(v);
+    return std::any_of(fs.begin(), fs.end(), [&](const size_t f) { return !inO_cell(f); });
 }
 
-bool GrowthScaffold2d::front_edge(const E2& e)
+bool GrowthScaffold2d::front_facet(const E2& e)
 {
     size_t n = 0;
-    for (const size_t f : fids_at(e)) n += inO_f(f);
+    for (const size_t f : cells_at(e)) n += inO_cell(f);
     return n == 1;
 }
 
-std::vector<E2> GrowthScaffold2d::front_edges()
+GrowthScaffold2d::Front GrowthScaffold2d::front_simplices(const std::vector<size_t>& vs)
 {
-    std::vector<E2> es = all_edges();
-    std::erase_if(es, [&](const E2& e) { return !front_edge(e); });
-    return es;
+    std::vector<size_t> fs; // the triangles of O at vs; a front edge is in exactly one
+    for (const size_t v : vs)
+        for (const size_t f : m_mesh.get_one_ring_fids_for_vertex(v))
+            if (inO_cell(f)) fs.push_back(f);
+    vector_unique(fs);
+    const auto at_vs = [&](const size_t v) { return std::binary_search(vs.begin(), vs.end(), v); };
+    std::vector<E2> all, es;
+    for (const size_t f : fs)
+        for (const E2& e : edges_of(sorted_cell(f)))
+            if (at_vs(e[0]) || at_vs(e[1])) all.push_back(e);
+    std::sort(all.begin(), all.end());
+    for (size_t i = 0, n; i < all.size(); i += n) {
+        n = i + 1 < all.size() && all[i + 1] == all[i] ? 2 : 1;
+        if (n == 1) es.push_back(all[i]);
+    }
+    return {es, {}};
 }
 
-std::vector<E2> GrowthScaffold2d::front_edges_at(const std::vector<size_t>& vs)
+std::vector<GrowthScaffold2d::FoldPlace> GrowthScaffold2d::fold_places(
+    std::vector<size_t> vs,
+    const Front& front)
 {
-    std::vector<E2> es;
-    for (const size_t v : vs)
-        for (const size_t y : link(v))
-            if (front_edge({{v, y}})) es.push_back(sorted<2>({{v, y}}));
-    vector_unique(es);
-    return es;
+    for (const E2& e : front.first) vs.insert(vs.end(), e.begin(), e.end());
+    vector_unique(vs);
+    std::vector<FoldPlace> places;
+    for (const size_t v : vs) places.push_back({{v}});
+    return places;
 }
 
-std::set<size_t> GrowthScaffold2d::folds_among(const std::vector<size_t>& vs)
+std::set<GrowthScaffold2d::FoldPlace> GrowthScaffold2d::folds_among(
+    const std::vector<FoldPlace>& vs)
 {
-    std::set<size_t> folds;
-    for (const size_t v : vs)
-        if (m_mesh.vertex_is_fold(v)) folds.insert(v);
+    std::set<FoldPlace> folds;
+    for (const FoldPlace& v : vs)
+        if (m_mesh.vertex_is_fold(v[0])) folds.insert(v);
     return folds;
+}
+
+std::set<GrowthScaffold2d::FoldPlace> GrowthScaffold2d::places_off_input(const Front& front)
+{
+    std::set<FoldPlace> places;
+    for (const E2& e : front.first)
+        if (!m_mesh.edge_is_region(eid_of(e)))
+            for (const size_t v : e) places.insert({{v}});
+    return places;
 }
 
 bool GrowthScaffold2d::allowed(const int feature)
@@ -270,7 +309,7 @@ bool GrowthScaffold2d::allowed(const int feature)
     return !m_forbidden[size_t(feature)];
 }
 
-bool GrowthScaffold2d::allowed_f(const size_t f)
+bool GrowthScaffold2d::allowed_cell(const size_t f)
 {
     return m_forbid_names.empty() || allowed(m_mesh.tracked_feature_f(m_tfs, f));
 }
@@ -287,7 +326,7 @@ bool GrowthScaffold2d::allowed_v(const size_t v)
 
 bool GrowthScaffold2d::has_forbidden_face(const size_t f)
 {
-    const F3 q = sorted_tri(f);
+    const F3 q = sorted_cell(f);
     for (const E2& e : edges_of(q))
         if (!allowed_e(e)) return true;
     return std::any_of(q.begin(), q.end(), [&](const size_t v) { return !allowed_v(v); });
@@ -296,8 +335,8 @@ bool GrowthScaffold2d::has_forbidden_face(const size_t f)
 bool GrowthScaffold2d::in_lower_input_e(const E2& e)
 {
     if (label_e(e) != 1) return false;
-    const std::vector<size_t> fs = fids_at(e);
-    return std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return label_f(f) == 1; });
+    const std::vector<size_t> fs = cells_at(e);
+    return std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return label_cell(f) == 1; });
 }
 
 bool GrowthScaffold2d::in_lower_input_v(const size_t v)
@@ -311,7 +350,7 @@ bool GrowthScaffold2d::in_lower_input_v(const size_t v)
 
 bool GrowthScaffold2d::links_ok(const std::vector<size_t>& T)
 {
-    const auto in_O = [&](const size_t f) { return inO_f(f); };
+    const auto in_O = [&](const size_t f) { return inO_cell(f); };
     std::set<size_t> vs;
     for (const size_t f : T)
         for (const size_t v : m_mesh.oriented_tri_vids(f)) vs.insert(v);
@@ -328,7 +367,7 @@ bool GrowthScaffold2d::meeting_set_ok(const std::vector<size_t>& T)
     std::map<size_t, size_t> vs;
     std::set<E2> es;
     for (const size_t f : T) {
-        const F3 q = sorted_tri(f);
+        const F3 q = sorted_cell(f);
         for (const size_t v : q)
             if (inO_v(v)) vs.emplace(v, vs.size());
         for (const E2& e : edges_of(q))
@@ -355,15 +394,15 @@ bool GrowthScaffold2d::relabel(const std::vector<size_t>& T, const bool claim)
         changed.push_back(&label);
     };
     const auto none_in_O = [&](const std::vector<size_t>& fs) {
-        return std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return inO_f(f); });
+        return std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return inO_cell(f); });
     };
-    for (const size_t f : T) change(label_f(f));
+    for (const size_t f : T) change(label_cell(f));
     for (const size_t f : T) {
-        const F3 q = sorted_tri(f);
+        const F3 q = sorted_cell(f);
         for (const E2& e : edges_of(q))
-            if (int& x = label_e(e); x == from && (claim || none_in_O(fids_at(e)))) change(x);
+            if (int& x = label_e(e); x == from && (claim || none_in_O(cells_at(e)))) change(x);
         for (const size_t v : q)
-            if (int& x = label_v(v); x == from && (claim || none_in_O(fids_at(v)))) change(x);
+            if (int& x = label_v(v); x == from && (claim || none_in_O(cells_at(v)))) change(x);
     }
     if (links_ok(T) && (claim || meeting_set_ok(T))) return true;
     for (int* label : changed) *label = from;
@@ -380,7 +419,7 @@ void GrowthScaffold2d::label_input()
     }
     m_mesh.m_shared_vertex_entries.clear(); // they are one group now
     for (const E2& e : all_edges()) to_1(m_mesh.m_edge_extra[eid_of(e)].label);
-    for (const size_t f : all_fids()) to_1(m_mesh.m_face_extra[f].label);
+    for (const size_t f : all_cells()) to_1(m_mesh.m_face_extra[f].label);
 }
 
 // The engine keeps a tracked edge in the envelopes of its labels. An edge of I needs the new label
@@ -405,9 +444,11 @@ void GrowthScaffold2d::add_input_envelope()
                 continue;
             }
             edges.emplace_back(int(e[0]), int(e[1]));
-            const auto fs = fids_at(e);
+            const auto fs = cells_at(e);
             if (std::all_of(ls.begin(), ls.end(), [&](const LabelId l) { return off_I[l]; }) &&
-                std::any_of(fs.begin(), fs.end(), [&](const size_t f) { return label_f(f) != 1; }))
+                std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
+                    return label_cell(f) != 1;
+                }))
                 open.push_back(eid);
         }
     }
@@ -437,12 +478,54 @@ void GrowthScaffold2d::check_input()
                 position(v)[1]);
 }
 
+size_t GrowthScaffold2d::component(const size_t v0)
+{
+    if (const auto it = m_component_memo.find(v0); it != m_component_memo.end()) return it->second;
+    std::vector<size_t> q{v0};
+    std::unordered_set<size_t> seen{v0};
+    size_t c = v0;
+    for (size_t i = 0; i < q.size(); ++i) {
+        if (const auto it = m_component_memo.find(q[i]); it != m_component_memo.end()) {
+            c = it->second;
+            break;
+        }
+        for (const size_t v : link(q[i]))
+            if (inO_e({{q[i], v}}) && seen.insert(v).second) q.push_back(v);
+    }
+    for (const size_t v : q) m_component_memo.emplace(v, c);
+    return c;
+}
+
+std::vector<size_t> GrowthScaffold2d::add_simplices_off(const size_t f, Simplices& off)
+{
+    std::vector<size_t> beside;
+    const auto add = [&](const std::vector<size_t>& fs) {
+        beside.insert(beside.end(), fs.begin(), fs.end());
+    };
+    const F3 q = sorted_cell(f);
+    for (const size_t v : q)
+        if (inO_v(v))
+            off.components.insert(component(v));
+        else if (off.v.insert(v).second)
+            add(cells_at(v));
+    for (const E2& e : edges_of(q))
+        if (!inO_e(e) && off.e.insert(e).second) add(cells_at(e));
+    return beside;
+}
+
+std::vector<GrowthScaffold2d::F3> GrowthScaffold2d::cells_at_points(const std::vector<Vector2d>& xs)
+{
+    std::vector<F3> cells;
+    for (const auto& [f, w] : triangles_at(xs)) cells.push_back(f);
+    return cells;
+}
+
 std::vector<std::pair<GrowthScaffold2d::F3, Vector3d>> GrowthScaffold2d::triangles_at(
     const std::vector<Vector2d>& xs)
 {
     std::vector<double> best(xs.size(), -inf);
     std::vector<std::pair<F3, Vector3d>> at(xs.size());
-    for (const size_t f : all_fids()) {
+    for (const size_t f : all_cells()) {
         const F3 q = m_mesh.oriented_tri_vids(f);
         Eigen::Matrix2d M;
         for (int i = 0; i < 2; ++i) M.col(i) = position(q[size_t(i) + 1]) - position(q[0]);
@@ -472,9 +555,9 @@ void GrowthScaffold2d::write_frame(const std::string& path, const Eigen::VectorX
     const auto add = [&](const std::vector<int>& x, const int label, const int feature) {
         cells.push_back({x, label, !allowed(feature), feature});
     };
-    for (const size_t t : all_fids()) {
+    for (const size_t t : all_cells()) {
         const F3 q = m_mesh.oriented_tri_vids(t);
-        add({row[q[0]], row[q[1]], row[q[2]]}, label_f(t), m_mesh.tracked_feature_f(m_tfs, t));
+        add({row[q[0]], row[q[1]], row[q[2]]}, label_cell(t), m_mesh.tracked_feature_f(m_tfs, t));
     }
     for (const E2& e : all_edges())
         add({row[e[0]], row[e[1]]}, label_e(e), m_mesh.tracked_feature_e(m_tfs, e[0], e[1]));
@@ -489,7 +572,7 @@ std::vector<std::array<size_t, 4>> GrowthScaffold2d::feature_counts()
         counts.resize(m_tfs.names.size(), {{0, 0, 0, 0}});
         ++counts[size_t(feature)][dim];
     };
-    for (const size_t f : all_fids()) add(m_mesh.tracked_feature_f(m_tfs, f), 2);
+    for (const size_t f : all_cells()) add(m_mesh.tracked_feature_f(m_tfs, f), 2);
     for (const E2& e : all_edges()) add(m_mesh.tracked_feature_e(m_tfs, e[0], e[1]), 1);
     for (const size_t v : all_vids()) add(m_mesh.tracked_feature_v(m_tfs, v), 0);
     return counts;
@@ -500,9 +583,9 @@ std::vector<std::array<size_t, 4>> GrowthScaffold2d::feature_counts()
 size_t GrowthScaffold2d::split_edge(const E2& e, const Rational& t)
 {
     // The ids the split gives depend on the tuple: the smaller end of e, the smaller triangle.
-    const std::vector<size_t> fs = fids_at(e);
+    const std::vector<size_t> fs = cells_at(e);
     const size_t f = *std::min_element(fs.begin(), fs.end(), [&](const size_t a, const size_t b) {
-        return sorted_tri(a) < sorted_tri(b);
+        return sorted_cell(a) < sorted_cell(b);
     });
     const Tuple tuple = m_mesh.tuple_from_edge(std::min(e[0], e[1]), std::max(e[0], e[1]), f);
     const size_t m = m_mesh.vert_capacity();
@@ -526,24 +609,32 @@ bool GrowthScaffold2d::touched_v(const size_t s, const size_t v)
 bool GrowthScaffold2d::touched_e(const size_t s, const E2& e)
 {
     if (m_self_touch || e[0] == s || e[1] == s || !inO_e(e)) return false;
-    const std::vector<size_t> fs = fids_at(e);
+    const std::vector<size_t> fs = cells_at(e);
     return std::none_of(fs.begin(), fs.end(), [&](const size_t f) {
         const F3 q = m_mesh.oriented_tri_vids(f);
-        return inO_f(f) && std::find(q.begin(), q.end(), s) != q.end();
+        return inO_cell(f) && std::find(q.begin(), q.end(), s) != q.end();
     });
 }
 
 bool GrowthScaffold2d::touched(const size_t s, const size_t f)
 {
-    const F3 q = sorted_tri(f);
+    const F3 q = sorted_cell(f);
     const auto es = edges_of(q);
     return std::any_of(es.begin(), es.end(), [&](const E2& e) { return touched_e(s, e); }) ||
            std::any_of(q.begin(), q.end(), [&](const size_t v) { return touched_v(s, v); });
 }
 
+bool GrowthScaffold2d::may_need_gap_cut(const size_t s)
+{
+    const std::vector<size_t>& fs = m_mesh.get_one_ring_fids_for_vertex(s);
+    return std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
+        return has_forbidden_face(f) || touched(s, f);
+    });
+}
+
 bool GrowthScaffold2d::claimable(const size_t s, const size_t f)
 {
-    return allowed_f(f) && !has_forbidden_face(f) && !touched(s, f);
+    return allowed_cell(f) && !has_forbidden_face(f) && !touched(s, f);
 }
 
 template <size_t N>
@@ -556,10 +647,10 @@ bool GrowthScaffold2d::permission_counts(
             return std::binary_search(beyond->begin(), beyond->end(), v);
         }))
         return false;
-    const std::vector<size_t> fs = fids_at(x[0]);
+    const std::vector<size_t> fs = cells_at(x[0]);
     return std::any_of(fs.begin(), fs.end(), [&](const size_t f) {
         const F3 q = m_mesh.oriented_tri_vids(f);
-        return allowed_f(f) && std::all_of(x.begin(), x.end(), [&](const size_t v) {
+        return allowed_cell(f) && std::all_of(x.begin(), x.end(), [&](const size_t v) {
                    return std::find(q.begin(), q.end(), v) != q.end();
                });
     });
@@ -600,16 +691,16 @@ GapCut GrowthScaffold2d::gap_cut_due(
     const bool through_s = forbidden_v(s, s, beyond);
     for (const size_t x : link(s)) { // the edges (s, x)
         if (!(through_s || forbidden_v(s, x, beyond)) || forbidden_e(s, {{s, x}}, beyond)) continue;
-        const std::vector<size_t> fs = fids_at(E2{{s, x}});
+        const std::vector<size_t> fs = cells_at(E2{{s, x}});
         if (std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return large(f); }) ||
-            std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return allowed_f(f); }))
+            std::none_of(fs.begin(), fs.end(), [&](const size_t f) { return allowed_cell(f); }))
             continue;
         ++g.n;
         g.w.insert(x);
     }
-    for (const size_t f : fids_at(s)) { // the triangles (s, x, y)
-        if (!allowed_f(f)) continue;
-        const F3 q = sorted_tri(f);
+    for (const size_t f : cells_at(s)) { // the triangles (s, x, y)
+        if (!allowed_cell(f)) continue;
+        const F3 q = sorted_cell(f);
         E2 e;
         std::copy_if(q.begin(), q.end(), e.begin(), [&](const size_t v) { return v != s; });
         const auto [x, y] = e;

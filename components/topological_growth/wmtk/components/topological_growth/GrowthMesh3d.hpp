@@ -23,7 +23,8 @@
 
 namespace wmtk::components::topological_growth {
 
-class Growth3d;
+template <int D>
+class Growth;
 class GrowthOperation3d;
 
 /// What Growth keeps of a vertex. The flags are not exclusive; m_is_on_surface is their union.
@@ -214,11 +215,55 @@ public:
      */
     /// Each band tet takes the output tags of its entry (`entries` by tid) in place of its own; its
     /// overlays stay. A face inside the band loses its face tags, but one of I.
-    void set_offset_tet_tags(const std::vector<size_t>& entries);
+    void set_offset_tags(const std::vector<size_t>& entries);
     /// Then a region face stays tracked only if it still bounds two regions or is of I: else it
     /// would be held as a surface that bounds nothing.
     void untrack_covered_boundaries();
     void warn_if_offset_reaches_domain_boundary() const;
+    /// @}
+
+    /**
+     * @name What the loop needs of the mesh
+     * @{
+     */
+    /// The mesh and O before a trial, by the ids of then.
+    struct Copy
+    {
+        std::vector<VertexConnectivity> vertices;
+        std::vector<TetrahedronConnectivity> cells;
+        std::decay_t<decltype(m_vertex_attribute.m_attributes)> vertex_attribute;
+        std::decay_t<decltype(m_vertex_extra.m_attributes)> vertex_extra;
+        std::decay_t<decltype(m_edge_attribute.m_attributes)> edge_attribute;
+        std::decay_t<decltype(m_feature_edge_attribute.m_attributes)> feature_edge_attribute;
+        std::decay_t<decltype(m_face_attribute.m_attributes)> face_attribute;
+        std::decay_t<decltype(m_face_extra.m_attributes)> face_extra;
+        std::decay_t<decltype(m_tet_attribute.m_attributes)> tet_attribute;
+        std::decay_t<decltype(m_tet_extra.m_attributes)> tet_extra;
+        const std::vector<size_t>& cells_at(const size_t v) const
+        {
+            return vertices[v].m_conn_tets;
+        }
+        const std::array<size_t, 4>& vids(const size_t c) const { return cells[c].m_indices; }
+        bool inO(const size_t c) const { return tet_extra[c].label != 0; }
+        /// Whether a simplex with that many cells in O and off O was on the front. 2D and 3D
+        /// differ: in 2D one on the boundary of the domain was.
+        static bool on_front(const size_t in, const size_t off) { return in > 0 && off > 0; }
+    };
+    /// Copies the entries of a vertex or a tet to `kept`, or back.
+    void copy_vertex(Copy& kept, size_t v, bool back);
+    void copy_cell(Copy& kept, size_t c, bool back);
+    /// Removes the vertices and tets with these ids and above. Their ids are never used again.
+    void remove_from(size_t first_vertex, size_t first_cell);
+    /// Computes the quality of a tet anew; its AMIPS energy.
+    double read_energy(size_t c);
+    void swap_all()
+    {
+        swap_all_edges_all();
+        swap_all_faces();
+    }
+    /// What the engine's passes need besides, set for the remeshing alone.
+    void prepare_passes();
+    void release_front();
     /// @}
 
     bool vertex_is_on_domain_boundary(const size_t vid) const
@@ -340,7 +385,7 @@ public:
     /// @}
 
 private:
-    friend class Growth3d; // it calls the engine's protected functions
+    friend class Growth<3>; // it calls the engine's protected functions
     friend class GrowthScaffold3d;
     friend class GrowthOperation3d;
     /// Set while Growth remeshes: the smoothing and the folds ask it about the distance to I.

@@ -297,8 +297,9 @@ const Vector3d& GrowthScaffold3d::position(const size_t v)
 
 // TetMesh::Tuple::eid(): the lowest tet at both ends times 6 plus the local edge, read by merging
 // the ends' sorted tet lists; tuple_from_edge() would build the whole list first.
-size_t GrowthScaffold3d::eid_of(const size_t a, const size_t b)
+size_t GrowthScaffold3d::eid_of(const E2& e)
 {
+    const auto [a, b] = e;
     const std::vector<size_t>& ta = m_mesh.get_one_ring_tids_for_vertex(a);
     const std::vector<size_t>& tb = m_mesh.get_one_ring_tids_for_vertex(b);
     for (size_t i = 0, j = 0; i < ta.size() && j < tb.size();) {
@@ -316,7 +317,7 @@ size_t GrowthScaffold3d::eid_of(const size_t a, const size_t b)
             break;
         }
     }
-    return m_mesh.tuple_from_edge({{a, b}}).eid(m_mesh);
+    return m_mesh.tuple_from_edge(e).eid(m_mesh);
 }
 
 size_t GrowthScaffold3d::fid_of(const F3& f)
@@ -324,26 +325,31 @@ size_t GrowthScaffold3d::fid_of(const F3& f)
     return std::get<1>(m_mesh.tuple_from_face(f));
 }
 
-GrowthScaffold3d::T4 GrowthScaffold3d::sorted_tet(const size_t tid)
+GrowthScaffold3d::T4 GrowthScaffold3d::vids(const size_t tid)
+{
+    return m_mesh.oriented_tet_vids(tid);
+}
+
+GrowthScaffold3d::T4 GrowthScaffold3d::sorted_cell(const size_t tid)
 {
     return sorted<4>(m_mesh.oriented_tet_vids(tid));
 }
 
 GrowthScaffold3d::F3 GrowthScaffold3d::face_opposite(const size_t v, const size_t t)
 {
-    const T4 q = sorted_tet(t);
+    const T4 q = sorted_cell(t);
     F3 f;
     std::copy_if(q.begin(), q.end(), f.begin(), [&](const size_t x) { return x != v; });
     return f;
 }
 
-std::array<GrowthScaffold3d::F3, 4> GrowthScaffold3d::faces_of(const T4& t)
+std::array<GrowthScaffold3d::F3, 4> GrowthScaffold3d::facets_of(const T4& t)
 {
     return {
         {{{t[0], t[1], t[2]}}, {{t[0], t[1], t[3]}}, {{t[0], t[2], t[3]}}, {{t[1], t[2], t[3]}}}};
 }
 
-std::array<E2, 6> GrowthScaffold3d::edges_of_tet(const T4& t)
+std::array<E2, 6> GrowthScaffold3d::edges_of(const T4& t)
 {
     return {
         {{{t[0], t[1]}},
@@ -354,32 +360,32 @@ std::array<E2, 6> GrowthScaffold3d::edges_of_tet(const T4& t)
          {{t[2], t[3]}}}};
 }
 
-std::array<E2, 3> GrowthScaffold3d::edges_of_face(const F3& f)
+std::array<E2, 3> GrowthScaffold3d::edges_of(const F3& f)
 {
     return {{{{f[0], f[1]}}, {{f[0], f[2]}}, {{f[1], f[2]}}}};
 }
 
-std::vector<size_t> GrowthScaffold3d::tids_at(const size_t v)
+std::vector<size_t> GrowthScaffold3d::cells_at(const size_t v)
 {
     return m_mesh.get_one_ring_tids_for_vertex(v);
 }
 
-std::vector<size_t> GrowthScaffold3d::tids_at_edge(const size_t a, const size_t b)
+std::vector<size_t> GrowthScaffold3d::cells_at(const E2& e)
 {
-    return m_mesh.get_incident_tids_for_edge(a, b);
+    return m_mesh.get_incident_tids_for_edge(e[0], e[1]);
 }
 
-std::vector<size_t> GrowthScaffold3d::tids_at_face(const F3& f)
+std::vector<size_t> GrowthScaffold3d::cells_at(const F3& f)
 {
     return m_mesh.tets_of_face(f);
 }
 
-std::vector<GrowthScaffold3d::F3> GrowthScaffold3d::faces_at_edge(const size_t a, const size_t b)
+std::vector<GrowthScaffold3d::F3> GrowthScaffold3d::facets_at(const E2& e)
 {
     std::set<F3> fs;
-    for (const size_t t : tids_at_edge(a, b))
+    for (const size_t t : cells_at(e))
         for (const size_t x : m_mesh.oriented_tet_vids(t))
-            if (x != a && x != b) fs.insert(sorted<3>({{a, b, x}}));
+            if (x != e[0] && x != e[1]) fs.insert(sorted<3>({{e[0], e[1], x}}));
     return std::vector<F3>(fs.begin(), fs.end());
 }
 
@@ -408,11 +414,16 @@ std::vector<GrowthScaffold3d::F3> GrowthScaffold3d::all_faces()
     return fs;
 }
 
-std::vector<size_t> GrowthScaffold3d::all_tids()
+std::vector<size_t> GrowthScaffold3d::all_cells()
 {
     std::vector<size_t> ts;
     for (const Tuple& t : m_mesh.get_tets()) ts.push_back(t.tid(m_mesh));
     return ts;
+}
+
+size_t GrowthScaffold3d::cell_capacity()
+{
+    return m_mesh.tet_capacity();
 }
 
 bool GrowthScaffold3d::is_live(const size_t v)
@@ -420,7 +431,12 @@ bool GrowthScaffold3d::is_live(const size_t v)
     return v < m_mesh.vert_capacity() && m_mesh.tuple_from_vertex(v).is_valid(m_mesh);
 }
 
-int& GrowthScaffold3d::label_t(const size_t t)
+bool GrowthScaffold3d::is_inverted(const size_t t)
+{
+    return m_mesh.is_inverted(m_mesh.tuple_from_tet(t));
+}
+
+int& GrowthScaffold3d::label_cell(const size_t t)
 {
     return m_mesh.m_tet_extra[t].label;
 }
@@ -432,7 +448,7 @@ int& GrowthScaffold3d::label_f(const F3& f)
 
 int& GrowthScaffold3d::label_e(const E2& e)
 {
-    return m_mesh.m_edge_attribute[eid_of(e[0], e[1])].label;
+    return m_mesh.m_edge_attribute[eid_of(e)].label;
 }
 
 int& GrowthScaffold3d::label_v(const size_t v)
@@ -440,9 +456,9 @@ int& GrowthScaffold3d::label_v(const size_t v)
     return m_mesh.m_vertex_extra[v].label;
 }
 
-bool GrowthScaffold3d::inO_t(const size_t t)
+bool GrowthScaffold3d::inO_cell(const size_t t)
 {
-    return label_t(t) != 0;
+    return label_cell(t) != 0;
 }
 
 bool GrowthScaffold3d::inO_f(const F3& f)
@@ -450,9 +466,9 @@ bool GrowthScaffold3d::inO_f(const F3& f)
     return label_f(f) != 0;
 }
 
-bool GrowthScaffold3d::inO_e(const size_t a, const size_t b)
+bool GrowthScaffold3d::inO_e(const E2& e)
 {
-    return label_e({{a, b}}) != 0;
+    return label_e(e) != 0;
 }
 
 bool GrowthScaffold3d::inO_v(const size_t v)
@@ -466,28 +482,27 @@ bool GrowthScaffold3d::on_front(const size_t v)
     if (!inO_v(v)) return false;
     if (m_mesh.vertex_is_on_domain_boundary(v)) return true;
     const std::vector<size_t>& ts = m_mesh.get_one_ring_tids_for_vertex(v);
-    return std::any_of(ts.begin(), ts.end(), [&](const size_t t) { return !inO_t(t); });
+    return std::any_of(ts.begin(), ts.end(), [&](const size_t t) { return !inO_cell(t); });
 }
 
-bool GrowthScaffold3d::front_face(const F3& f)
+bool GrowthScaffold3d::front_facet(const F3& f)
 {
     size_t n = 0;
-    for (const size_t t : tids_at_face(f)) n += inO_t(t);
+    for (const size_t t : cells_at(f)) n += inO_cell(t);
     return n == 1;
 }
 
-std::pair<std::vector<E2>, std::vector<GrowthScaffold3d::F3>> GrowthScaffold3d::front_simplices(
-    const std::vector<size_t>& vs)
+GrowthScaffold3d::Front GrowthScaffold3d::front_simplices(const std::vector<size_t>& vs)
 {
     std::vector<size_t> ts; // the tets of O at vs; a front face is in exactly one
     for (const size_t v : vs)
         for (const size_t t : m_mesh.get_one_ring_tids_for_vertex(v))
-            if (inO_t(t)) ts.push_back(t);
+            if (inO_cell(t)) ts.push_back(t);
     vector_unique(ts);
     const auto at_vs = [&](const size_t v) { return std::binary_search(vs.begin(), vs.end(), v); };
     std::vector<F3> all, fs;
     for (const size_t t : ts)
-        for (const F3& f : faces_of(sorted_tet(t)))
+        for (const F3& f : facets_of(sorted_cell(t)))
             if (std::any_of(f.begin(), f.end(), at_vs)) all.push_back(f);
     std::sort(all.begin(), all.end());
     std::vector<E2> es;
@@ -495,7 +510,7 @@ std::pair<std::vector<E2>, std::vector<GrowthScaffold3d::F3>> GrowthScaffold3d::
         n = i + 1 < all.size() && all[i + 1] == all[i] ? 2 : 1;
         if (n == 2) continue;
         fs.push_back(all[i]);
-        for (const E2& e : edges_of_face(all[i])) es.push_back(e);
+        for (const E2& e : edges_of(all[i])) es.push_back(e);
     }
     vector_unique(es);
     return {es, fs};
@@ -516,6 +531,15 @@ std::set<E2> GrowthScaffold3d::folds_among(const std::vector<E2>& es)
     return folds;
 }
 
+std::set<E2> GrowthScaffold3d::places_off_input(const Front& front)
+{
+    std::set<E2> places;
+    for (const F3& f : front.second)
+        if (!m_mesh.face_is_region(fid_of(f)))
+            for (const E2& e : edges_of(f)) places.insert(e);
+    return places;
+}
+
 bool GrowthScaffold3d::allowed(const int feature)
 {
     while (m_forbidden.size() < m_tfs.names.size())
@@ -523,12 +547,12 @@ bool GrowthScaffold3d::allowed(const int feature)
     return !m_forbidden[size_t(feature)];
 }
 
-bool GrowthScaffold3d::allowed_t(const size_t t)
+bool GrowthScaffold3d::allowed_cell(const size_t t)
 {
     return m_forbid_names.empty() || allowed(m_mesh.tracked_feature_t(m_tfs, t));
 }
 
-bool GrowthScaffold3d::allowed_f(const F3& f)
+bool GrowthScaffold3d::allowed_facet(const F3& f)
 {
     return m_forbid_names.empty() || allowed(m_mesh.tracked_feature_f(m_tfs, f));
 }
@@ -546,11 +570,11 @@ bool GrowthScaffold3d::allowed_v(const size_t v)
 bool GrowthScaffold3d::has_forbidden_face(const size_t t)
 {
     if (m_forbid_names.empty()) return false;
-    const T4 q = sorted_tet(t);
+    const T4 q = sorted_cell(t);
     const auto [it, unread] = m_forbidden_face_memo.try_emplace(q);
     if (!unread) return it->second;
-    for (const F3& f : faces_of(q)) it->second = it->second || !allowed_f(f);
-    for (const E2& e : edges_of_tet(q)) it->second = it->second || !allowed_e(e);
+    for (const F3& f : facets_of(q)) it->second = it->second || !allowed_facet(f);
+    for (const E2& e : edges_of(q)) it->second = it->second || !allowed_e(e);
     for (const size_t v : q) it->second = it->second || !allowed_v(v);
     return it->second;
 }
@@ -558,19 +582,19 @@ bool GrowthScaffold3d::has_forbidden_face(const size_t t)
 bool GrowthScaffold3d::in_lower_input_f(const F3& f)
 {
     if (label_f(f) != 1) return false;
-    for (const size_t t : tids_at_face(f))
-        if (label_t(t) == 1) return false;
+    for (const size_t t : cells_at(f))
+        if (label_cell(t) == 1) return false;
     return true;
 }
 
 bool GrowthScaffold3d::in_lower_input_e(const E2& e)
 {
     if (label_e(e) != 1) return false;
-    const std::vector<size_t> ts = tids_at_edge(e[0], e[1]);
-    if (std::none_of(ts.begin(), ts.end(), [&](const size_t t) { return label_t(t) == 1; }))
+    const std::vector<size_t> ts = cells_at(e);
+    if (std::none_of(ts.begin(), ts.end(), [&](const size_t t) { return label_cell(t) == 1; }))
         return true;
     // an edge of a tet of I that is also on a triangle of I_{<k}
-    const std::vector<F3> fs = faces_at_edge(e[0], e[1]);
+    const std::vector<F3> fs = facets_at(e);
     return std::any_of(fs.begin(), fs.end(), [&](const F3& f) { return in_lower_input_f(f); });
 }
 
@@ -586,7 +610,7 @@ bool GrowthScaffold3d::in_lower_input_v(const size_t v)
 // The edges between two vertices of I_{<k} are checked: else O could touch itself along them.
 bool GrowthScaffold3d::links_ok(const std::vector<size_t>& T)
 {
-    const auto in_O = [&](const size_t t) { return inO_t(t); };
+    const auto in_O = [&](const size_t t) { return inO_cell(t); };
     std::set<size_t> vs, lower;
     for (const size_t t : T)
         for (const size_t v : m_mesh.oriented_tet_vids(t)) vs.insert(v);
@@ -596,33 +620,45 @@ bool GrowthScaffold3d::links_ok(const std::vector<size_t>& T)
         else if (!utils::vertex_is_manifold(m_mesh, m_mesh.tuple_from_vertex(v), in_O))
             return false;
     for (const size_t t : T)
-        for (const E2& e : edges_of_tet(sorted_tet(t)))
+        for (const E2& e : edges_of(sorted_cell(t)))
             if (lower.count(e[0]) && lower.count(e[1]) && !in_lower_input_e(e) &&
                 !utils::edge_is_manifold(m_mesh, m_mesh.tuple_from_edge(e), in_O))
                 return false;
     return true;
 }
 
-bool GrowthScaffold3d::acyclic(
-    const std::map<size_t, size_t>& nv,
-    const std::map<E2, size_t>& ne,
-    const std::map<F3, size_t>& nf,
-    const std::vector<size_t>& tets)
+bool GrowthScaffold3d::acyclic(const Simplices& s, const std::vector<size_t>& tets)
 {
     std::array<std::vector<std::vector<size_t>>, 4> x; // per simplex its facets, by their numbers
-    x[0].resize(nv.size()), x[1].resize(ne.size()), x[2].resize(nf.size());
+    x[0].resize(s.v.size()), x[1].resize(s.e.size()), x[2].resize(s.f.size());
     const auto put = [](std::vector<size_t>& facets, const auto& numbers, const auto& facet) {
         if (const auto it = numbers.find(facet); it != numbers.end()) facets.push_back(it->second);
     };
-    for (const auto& [e, i] : ne)
-        for (const size_t v : e) put(x[1][i], nv, v);
-    for (const auto& [f, i] : nf)
-        for (const E2& e : edges_of_face(f)) put(x[2][i], ne, e);
+    for (const auto& [e, i] : s.e)
+        for (const size_t v : e) put(x[1][i], s.v, v);
+    for (const auto& [f, i] : s.f)
+        for (const E2& e : edges_of(f)) put(x[2][i], s.e, e);
     for (const size_t t : tets) {
         x[3].emplace_back();
-        for (const F3& f : faces_of(sorted_tet(t))) put(x[3].back(), nf, f);
+        for (const F3& f : facets_of(sorted_cell(t))) put(x[3].back(), s.f, f);
     }
     return grow_exact::acyclic(x);
+}
+
+std::vector<size_t> GrowthScaffold3d::add_simplices_off(const size_t t, Simplices& off)
+{
+    std::vector<size_t> beside;
+    const auto add = [&](const std::vector<size_t>& ts) {
+        beside.insert(beside.end(), ts.begin(), ts.end());
+    };
+    const T4 q = sorted_cell(t);
+    for (const size_t v : q)
+        if (!inO_v(v) && off.v.emplace(v, off.v.size()).second) add(cells_at(v));
+    for (const E2& e : edges_of(q))
+        if (!inO_e(e) && off.e.emplace(e, off.e.size()).second) add(cells_at(e));
+    for (const F3& f : facets_of(q))
+        if (!inO_f(f) && off.f.emplace(f, off.f.size()).second) add(cells_at(f));
+    return beside;
 }
 
 // A subcomplex of R^3 is contractible iff its homology relative to one of its vertices is 0.
@@ -630,22 +666,20 @@ bool GrowthScaffold3d::meeting_set_ok(const std::vector<size_t>& T)
 {
     if (m_self_touch) return true;
     size_t v0 = size_t(-1);
-    std::map<size_t, size_t> nv;
-    std::map<E2, size_t> ne;
-    std::map<F3, size_t> nf;
+    Simplices x;
     for (const size_t t : T) {
-        const T4 q = sorted_tet(t);
+        const T4 q = sorted_cell(t);
         for (const size_t v : q) {
             if (!inO_v(v)) continue;
             if (v0 == size_t(-1)) v0 = v;
-            if (v != v0) nv.emplace(v, nv.size());
+            if (v != v0) x.v.emplace(v, x.v.size());
         }
-        for (const E2& e : edges_of_tet(q))
-            if (inO_e(e[0], e[1])) ne.emplace(e, ne.size());
-        for (const F3& f : faces_of(q))
-            if (inO_f(f)) nf.emplace(f, nf.size());
+        for (const E2& e : edges_of(q))
+            if (inO_e(e)) x.e.emplace(e, x.e.size());
+        for (const F3& f : facets_of(q))
+            if (inO_f(f)) x.f.emplace(f, x.f.size());
     }
-    return v0 != size_t(-1) && acyclic(nv, ne, nf, {});
+    return v0 != size_t(-1) && acyclic(x, {});
 }
 
 // O stays pure: a simplex not in I goes with the last tet of O at it. The meeting set is read
@@ -660,19 +694,19 @@ bool GrowthScaffold3d::relabel(const std::vector<size_t>& T, const bool claim)
         changed.push_back({&label, x});
     };
     const auto none_in_O = [&](const std::vector<size_t>& ts) {
-        return std::none_of(ts.begin(), ts.end(), [&](const size_t t) { return inO_t(t); });
+        return std::none_of(ts.begin(), ts.end(), [&](const size_t t) { return inO_cell(t); });
     };
-    for (const size_t t : T) change(label_t(t), sorted_tet(t));
+    for (const size_t t : T) change(label_cell(t), sorted_cell(t));
     for (const size_t t : T) {
-        const T4 q = sorted_tet(t);
-        for (const F3& f : faces_of(q))
-            if (int& x = label_f(f); x == from && (claim || none_in_O(tids_at_face(f))))
+        const T4 q = sorted_cell(t);
+        for (const F3& f : facets_of(q))
+            if (int& x = label_f(f); x == from && (claim || none_in_O(cells_at(f))))
                 change(x, {{f[0], f[1], f[2], f[2]}});
-        for (const E2& e : edges_of_tet(q))
-            if (int& x = label_e(e); x == from && (claim || none_in_O(tids_at_edge(e[0], e[1]))))
+        for (const E2& e : edges_of(q))
+            if (int& x = label_e(e); x == from && (claim || none_in_O(cells_at(e))))
                 change(x, {{e[0], e[1], e[1], e[1]}});
         for (const size_t v : q)
-            if (int& x = label_v(v); x == from && (claim || none_in_O(tids_at(v))))
+            if (int& x = label_v(v); x == from && (claim || none_in_O(cells_at(v))))
                 change(x, {{v, v, v, v}});
     }
     if (!links_ok(T) || !(claim || meeting_set_ok(T))) {
@@ -680,7 +714,7 @@ bool GrowthScaffold3d::relabel(const std::vector<size_t>& T, const bool claim)
         return false;
     }
     for (const size_t t : T) {
-        const T4 q = sorted_tet(t);
+        const T4 q = sorted_cell(t);
         changed_at({q.begin(), q.end()});
     }
     // a changed simplex is in Cl St(v) for every vertex v of a tet at it
@@ -703,9 +737,9 @@ void GrowthScaffold3d::label_input()
             m_mesh.m_vertex_extra[v].offset = int(m_group[size_t(m_mesh.m_vertex_extra[v].offset)]);
     }
     m_mesh.m_shared_vertex_entries.clear(); // they are one group now
-    for (const E2& e : all_edges()) to_1(m_mesh.m_edge_attribute[eid_of(e[0], e[1])].label);
+    for (const E2& e : all_edges()) to_1(m_mesh.m_edge_attribute[eid_of(e)].label);
     for (const F3& f : all_faces()) to_1(m_mesh.m_face_extra[fid_of(f)].label);
-    for (const size_t t : all_tids()) to_1(m_mesh.m_tet_extra[t].label);
+    for (const size_t t : all_cells()) to_1(m_mesh.m_tet_extra[t].label);
 }
 
 // The engine keeps a tracked face in the envelopes of its labels. A face of I needs the new label
@@ -731,9 +765,11 @@ void GrowthScaffold3d::add_input_envelope()
                 continue;
             }
             triangles.emplace_back(int(f[0]), int(f[1]), int(f[2]));
-            const auto ts = tids_at_face(f);
+            const auto ts = cells_at(f);
             if (std::all_of(ls.begin(), ls.end(), [&](const LabelId l) { return off_I[l]; }) &&
-                std::any_of(ts.begin(), ts.end(), [&](const size_t t) { return label_t(t) != 1; }))
+                std::any_of(ts.begin(), ts.end(), [&](const size_t t) {
+                    return label_cell(t) != 1;
+                }))
                 open.push_back(fid);
         }
     }
@@ -769,14 +805,14 @@ void GrowthScaffold3d::changed_at(const std::vector<size_t>& vs)
 {
     ++m_changes;
     m_changed.resize(m_mesh.vert_capacity());
-    for (const size_t v : vs) m_changed[v].tets_changed = m_changed[v].star_changed = m_changes;
+    for (const size_t v : vs) m_changed[v].cells_changed = m_changed[v].star_changed = m_changes;
 }
 
-std::vector<GrowthScaffold3d::T4> GrowthScaffold3d::tets_at(const std::vector<Vector3d>& xs)
+std::vector<GrowthScaffold3d::T4> GrowthScaffold3d::cells_at_points(const std::vector<Vector3d>& xs)
 {
     std::vector<double> best(xs.size(), -inf);
     std::vector<T4> at(xs.size());
-    for (const size_t t : all_tids()) {
+    for (const size_t t : all_cells()) {
         const T4 q = m_mesh.oriented_tet_vids(t);
         Eigen::Matrix3d M;
         for (int i = 0; i < 3; ++i) M.col(i) = position(q[size_t(i) + 1]) - position(q[0]);
@@ -800,7 +836,7 @@ std::vector<std::array<size_t, 4>> GrowthScaffold3d::feature_counts()
         counts.resize(m_tfs.names.size(), {{0, 0, 0, 0}});
         ++counts[size_t(feature)][dim];
     };
-    for (const size_t t : all_tids()) add(m_mesh.tracked_feature_t(m_tfs, t), 3);
+    for (const size_t t : all_cells()) add(m_mesh.tracked_feature_t(m_tfs, t), 3);
     for (const F3& f : all_faces()) add(m_mesh.tracked_feature_f(m_tfs, f), 2);
     for (const E2& e : all_edges()) add(m_mesh.tracked_feature_e(m_tfs, e[0], e[1]), 1);
     for (const size_t v : all_vids()) add(m_mesh.tracked_feature_v(m_tfs, v), 0);
@@ -847,26 +883,26 @@ size_t GrowthScaffold3d::split_face(const F3& f, const Vector3r& x)
 // a triangle in O has its vertices in O, which are read first.
 bool GrowthScaffold3d::touched_v(const size_t s, const size_t v)
 {
-    return !m_self_touch && v != s && inO_v(v) && !inO_e(s, v);
+    return !m_self_touch && v != s && inO_v(v) && !inO_e({{s, v}});
 }
 
 bool GrowthScaffold3d::touched_e(const size_t s, const E2& e)
 {
-    return !m_self_touch && e[0] != s && e[1] != s && inO_v(e[0]) && inO_v(e[1]) &&
-           inO_e(e[0], e[1]) && !inO_f({{s, e[0], e[1]}});
+    return !m_self_touch && e[0] != s && e[1] != s && inO_v(e[0]) && inO_v(e[1]) && inO_e(e) &&
+           !inO_f({{s, e[0], e[1]}});
 }
 
 bool GrowthScaffold3d::touched_f(const size_t t, const F3& f)
 {
-    return !m_self_touch && !inO_t(t) &&
+    return !m_self_touch && !inO_cell(t) &&
            std::all_of(f.begin(), f.end(), [&](const size_t v) { return inO_v(v); }) && inO_f(f);
 }
 
 bool GrowthScaffold3d::touched(const size_t s, const size_t t)
 {
-    if (m_self_touch || inO_t(t)) return false;
+    if (m_self_touch || inO_cell(t)) return false;
     const F3 f = face_opposite(s, t);
-    const auto es = edges_of_face(f);
+    const auto es = edges_of(f);
     return std::any_of(f.begin(), f.end(), [&](const size_t v) { return touched_v(s, v); }) ||
            std::any_of(es.begin(), es.end(), [&](const E2& e) { return touched_e(s, e); }) ||
            touched_f(t, f);
@@ -874,7 +910,7 @@ bool GrowthScaffold3d::touched(const size_t s, const size_t t)
 
 bool GrowthScaffold3d::claimable(const size_t s, const size_t t)
 {
-    return allowed_t(t) && !has_forbidden_face(t) && !touched(s, t);
+    return allowed_cell(t) && !has_forbidden_face(t) && !touched(s, t);
 }
 
 template <size_t N>
@@ -882,8 +918,8 @@ bool GrowthScaffold3d::on_allowed_tet(const std::array<size_t, N>& x)
 {
     const std::vector<size_t>& ts = m_mesh.get_one_ring_tids_for_vertex(x[0]);
     return std::any_of(ts.begin(), ts.end(), [&](const size_t t) {
-        const T4 q = sorted_tet(t);
-        return allowed_t(t) && std::all_of(x.begin(), x.end(), [&](const size_t v) {
+        const T4 q = sorted_cell(t);
+        return allowed_cell(t) && std::all_of(x.begin(), x.end(), [&](const size_t v) {
                    return std::find(q.begin(), q.end(), v) != q.end();
                });
     });
@@ -923,12 +959,12 @@ bool GrowthScaffold3d::forbidden_e(
 
 bool GrowthScaffold3d::forbidden_f(const F3& f, const std::optional<std::vector<size_t>>& beyond)
 {
-    return !allowed_f(f) && permission_counts(f, beyond);
+    return !allowed_facet(f) && permission_counts(f, beyond);
 }
 
 bool GrowthScaffold3d::large(const size_t t)
 {
-    const T4 q = sorted_tet(t);
+    const T4 q = sorted_cell(t);
     const auto [it, unread] = m_large_memo.try_emplace(q);
     if (unread) {
         std::array<Vector3r, 4> x;
@@ -963,7 +999,7 @@ GapCut GrowthScaffold3d::gap_cut_due(
     for (const size_t t : ts) {
         const F3 f = face_opposite(s, t);
         vs.insert(vs.end(), f.begin(), f.end());
-        for (const E2& e : edges_of_face(f)) es.push_back(e);
+        for (const E2& e : edges_of(f)) es.push_back(e);
         fs.push_back({t, f, large(t)});
     }
     vector_unique(vs);
@@ -984,7 +1020,7 @@ GapCut GrowthScaffold3d::gap_cut_due(
     for (const auto& [t, f, big] : fs) {
         if (!big) continue;
         for (const size_t v : f) at_v(v).large = true;
-        for (const E2& e : edges_of_face(f)) at_e(e).large = true;
+        for (const E2& e : edges_of(f)) at_e(e).large = true;
     }
     GapCut g;
     const bool through_s = forbidden_v(s, s, beyond);
@@ -1007,7 +1043,7 @@ GapCut GrowthScaffold3d::gap_cut_due(
         if (!fe.x && (fx.x || fy.x)) g.opposite.insert(e);
     }
     for (const auto& [t, f, big] : fs) { // the tets (s, x, y, z)
-        if (!allowed_t(t) || !big) continue;
+        if (!allowed_cell(t) || !big) continue;
         std::vector<size_t> w; // the vertices of the forbidden faces off s
         if (touched_f(t, f) || forbidden_f(f, beyond)) w.assign(f.begin(), f.end());
         bool through = through_s;
@@ -1015,7 +1051,7 @@ GapCut GrowthScaffold3d::gap_cut_due(
             through = through || at_v(v).sx;
             if (at_v(v).x) w.push_back(v);
         }
-        for (const E2& e : edges_of_face(f)) {
+        for (const E2& e : edges_of(f)) {
             through = through || at_e(e).sx;
             if (at_e(e).x) w.insert(w.end(), e.begin(), e.end());
         }
@@ -1023,7 +1059,7 @@ GapCut GrowthScaffold3d::gap_cut_due(
         ++g.n;
         if (through) w.assign(f.begin(), f.end());
         g.w.insert(w.begin(), w.end());
-        for (const E2& e : edges_of_face(f))
+        for (const E2& e : edges_of(f))
             if (!at_e(e).x && (at_v(e[0]).x || at_v(e[1]).x)) g.opposite.insert(e);
     }
     return g;
@@ -1048,18 +1084,21 @@ void GrowthScaffold3d::write_frame(const std::string& path, const Eigen::VectorX
         V.row(i) = position(vs[i]);
     }
     std::vector<FrameCell> cells;
-    for (const size_t t : all_tids()) {
+    for (const size_t t : all_cells()) {
         const T4 q = m_mesh.oriented_tet_vids(t);
         const int feature = m_mesh.tracked_feature_t(m_tfs, t);
         cells.push_back(
-            {{row[q[0]], row[q[1]], row[q[2]], row[q[3]]}, label_t(t), !allowed(feature), feature});
+            {{row[q[0]], row[q[1]], row[q[2]], row[q[3]]},
+             label_cell(t),
+             !allowed(feature),
+             feature});
     }
     const auto add = [&](const std::vector<int>& x,
                          const int label,
                          const int feature,
                          const std::vector<size_t>& ts) {
         const bool on_tet =
-            std::any_of(ts.begin(), ts.end(), [&](const size_t t) { return inO_t(t); });
+            std::any_of(ts.begin(), ts.end(), [&](const size_t t) { return inO_cell(t); });
         if (label != 0 ? !on_tet : !allowed(feature))
             cells.push_back({x, label, !allowed(feature), feature});
     };
@@ -1067,14 +1106,14 @@ void GrowthScaffold3d::write_frame(const std::string& path, const Eigen::VectorX
         add({row[g[0]], row[g[1]], row[g[2]]},
             label_f(g),
             m_mesh.tracked_feature_f(m_tfs, g),
-            tids_at_face(g));
+            cells_at(g));
     for (const E2& e : all_edges())
         add({row[e[0]], row[e[1]]},
             label_e(e),
             m_mesh.tracked_feature_e(m_tfs, e[0], e[1]),
-            tids_at_edge(e[0], e[1]));
+            cells_at(e));
     for (const size_t v : vs)
-        add({row[v]}, label_v(v), m_mesh.tracked_feature_v(m_tfs, v), tids_at(v));
+        add({row[v]}, label_v(v), m_mesh.tracked_feature_v(m_tfs, v), cells_at(v));
     write_growth_frame(path, V, f, cells);
 }
 

@@ -19,7 +19,7 @@
 
 namespace wmtk::components::topological_growth {
 
-/// The objective of Growth3d, the level set f = delta: the side of a vertex (f_at()), how far off
+/// The objective of Growth<3>, the level set f = delta: the side of a vertex (f_at()), how far off
 /// a simplex is (distance_off_*()), the cuts (cut_star(), the start cuts), the tets a front vertex
 /// claims or gives up (cells_to_relabel()) and where the remeshing may move a vertex
 /// (move_allowed(), place_on_level_set()). It changes the mesh only by its splits. A second
@@ -64,13 +64,20 @@ public:
     using OptionalPoint = std::optional<Vector3r>;
     using TriangleCuts = std::array<std::optional<OptionalPoint>, 2>;
     void cut_before_pass();
+    /// Reads ahead the cuts of the tets that O may claim first in a pass from I.
+    void read_ahead_of_pass();
     void clear_start_cuts() { m_no_start_cut.clear(); }
     void clear_cut_points() { m_cut_points.clear(); }
     bool has_forbidden() const { return m_I0.has_forbidden(); }
     double delta() const { return m_delta; }
     double tau() const { return m_tau; }
     /// |f - delta| at v, in doubles.
-    double distance_off_v(size_t v);
+    double distance_off(size_t v);
+    /// Whether a front simplex is past max_tol.
+    bool past(const E2& e) { return past_max_tol(edge_rule(e)); }
+    bool past(const F3& f) { return triangle_cut(f).has_value(); }
+    /// GrowthScaffold3d's, with their cuts read ahead.
+    GrowthScaffold3d::Front front_simplices(const std::vector<size_t>& vs);
     bool reaches_beyond(const E2& e);
     /// The tets at s that it claims or gives up and that O may (GrowthScaffold3d::claimable()).
     std::vector<size_t> cells_to_relabel(size_t s, bool claim);
@@ -87,8 +94,8 @@ public:
     Key key(size_t v);
     /// The largest |f - delta| of a front simplex past max_tol, 0 if no rise or dip rule applies.
     /// In doubles: it orders the cuts, and trial_ok() compares it.
-    double distance_off_e(const E2& e);
-    double distance_off_f(const F3& f);
+    double distance_off(const E2& e);
+    double distance_off(const F3& f);
     /// f in doubles: for the log, the frames, the order of the cuts, the start cuts and trial_ok().
     double dist(size_t v);
     double dist_at(const Vector3d& x);
@@ -105,6 +112,7 @@ public:
     /// A vertex of O off the level set, not fixed, with a tet off O at it; not one on the boundary
     /// of the domain with all its tets in O.
     bool off_level_set(size_t v);
+    std::vector<size_t> all_off_level_set();
     T4 ids_of(const T4& t);
     EdgeMemo& cuts_of(const E2& e);
     TriangleCuts& cuts_of(const F3& f);
@@ -123,8 +131,8 @@ public:
     std::pair<double, double> find_farthest_point(const E2& e);
     Rational cut_at(const E2& e);
     Rational find_cut_at(const E2& e);
-    size_t cut_edge(const E2& e);
-    size_t cut_triangle(const F3& f);
+    size_t cut(const E2& e);
+    size_t cut(const F3& f);
     /// The farthest point of edge e from I, as a fraction, if f > delta + tol at a point of it.
     std::optional<Rational> cut_beyond(const E2& e, const Rational& tol);
     /// The edges of the tets of O (not I) at vs that run more than tau beyond the level set from an

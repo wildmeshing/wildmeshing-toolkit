@@ -1,6 +1,6 @@
 #include "GrowthMesh3d.hpp"
 
-#include "Growth3d.hpp"
+#include "Growth.hpp"
 #include "GrowthOperation3d.hpp"
 
 #include <wmtk/utils/VectorUtils.h>
@@ -18,6 +18,20 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+
+namespace {
+// The undo of a trial writes two private members of wmtk::TetMesh, which only an explicit
+// instantiation may name from outside.
+auto connectivity_3d();
+template <auto V, auto T>
+struct Connectivity3d
+{
+    friend auto connectivity_3d() { return std::make_pair(V, T); }
+};
+template struct Connectivity3d<
+    &wmtk::TetMesh::m_vertex_connectivity,
+    &wmtk::TetMesh::m_tet_connectivity>;
+} // namespace
 
 namespace wmtk::components::topological_growth {
 
@@ -582,7 +596,7 @@ bool GrowthMesh3d::face_bounds_regions(const Tuple& f) const
     return regions(f.tid(*this)) != regions(opp->tid(*this));
 }
 
-void GrowthMesh3d::set_offset_tet_tags(const std::vector<size_t>& entries)
+void GrowthMesh3d::set_offset_tags(const std::vector<size_t>& entries)
 {
     for (const Tuple& t : get_tets()) {
         const size_t tid = t.tid(*this);
@@ -879,6 +893,81 @@ void GrowthMesh3d::build_offset_envelope(const double eps)
     for (size_t i = 0; i < vert_capacity(); ++i) verts[i] = m_vertex_attribute[i].m_posf;
     m_offset_envelope = std::make_shared<Envelope>(/*exact=*/true);
     m_offset_envelope->init(verts, tris, eps);
+}
+
+void GrowthMesh3d::grow()
+{
+    Growth<3>(*this).run();
+    m_distance_over_target.assign(vert_capacity(), 0.);
+    for (const size_t v : all_vertex_ids())
+        m_distance_over_target[v] = distance_to_inputs(m_inputs, m_vertex_attribute[v].m_posf) /
+                                    m_offset_params.target_distance;
+}
+
+// ---- What the loop needs of the mesh
+
+void GrowthMesh3d::copy_vertex(Copy& kept, const size_t v, const bool back)
+{
+    copy_entry(this->*connectivity_3d().first, kept.vertices, v, back);
+    copy_entry(m_vertex_attribute.m_attributes, kept.vertex_attribute, v, back);
+    copy_entry(m_vertex_extra.m_attributes, kept.vertex_extra, v, back);
+}
+
+// A face's and an edge's record is at its lowest tet.
+void GrowthMesh3d::copy_cell(Copy& kept, const size_t c, const bool back)
+{
+    copy_entry(this->*connectivity_3d().second, kept.cells, c, back);
+    copy_entry(m_tet_attribute.m_attributes, kept.tet_attribute, c, back);
+    copy_entry(m_tet_extra.m_attributes, kept.tet_extra, c, back);
+    for (size_t i = 4 * c; i < 4 * c + 4; ++i) {
+        copy_entry(m_face_attribute.m_attributes, kept.face_attribute, i, back);
+        copy_entry(m_face_extra.m_attributes, kept.face_extra, i, back);
+    }
+    for (size_t i = 6 * c; i < 6 * c + 6; ++i) {
+        copy_entry(m_edge_attribute.m_attributes, kept.edge_attribute, i, back);
+        if (m_track_feature_edges)
+            copy_entry(m_feature_edge_attribute.m_attributes, kept.feature_edge_attribute, i, back);
+    }
+}
+
+void GrowthMesh3d::remove_from(const size_t first_vertex, const size_t first_cell)
+{
+    auto& vertices = this->*connectivity_3d().first;
+    auto& cells = this->*connectivity_3d().second;
+    for (size_t v = first_vertex; v < vert_capacity(); ++v) {
+        vertices[v].m_conn_tets.clear();
+        vertices[v].m_is_removed = true;
+    }
+    for (size_t c = first_cell; c < tet_capacity(); ++c) cells[c].m_is_removed = true;
+}
+
+double GrowthMesh3d::read_energy(const size_t c)
+{
+    // the engine's quality of a tet is AMIPS cubed
+    return std::cbrt(m_tet_attribute[c].m_quality = get_quality(oriented_tet_vids(c)));
+}
+
+void GrowthMesh3d::prepare_passes()
+{
+    m_params.check_surface_folds = true;
+    init_vertex_order();
+    compute_vertex_partition_morton(); // for the threads
+}
+
+void GrowthMesh3d::release_front()
+{
+    m_growth_remeshes = false;
+    m_high_valence_claim.reset(); // it is the split pass's: a cut of Growth is not refused
+    for (const Tuple& f : get_faces()) {
+        const size_t fid = f.fid(*this);
+        if (!face_is_offset(fid)) continue;
+        m_face_attribute[fid].m_is_surface_fs = false;
+        m_face_attribute[fid].m_surface_class = 0;
+    }
+    for (const size_t v : all_vertex_ids()) {
+        m_vertex_extra[v].m_is_on_offset = false;
+        m_vertex_attribute[v].m_is_on_surface = vertex_has_tracked_face(v);
+    }
 }
 
 // ---- The folds of the front

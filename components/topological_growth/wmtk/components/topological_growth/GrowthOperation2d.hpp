@@ -18,7 +18,7 @@
 
 namespace wmtk::components::topological_growth {
 
-/// The objective of Growth2d, the level set f = delta: the side of a vertex (f_at()), how far off
+/// The objective of Growth<2>, the level set f = delta: the side of a vertex (f_at()), how far off
 /// a vertex or an edge is, the edge cuts (cut_star(), the start cuts), the triangles a front vertex
 /// claims or gives up (cells_to_relabel()) and where the remeshing may move a vertex
 /// (move_allowed(), place_on_level_set()). It changes the mesh only by its splits. A second
@@ -48,16 +48,25 @@ public:
         std::array<size_t, 2> at{};
         std::array<std::optional<OptionalCut>, 3> cut;
     };
-    /// After a remeshing: forgets the cuts of vertices that are gone, and the farthest points.
+    /// Forgets the cuts of vertices that are gone, and the farthest points. Not while the next pass
+    /// starts from I: until then no vertex moves and no id is used twice.
     void forget_gone();
     void cut_before_pass();
+    /// The cuts are read when asked: 2D is fast on one thread.
+    void read_ahead_of_pass() {}
     void clear_start_cuts() { m_no_start_cut.clear(); }
     void clear_cut_points() { m_cut_points.clear(); }
     bool has_forbidden() const { return m_I0.has_forbidden(); }
     double delta() const { return m_delta; }
     double tau() const { return m_tau; }
     /// |f - delta| at v, in doubles.
-    double distance_off_v(size_t v);
+    double distance_off(size_t v);
+    /// Whether a front edge is past max_tol.
+    bool past(const E2& e) { return past_max_tol(edge_rule(e)); }
+    GrowthScaffold2d::Front front_simplices(const std::vector<size_t>& vs)
+    {
+        return m_scaffold.front_simplices(vs);
+    }
     bool reaches_beyond(const E2& e);
     /// The triangles at s that it claims or gives up and O may (GrowthScaffold2d::claimable()).
     std::vector<size_t> cells_to_relabel(size_t s, bool claim);
@@ -71,7 +80,7 @@ public:
     Key key(size_t v);
     /// The largest |f - delta| of a front edge past max_tol, 0 if no rise or dip rule applies.
     /// In doubles: it orders the cuts, and trial_ok() compares it.
-    double distance_off_e(const E2& e);
+    double distance_off(const E2& e);
     /// f in doubles: for the log, the frames, the order of the cuts, the start cuts and trial_ok().
     double dist(size_t v);
     double dist_at(const Vector2d& x);
@@ -83,6 +92,7 @@ public:
     /// A vertex of O off the level set, not fixed, with a triangle off O at it; not one on the
     /// boundary of the domain with all its triangles in O.
     bool off_level_set(size_t v);
+    std::vector<size_t> all_off_level_set();
     /// The beyond vertices of Cl St(s) where the permission does not count; none without a
     /// forbidden set.
     std::optional<std::vector<size_t>> beyond_in_star(size_t s);
@@ -93,7 +103,7 @@ public:
     /// The largest f - delta on edge e, up to farthest_point_accuracy, and where.
     std::pair<double, double> farthest_point(const E2& e);
     Rational cut_at(const E2& e);
-    size_t cut_edge(const E2& e);
+    size_t cut(const E2& e);
     /// The farthest point of edge e from I, as a fraction, if f > delta + tol at a point of it.
     std::optional<Rational> cut_beyond(const E2& e, const Rational& tol);
     /// The edges of the triangles of O (not I) at vs that run more than tau beyond the level set

@@ -40,6 +40,10 @@ inline Vector3d lift(const Vector2d& p)
 {
     return Vector3d(p[0], p[1], 0);
 }
+inline const Vector3d& lift(const Vector3d& p)
+{
+    return p;
+}
 
 /// f >= c, f > c, f <= c, f < c, through f2 = f^2; a bound c <= 0 decides alone.
 bool f_ge(const Rational& f2, const Rational& c);

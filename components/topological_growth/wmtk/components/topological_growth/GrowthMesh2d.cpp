@@ -1,6 +1,6 @@
 #include "GrowthMesh2d.hpp"
 
-#include "Growth2d.hpp"
+#include "Growth.hpp"
 #include "GrowthOperation2d.hpp"
 
 #include <wmtk/utils/VectorUtils.h>
@@ -14,6 +14,21 @@
 #include <limits>
 
 // The 3D twin is GrowthMesh3d.cpp, in the same order.
+
+namespace {
+// The undo of a trial writes two private members of wmtk::TriMesh, which only an explicit
+// instantiation may name from outside.
+auto connectivity_2d();
+template <auto V, auto T>
+struct Connectivity2d
+{
+    friend auto connectivity_2d() { return std::make_pair(V, T); }
+};
+template struct Connectivity2d<
+    &wmtk::TriMesh::m_vertex_connectivity,
+    &wmtk::TriMesh::m_tri_connectivity>;
+} // namespace
+
 namespace wmtk::components::topological_growth {
 
 // ---- The input
@@ -403,7 +418,7 @@ bool GrowthMesh2d::edge_bounds_regions(const Tuple& e) const
     return regions(e.fid(*this)) != regions(opp->fid(*this));
 }
 
-void GrowthMesh2d::set_offset_tri_tags(const std::vector<size_t>& entries)
+void GrowthMesh2d::set_offset_tags(const std::vector<size_t>& entries)
 {
     for (const Tuple& f : get_faces()) {
         const size_t fid = f.fid(*this);
@@ -649,6 +664,71 @@ void GrowthMesh2d::build_offset_envelope(const double eps)
     for (size_t i = 0; i < vert_capacity(); ++i) verts[i] = m_vertex_attribute[i].m_posf;
     m_offset_envelope = std::make_shared<Envelope>(/*exact=*/true);
     m_offset_envelope->init(verts, segs, eps);
+}
+
+void GrowthMesh2d::grow()
+{
+    Growth<2>(*this).run();
+}
+
+// ---- What the loop needs of the mesh
+
+void GrowthMesh2d::copy_vertex(Copy& kept, const size_t v, const bool back)
+{
+    copy_entry(this->*connectivity_2d().first, kept.vertices, v, back);
+    copy_entry(m_vertex_attribute.m_attributes, kept.vertex_attribute, v, back);
+    copy_entry(m_vertex_extra.m_attributes, kept.vertex_extra, v, back);
+}
+
+// An edge's record is at its lowest triangle.
+void GrowthMesh2d::copy_cell(Copy& kept, const size_t c, const bool back)
+{
+    copy_entry(this->*connectivity_2d().second, kept.cells, c, back);
+    copy_entry(m_face_attribute.m_attributes, kept.face_attribute, c, back);
+    copy_entry(m_face_extra.m_attributes, kept.face_extra, c, back);
+    for (size_t i = 3 * c; i < 3 * c + 3; ++i) {
+        copy_entry(m_edge_attribute.m_attributes, kept.edge_attribute, i, back);
+        copy_entry(m_edge_extra.m_attributes, kept.edge_extra, i, back);
+    }
+}
+
+void GrowthMesh2d::remove_from(const size_t first_vertex, const size_t first_cell)
+{
+    auto& vertices = this->*connectivity_2d().first;
+    auto& cells = this->*connectivity_2d().second;
+    for (size_t v = first_vertex; v < vert_capacity(); ++v) {
+        vertices[v].m_conn_tris.clear();
+        vertices[v].m_is_removed = true;
+    }
+    for (size_t c = first_cell; c < tri_capacity(); ++c) cells[c].m_is_removed = true;
+}
+
+double GrowthMesh2d::read_energy(const size_t c)
+{
+    return m_face_attribute[c].m_quality = get_quality(c);
+}
+
+void GrowthMesh2d::prepare_passes()
+{
+    // Two vertices of one colour may be two edges apart, and the check for folds reads that far.
+    m_params.colored_smoothing = false;
+    partition_mesh_morton(); // for the threads
+}
+
+void GrowthMesh2d::release_front()
+{
+    m_growth_remeshes = false;
+    m_high_valence_claim.reset(); // it is the split pass's: a cut of Growth is not refused
+    for (const Tuple& e : get_edges()) {
+        const size_t eid = e.eid(*this);
+        if (!edge_is_offset(eid)) continue;
+        m_edge_attribute[eid].m_is_surface_fs = false;
+        m_edge_attribute[eid].m_surface_class = 0;
+    }
+    for (const size_t v : all_vertex_ids()) {
+        m_vertex_extra[v].m_is_on_offset = false;
+        m_vertex_attribute[v].m_is_on_surface = vertex_has_tracked_edge(v);
+    }
 }
 
 // ---- The folds of the front
