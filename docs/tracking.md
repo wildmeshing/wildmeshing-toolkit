@@ -105,7 +105,8 @@ or from its file:
 ```python
 outputs, report = wm.isotropic_remeshing({"input": "in", "history_output": "x"}, {"in": mesh})
 t = wm.Tracking(report["history"])          # smoothing="flatten", scaffold="box",
-                                            # collapse_patch="both_stars"; or .load(path)
+                                            # collapse_patch="both_stars",
+                                            # anchors="arc_length"; or .load(path)
 ids, bary = t.to_output(faces, bary)        # int64 (n,), float64 (n, 3) -> the output's
 faces, bary = t.to_input(ids, bary)         # and back
 ids, bary, warnings = t.to_output(faces, bary, warnings=True)  # what this call found
@@ -113,6 +114,7 @@ ids, bary, lo = t.to_output(faces, bary, with_lo=True)          # and the low pa
 faces, bary = t.to_input(ids, bary, bary_lo=lo)                  # a point given to 106 bits
 
 c = wm.CurveTracking(triwild_report["history"])   # tetwild's: report["curve_history"]; or .load(path)
+                                            # anchors="nearest" for strokes drawn twice, below
 pairs, bary = c.to_output(segments, bary)   # int64 (n,), float64 (n, 2) -> (n, 2) vertex pairs
 c.feature_points()                          # int64 (p, 2): input vertex, output vertex
 ```
@@ -648,6 +650,18 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
       `preserve_topology`).
     - Where a vertex is removed on the outline, the after face is split virtually, so both
       sides keep their area.
+    - A collapse that also moves its survivor -- to the middle of the edge, as
+      `shortest_edge_collapse`, `isotropic_remeshing` and TetWild's simplification do -- is two
+      steps when the survivor is on a curve: the move, mapped as a vertex move (`flatten`, below,
+      whatever `Smoothing` says), then the collapse onto the survivor where it now is. The
+      survivor slides along the curve and the points stay. With `removed_star`, every survivor
+      that moves takes the two steps: the patch does not hold all of its faces.
+      - Until 2026-12 it was one step. The survivor was the same corner of the outline before and
+        after, wherever it went, and the points beside it rode along. A flat plate simplified by
+        tetwild (3,500 faces, relative eps 1e-3) drifted by up to 168 eps, half of its points by
+        more than 70; now by 3.
+      - A survivor on more than one curve, or whose sides are not disks, still moves in one step.
+      - It costs 1-2% of the time to build the map.
     - A vertex of one curve collapsed into a vertex off every curve slides along the curve, as
       a moved vertex does. The survivor takes its place on every side of the curve, and each
       side gets a virtual vertex at the two places, measured from the same end. The curve's
@@ -736,6 +750,8 @@ triangle id is a triangle of their own file. The stages before the mesh go into 
     stays one to one at the cost of a billionth of their length. The embed maps a point of a
     segment of the input onto the segment of the arrangement whose projection onto it holds
     the point, the inverse of the map back, which projects onto the input's segment.
+  - **An operation that slides a junction, welds or folds a chain** can map by nearest point
+    instead, as an option: see "Inputs that lie on themselves" below.
   - **Mapping points** moves, per step, only the points on that step's segments (an index from
     segment to points), so it costs little more than the steps that touch them: 0.37 s for
     19,804 points through 520k edits.
@@ -1309,9 +1325,10 @@ the one it ends at.
   the embed, the input simplification having cut the folds, it is of that order (a 99th
   percentile of 82 units, at most 220). At
   default topology the largest is 29 segment lengths (32% of the diagonal). `info` warns on
-  both (`drift.large`). A map of such a collapse by projection, each point of the fold onto
-  the nearest point of what is left, would keep the drift within eps but is not a monotone
-  map of the chain; not done.
+  both (`drift.large`).
+
+Both distortions come from mapping by arc length what no longer runs along the same curve.
+`anchors: nearest` maps those operations by projection instead: see the next section.
 
 Measured 2026-10-22 on 24 networks of the 2D dataset (22 KB to 2.6 MB, 4 threads), `info`
 on each history:
@@ -1330,6 +1347,80 @@ where the input simplification without the link condition retires their vertices
 costs 2.6–4.0% instructions at default settings with junctions free (12 models, serial), with
 the output `.msh` byte-identical with recording off and on and to the parent commit's.
 Recording does not change the output.
+
+### Inputs that lie on themselves: `anchors`
+
+A stroke drawn twice, two sheets that cross at a grazing angle, a thin gap between two solids:
+where the input lies on itself within the envelope, the operations may slide a junction (a seam,
+in 3D) along the overlap, weld or merge the two, or collapse the tip of a fold. The default,
+`anchors: arc_length`, still takes junctions onto junctions and curves onto curves, so the points
+are spread along the overlap -- by up to its length, hundreds of eps -- and the points of a face
+merged into another sheet's have no image.
+
+`anchors: nearest` (`CurveAnchors::nearest`; `wm.CurveTracking`, `wm.Tracking` and the component
+take it) maps each such operation by projection: a point on a segment or face it changes goes to
+the nearest point of what they became, and back. The other operations keep their local maps. It
+is an option because it is not one to one at those steps, and nothing that stays near where it is
+could be: two sheets that became one both map onto it, and it maps back onto one of them.
+
+- **On curves** those operations are the ones that move a junction, an end or a feature point,
+  weld two places, or leave a turn of more than 120 degrees.
+- **On surfaces** they are the ones that
+  - move a curve of the surface -- the boundary, a feature edge, an edge where three or more
+    faces meet -- off itself by more than a thousandth of the length of its edges there, or cut
+    off a bend of it by as much, or move a vertex where curves meet;
+  - merge faces, or have a patch that is not a disk (`not_a_disk`);
+  - have a patch that is folded over (`folded_cells`).
+- **What a changed segment or face became** includes the one it merged into, though the operation
+  left that one as it was. Where a collapse removes all that is left of a piece -- a stroke, or a
+  scrap of a sheet cut off between two others -- its points go to the nearest place on the rest.
+- **One other local map changes on surfaces**, still one to one: a patch that is a height field
+  over one plane before and after is laid out by projection onto it, not by SLIM.
+- **Not covered.**
+  - Curves and fields given to a surface map (`map_curves`; `transfer` maps points, so it is
+    covered) go through the local maps of `arc_length` at the projected steps: the image of a
+    segment has to stay connected. A curve and the points on it part there.
+  - `smoothing: barycentric` keeps every point's coordinates, so a smoothing step that slides a
+    junction still carries its points along.
+  - A surface map with a projected step is not certified (`certify`).
+  - The volume map (`VolumeMap`) builds its surface map with the defaults.
+- **It is no bound.** What each step moves a point by adds up, and where the output lost a stretch
+  of the input -- a hairpin or the tip of a fold cut off -- its points have nowhere near to go.
+
+Measured 2026-12-30, how much further a point maps than the nearest point of the other side, in
+eps. Nine drawings of the 2D dataset (`challenging_triwild_*`), input to output, the maximum:
+
+| drawing | `arc_length` | `nearest` |
+|---|---|---|
+| 184836 | 38.8 | 0.7 |
+| 191015 | 54.4 | 0.4 |
+| 193105 | 331 | 276 |
+| 166331 | 169 | 76.9 |
+| 196407 | 699 | 97.2 |
+| 202302 | 209 | 51 |
+| 193153 | 458 | 72 |
+| 189017 | 1126 | 741 |
+| 194286 | 2.8 | 2.1 |
+
+What is left there is hairpins cut off. In 3D, a flat sheet of 3,200 triangles and a second one
+of 792 (or two boxes, or one sheet folded back) in TetWild with `simplify: false`, the 99th
+percentile, and the share of input points with no image:
+
+| input | to output, `arc_length` | lost | to output, `nearest` | lost | to input, `arc_length` | to input, `nearest` |
+|---|---|---|---|---|---|---|
+| one sheet (control) | 0.60 | 0 | 0.29 | 0 | 1.8 | 1.2 |
+| two sheets, 0.1 eps apart | 10.6 | 25% | 0.11 | 0 | 4.9 | 1.2 |
+| two sheets, 0.5 eps apart | 14.2 | 32% | 0.12 | 0 | 7.6 | 1.2 |
+| two sheets, 0.9 eps apart | 23.3 | 30% | 0.48 | 0 | 12.8 | 1.6 |
+| two noisy sheets, within 0.8 eps | 29.1 | 60% | 2.5 | 0 | 13.5 | 1.1 |
+| two sheets crossing, 5 eps apart at the ends | 12.9 | 8% | 0.46 | 0 | 6.6 | 1.7 |
+| two sheets crossing, 0.5 eps apart at the ends | 38.5 | 44% | 8.1 | 0 | 10.0 | 0.71 |
+| one sheet folded back, 0.3 eps apart | 36.5 | 52% | 23.1 | 0 | 12.3 | 0.79 |
+| two boxes, 0.2 eps apart | 29.5 | 4% | 0.82 | 0 | 28.9 | 1.9 |
+| two boxes, 0.2 eps into each other | 14.6 | 9% | 0.71 | 0 | 23.4 | 2.2 |
+
+The fold loses its tip, which nothing replaces. Building the map with `nearest` took less time
+than by default on all of them, projection being cheaper than SLIM.
 
 ### What breaks bijectivity
 

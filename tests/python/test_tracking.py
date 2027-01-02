@@ -338,6 +338,40 @@ class Tracking(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "is corrupt"):
             tracking({"history": crafted, "operation": "info"}, {})
 
+    def test_points_stay_where_a_collapse_moves_its_survivor_along_a_curve(self):
+        # Two flat sheets that cross, simplified: the vertices of the line they share collapse to
+        # the middle of their edges. The points beside it used to ride along with them, by up to
+        # 12% of the diagonal, though the sheets stay flat.
+        n = 21
+        x, y = (c.ravel() for c in np.meshgrid(np.linspace(0, 6, n), np.linspace(0, 6, n),
+                                               indexing="ij"))
+        a = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)).ravel()
+        F = np.r_[np.c_[a, a + n, a + n + 1], np.c_[a, a + n + 1, a + 1]]
+        V, first, where = np.unique(
+            np.round(np.r_[np.c_[x, y, 0 * x], np.c_[x, 0 * x + 3, y - 3]], 9), axis=0,
+            return_index=True, return_inverse=True)
+        F = where.reshape(-1)[np.r_[F, F + n * n]].astype(np.int64)
+        diagonal = np.linalg.norm(V.max(axis=0) - V.min(axis=0))
+        out, report = wm.shortest_edge_collapse(
+            {"input": "in", "history_output": "x", "num_threads": 0, "eps_rel": 2e-3,
+             "target_edge_length": 0.15 * diagonal},
+            {"in": {"V": V, "cells": {"triangle": {"connectivity": F}}}})
+        W = next(m for m in out.values() if "V" in m)
+        W, G = W["V"], W["cells"]["triangle"]["connectivity"]
+        self.assertLess(len(G), len(F) // 4)
+        rng = np.random.default_rng(2)
+        for patch in ("both_stars", "removed_star"):
+            t = wm.Tracking(report["history"], collapse_patch=patch)
+            self.assertEqual(t.build_warnings["total"], 0)
+            for go, P, X, Q, Y in ((t.to_output, V, F, W, G), (t.to_input, W, G, V, F)):
+                faces = np.repeat(np.arange(len(X)), 20)
+                bary = random_bary(rng, len(faces), 3)
+                f, b = go(faces, bary)
+                self.assertTrue((f >= 0).all())
+                moved = np.linalg.norm(np.einsum("nk,nkd->nd", b, Q[Y[f]])
+                                       - np.einsum("nk,nkd->nd", bary, P[X[faces]]), axis=1)
+                self.assertLess(moved.max() / diagonal, 0.04)
+
     def test_transfer_onto_a_tet_mesh_in_memory(self):
         tracking = getattr(wm, TRACKING)
         meshed, report = wm.tetwild(
@@ -531,6 +565,106 @@ class Classes(unittest.TestCase):
         _, info = tracking({"history": self.curves, "operation": "info"}, {})
         self.assertEqual(t.build_warnings, info["build_warnings"])
         self.assertEqual(info["midpoints"], len(t.output_segments))
+
+    def test_curve_anchors_on_a_stroke_drawn_twice(self):
+        # One drawing: a frame and a line drawn twice, the second stroke from x = 8 back to 3 with
+        # other vertex spacing. triwild merges the two strokes where they lie on each other; with
+        # anchors="arc_length" points on the merged curve map far along it (hundreds of eps),
+        # with "nearest" each maps within the envelope of where it is.
+        x, x2 = np.linspace(2, 8, 400), np.linspace(8, 3, 37)
+        strokes = [np.array([[0, 0], [10, 0], [10, 6], [0, 6], [0, 0]], float),
+                   np.c_[x, np.full(400, 3.0)], np.c_[x2, np.full(37, 3.0)]]
+        start = np.cumsum([0] + [len(p) for p in strokes])
+        V_in = np.concatenate(strokes)
+        E_in = np.concatenate([np.c_[np.arange(len(p) - 1), np.arange(1, len(p))] + o
+                               for p, o in zip(strokes, start)]).astype(np.int64)
+        drawing = {"curves": {"V": np.c_[V_in, np.zeros(len(V_in))],
+                              "cells": {"edge": {"connectivity": E_in}}}}
+        options = {"input": ["curves"], "history_output": "x", "eps_rel": 2.5e-4,
+                   "eps_simplify_rel": 1.25e-4, "length_rel": 0.05, "num_threads": 1,
+                   "skip_winding_number": True}
+        out, report = wm.triwild(options, drawing)
+        V = out["mesh"]["V"][:, :2]
+        E = out["mesh"]["cells"]["edge"]["connectivity"].astype(np.int64)
+        t = np.arange(5) / 4
+        ids, bary = np.repeat(E, 5, axis=0), np.tile(np.c_[1 - t, t], (len(E), 1))
+        P = bary[:, :1] * V[ids[:, 0]] + bary[:, 1:] * V[ids[:, 1]]
+        a, d = V_in[E_in[:, 0]], V_in[E_in[:, 1]] - V_in[E_in[:, 0]]
+        u = np.clip(((P[:, None] - a) * d).sum(2) / np.maximum((d * d).sum(1), 1e-300), 0, 1)
+        nearest = np.linalg.norm(a + u[..., None] * d - P[:, None], axis=2).min(1)
+
+        def offset(anchors):
+            seg, b = wm.CurveTracking(report["history"], anchors=anchors).to_input(ids, bary)
+            self.assertTrue((seg >= 0).all())
+            T = b[:, :1] * V_in[E_in[seg, 0]] + b[:, 1:] * V_in[E_in[seg, 1]]
+            return (np.linalg.norm(T - P, axis=1) - nearest).max() / report["eps"]
+
+        self.assertGreater(offset("arc_length"), 100)
+        self.assertLess(offset("nearest"), 1)
+        with self.assertRaisesRegex(ValueError, "anchors"):
+            wm.CurveTracking(report["history"], anchors="both")
+        # The component's option builds the same map.
+        tracking = getattr(wm, TRACKING)
+        steps = {a: tracking({"history": report["history"], "operation": "info", "anchors": a},
+                             {})[1]["nearest_steps"] for a in ("arc_length", "nearest")}
+        self.assertEqual(steps["arc_length"], 0)
+        self.assertGreater(steps["nearest"], 0)
+
+    def test_surface_anchors_on_two_sheets_that_lie_on_each_other(self):
+        # Two sheets half an eps apart, with other vertices and borders: tetwild merges them where
+        # it can. By default the points of a face merged into the other sheet's have no image, and
+        # others map tens of eps along the sheet; with anchors="nearest" every point maps, near
+        # where it is.
+        eps_rel = 2e-3
+        gap = 0.5 * eps_rel * 6 * 2**0.5
+
+        def sheet(n, seed, size, corner):
+            rng, h = np.random.default_rng(seed), size / (n - 1)
+            x, y = np.meshgrid(np.linspace(0, size, n), np.linspace(0, size, n), indexing="ij")
+            for c in (x, y):
+                c[1:-1, 1:-1] += rng.uniform(-0.3 * h, 0.3 * h, (n - 2, n - 2))
+            a = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)).ravel()
+            return (np.c_[x.ravel(), y.ravel(), np.zeros(n * n)] + corner,
+                    np.r_[np.c_[a, a + n, a + n + 1], np.c_[a, a + n + 1, a + 1]])
+
+        (V1, F1), (V2, F2) = sheet(17, 1, 6, [0, 0, 0]), sheet(10, 2, 4.8, [1, 0.5, gap])
+        V, F = np.r_[V1, V2], np.r_[F1, F2 + len(V1)].astype(np.int64)
+        out, report = wm.tetwild(
+            {"input": ["s"], "history_output": "x", "eps_rel": eps_rel, "length_rel": 0.1,
+             "num_threads": 1, "skip_winding_number": True, "max_iterations": 10},
+            {"s": {"V": V, "cells": {"triangle": {"connectivity": F}}}})
+        W, eps = out["mesh"]["V"], report["eps"]
+        faces = np.repeat(np.arange(len(F)), 8)
+        bary = random_bary(self.rng, len(faces), 3)
+
+        def moved(tracking):
+            """How far each input point maps from where it is, in eps, and each output point."""
+            ids, b = tracking.to_output(faces, bary)
+            ok = (ids >= 0).all(axis=1)
+            P = np.einsum("nk,nkd->nd", bary, V[F[faces]])
+            there = np.einsum("nk,nkd->nd", b[ok], W[ids[ok]])
+            T = np.repeat(tracking.output_triangles, 40, axis=0)
+            e = random_bary(self.rng, len(T), 3)
+            f, a = tracking.to_input(T, e)
+            self.assertTrue((f >= 0).all())
+            back = np.einsum("nk,nkd->nd", a, V[F[f]]) - np.einsum("nk,nkd->nd", e, W[T])
+            return (np.linalg.norm(there - P[ok], axis=1) / eps, (~ok).mean(),
+                    np.linalg.norm(back, axis=1) / eps)
+
+        to_output, lost, _ = moved(wm.Tracking(report["history"]))
+        self.assertGreater(lost, 0.1)
+        self.assertGreater(np.percentile(to_output, 99), 10)
+        to_output, lost, to_input = moved(wm.Tracking(report["history"], anchors="nearest"))
+        self.assertEqual(lost, 0)
+        self.assertLess(np.percentile(to_output, 99), 3)
+        self.assertLess(np.percentile(to_input, 99), 3)
+        with self.assertRaisesRegex(ValueError, "anchors"):
+            wm.Tracking(report["history"], anchors="both")
+        # The component's option builds the same map: its fields and curves go through it too.
+        tracking = getattr(wm, TRACKING)
+        _, info = tracking(
+            {"history": report["history"], "operation": "info", "anchors": "nearest"}, {})
+        self.assertGreater(info["nearest_steps"], 0)
 
     def test_curve_low_parts(self):
         t = wm.CurveTracking(self.curves)

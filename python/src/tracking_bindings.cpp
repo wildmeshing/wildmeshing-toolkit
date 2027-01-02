@@ -32,6 +32,7 @@ namespace wmtk::python {
 namespace {
 
 using components::tracking::CollapsePatch;
+using components::tracking::CurveAnchors;
 using components::tracking::CurveMapOptions;
 using components::tracking::CurveMapWarnings;
 using components::tracking::CurveTracking;
@@ -58,6 +59,13 @@ std::vector<uint8_t> bytes_of(const py::bytes& history)
     return {data.begin(), data.end()};
 }
 
+CurveAnchors anchors_of(const std::string& anchors)
+{
+    if (anchors == "arc_length") return CurveAnchors::arc_length;
+    if (anchors == "nearest") return CurveAnchors::nearest;
+    throw py::value_error("anchors is 'arc_length' or 'nearest', not '" + anchors + "'");
+}
+
 Smoothing smoothing_of(const std::string& smoothing)
 {
     if (smoothing == "flatten") return Smoothing::flatten;
@@ -68,10 +76,12 @@ Smoothing smoothing_of(const std::string& smoothing)
 SurfaceMapOptions surface_options(
     const std::string& smoothing,
     const std::string& scaffold,
-    const std::string& collapse_patch)
+    const std::string& collapse_patch,
+    const std::string& anchors)
 {
     SurfaceMapOptions options;
     options.smoothing = smoothing_of(smoothing);
+    options.anchors = anchors_of(anchors);
     if (scaffold == "ring") {
         options.scaffold = Scaffold::ring;
     } else if (scaffold != "box") {
@@ -951,10 +961,11 @@ void bind_tracking(py::module_& module)
             py::init([](const py::bytes& history,
                         const std::string& smoothing,
                         const std::string& scaffold,
-                        const std::string& collapse_patch) {
+                        const std::string& collapse_patch,
+                        const std::string& anchors) {
                 const std::vector<uint8_t> bytes = bytes_of(history);
                 const SurfaceMapOptions options =
-                    surface_options(smoothing, scaffold, collapse_patch);
+                    surface_options(smoothing, scaffold, collapse_patch, anchors);
                 require_kind(bytes, 3);
                 return built<Tracking>([&] {
                     return std::make_unique<Tracking>(
@@ -966,17 +977,23 @@ void bind_tracking(py::module_& module)
             "smoothing"_a = "flatten",
             "scaffold"_a = "box",
             "collapse_patch"_a = "both_stars",
+            "anchors"_a = "arc_length",
             "Build the map from the bytes of a surface history. smoothing ('flatten' or "
-            "'barycentric'), scaffold ('box' or 'ring') and collapse_patch ('both_stars' or "
-            "'removed_star') as the tracking component's options.")
+            "'barycentric'), scaffold ('box' or 'ring'), collapse_patch ('both_stars' or "
+            "'removed_star') and anchors ('arc_length' or 'nearest') as the tracking component's "
+            "options. anchors='nearest' is for sheets that lie on each other within the envelope: "
+            "a point goes to the nearest place where an operation moves a curve of the surface, "
+            "merges two sheets or folds one over, instead of far along the sheet or nowhere; the "
+            "map is not one to one there.")
         .def_static(
             "load",
             [](const std::filesystem::path& path,
                const std::string& smoothing,
                const std::string& scaffold,
-               const std::string& collapse_patch) {
+               const std::string& collapse_patch,
+               const std::string& anchors) {
                 const SurfaceMapOptions options =
-                    surface_options(smoothing, scaffold, collapse_patch);
+                    surface_options(smoothing, scaffold, collapse_patch, anchors);
                 require_kind(history::read_history(path), 3);
                 return built<Tracking>([&] {
                     return std::make_unique<Tracking>(
@@ -988,6 +1005,7 @@ void bind_tracking(py::module_& module)
             "smoothing"_a = "flatten",
             "scaffold"_a = "box",
             "collapse_patch"_a = "both_stars",
+            "anchors"_a = "arc_length",
             "Build the map from a history file, as from its bytes (wm.read_history).")
         .def(
             "to_output",
@@ -1051,10 +1069,13 @@ void bind_tracking(py::module_& module)
         "-- and points on the output by the two vertices of a tracked edge of the output mesh "
         "(output_by_vertices). Mapping never changes the object.")
         .def(
-            py::init([](const py::bytes& history, const std::string& smoothing) {
+            py::init([](const py::bytes& history,
+                        const std::string& smoothing,
+                        const std::string& anchors) {
                 const std::vector<uint8_t> bytes = bytes_of(history);
                 CurveMapOptions options;
                 options.smoothing = smoothing_of(smoothing);
+                options.anchors = anchors_of(anchors);
                 require_kind(bytes, 2);
                 return built<CurveTracking>([&] {
                     return std::make_unique<CurveTracking>(
@@ -1064,13 +1085,21 @@ void bind_tracking(py::module_& module)
             }),
             "history"_a,
             "smoothing"_a = "flatten",
+            "anchors"_a = "arc_length",
             "Build the map from the bytes of a curve history. smoothing: 'flatten' or "
-            "'barycentric'.")
+            "'barycentric'. anchors: 'arc_length' or 'nearest', how the map follows an operation "
+            "that moves a junction, an end or a feature point, welds two places on the curves, or "
+            "folds a chain back on itself: nearest is for input curves that lie on each other "
+            "within the envelope (strokes drawn twice), which arc length maps far along the "
+            "curve; the map is not one to one there.")
         .def_static(
             "load",
-            [](const std::filesystem::path& path, const std::string& smoothing) {
+            [](const std::filesystem::path& path,
+               const std::string& smoothing,
+               const std::string& anchors) {
                 CurveMapOptions options;
                 options.smoothing = smoothing_of(smoothing);
+                options.anchors = anchors_of(anchors);
                 require_kind(history::read_history(path), 2);
                 return built<CurveTracking>([&] {
                     return std::make_unique<CurveTracking>(
@@ -1080,6 +1109,7 @@ void bind_tracking(py::module_& module)
             },
             "path"_a,
             "smoothing"_a = "flatten",
+            "anchors"_a = "arc_length",
             "Build the map from a curve history file, as from its bytes.")
         .def(
             "to_output",

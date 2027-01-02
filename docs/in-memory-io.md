@@ -394,7 +394,8 @@ xyz, region = v.map_positions(xyz)        # float64 (n, 3); direction="to_input"
 
 `wm.CurveTracking` does the same for a curve history: segments of the input curve files `(n,)`
 and coordinates `(n, 2)` to two vertices of the output mesh `(n, 2)`, and back, and
-`feature_points()`. Ids are `(n,)` faces or segments, or `(n, 3)` / `(n, 2)` vertices on a side
+`feature_points()`. Both take `anchors="nearest"` for inputs that lie on themselves within the
+envelope. Ids are `(n,)` faces or segments, or `(n, 3)` / `(n, 2)` vertices on a side
 named by a mesh's vertices (`output_by_vertices`, `input_by_vertices`); `warnings=True` adds the
 call's warnings as a third element. Building a map holds the process-wide lock, as its loading
 logs; mapping releases the GIL and changes nothing -- a `VolumeTracking` only the operation maps

@@ -94,6 +94,41 @@ enum class Smoothing {
     flatten,
 };
 
+/**
+ * @brief How a map follows an operation that moves an anchor of the curves or the surface along
+ * them, welds two places on them into one, or leaves them folded back.
+ *
+ * On curves (CurveMap) an anchor is a junction, an end or a feature point. On a surface
+ * (SurfaceMap) it is a curve: the boundary, the edges where three or more faces meet, the feature
+ * edges.
+ *
+ * - arc_length: as every other operation, anchors onto anchors. On curves, chain by chain by arc
+ *   length; on a surface, the sides of its curves each flattened on its own, the curves by arc
+ *   length. One to one, wherever the operation keeps the topology.
+ * - nearest: each point on the segments or faces the operation changes goes to the nearest point
+ *   of what they became, or back.
+ *
+ * The first assumes that what was there before and what is there after run along the same curve,
+ * or surface. They do not where the input lies on itself within the envelope -- a stroke drawn
+ * twice, two strokes or two sheets crossing at a grazing angle, a thin gap between two solids --
+ * and the operations slide a junction along the overlap, weld the two, or collapse the tip of a
+ * stroke or a sheet that runs out and back. The stretch the junction moved, or the way out and
+ * back, is then spread over what the curve became, and a point maps far along it from where it
+ * is, by up to the length of the overlap: hundreds of envelope widths on a drawing whose strokes
+ * overlap. On a surface, faces that merge into another sheet's have no image at all.
+ *
+ * nearest keeps each point near where it is at every such step, and gives every point of a merged
+ * face an image. It gives up the one-to-one map there: where two curves or sheets became one,
+ * both map onto it and it maps back onto one of them. It is no bound on the whole map: what each
+ * step moves a point by adds up, and where the output lost a stretch of the input -- a stroke cut
+ * back, a fold removed -- its points go to the nearest place left at that step, which later steps
+ * may move away from.
+ */
+enum class CurveAnchors {
+    arc_length,
+    nearest,
+};
+
 /// The scaffold of each joint flattening (Jiang et al. 2017): triangles around the outline the
 /// two patches share, which keep it a simple polygon while SLIM lowers their distortion.
 enum class Scaffold {
@@ -128,6 +163,21 @@ struct SurfaceMapOptions
     Smoothing smoothing = Smoothing::flatten;
     Scaffold scaffold = Scaffold::box;
     CollapsePatch collapse_patch = CollapsePatch::both_stars;
+    /// How points follow an operation that moves a curve of the surface sideways, merges faces of
+    /// two sheets, or whose patch is folded over or is not a disk: see CurveAnchors. With nearest,
+    /// the other local maps change too, where the patch before and the patch after are both
+    /// height fields over one plane, on the same outline: they are laid out by projection onto
+    /// that plane instead of by SLIM. That is one to one as well, and a point moves along the
+    /// plane's normal alone, so it does not drift along the surface -- as it does under a
+    /// flattening, by a fraction of a face at every step, which on the large flat faces of a
+    /// simplified surface adds up to more than the overlaps do. A smoothing step only with
+    /// Smoothing::flatten.
+    ///
+    /// Points only (to_input, to_output). At a step that takes points to the nearest place, curves
+    /// (curves_to_input, curves_to_output) are mapped by the local maps arc_length builds, since
+    /// the image of a segment has to be connected; a curve and the points on it then part there.
+    /// certify is off for a map with such a step: a point does not map back to where it was.
+    CurveAnchors anchors = CurveAnchors::arc_length;
     /// Every mapped point and every point of a mapped curve is stored precisely enough to say
     /// which point of the mesh it came from it stands for, and that is checked: the stored value
     /// is mapped back and must return to where it started, to within `source_accuracy` of that
@@ -275,6 +325,7 @@ public:
     const std::set<std::array<uint64_t, 2>>& output_feature_edges() const { return m_out_features; }
 
     /// How many operations needed a local map, by kind (index: history::EditKind).
+    /// A collapse that also moves its survivor is one collapse, though it may take two steps.
     const std::array<size_t, 16>& cells_by_kind() const { return m_cells_by_kind; }
     /// Sides of collapses that removed a vertex on the boundary or on a feature curve. Its two
     /// edges along the curve become one; the map splits the triangle holding that new edge
@@ -286,6 +337,8 @@ public:
     /// Local maps between patches one of which is folded over in 3D: a bijection still, but
     /// stretched, since no flat layout matches a fold.
     size_t folded_cells() const { return m_folded_cells; }
+    /// Steps that take points to the nearest place (CurveAnchors::nearest).
+    size_t nearest_steps() const { return m_nearest_steps; }
 
 private:
     /// An embed: the faces before and after, each with its corners in space and the faces of
@@ -314,6 +367,18 @@ private:
         std::vector<uint64_t> born;
         /// The history edit this step maps.
         size_t edit = 0;
+        /// CurveAnchors::nearest, at a step that moves a curve, merges faces or folds over: the
+        /// faces at its vertices before and after. A point on one that changes goes to the nearest
+        /// point of the other side; one on a face that does not change stays, but the face is
+        /// there for the others to go to -- the sheet a face merged into. The cells above are then
+        /// for curves alone.
+        struct NearFace
+        {
+            uint64_t fid;
+            std::array<Eigen::Vector3d, 3> p;
+            bool changed;
+        };
+        std::vector<NearFace> near_before, near_after;
     };
 
     std::vector<SurfacePoint>
@@ -345,6 +410,7 @@ private:
     size_t m_curve_collapses = 0;
     size_t m_kept_moves = 0;
     size_t m_folded_cells = 0;
+    size_t m_nearest_steps = 0;
 
     /// The bounding box diagonals of the first and the last state.
     double m_in_scale = 0, m_out_scale = 0;
