@@ -13,6 +13,7 @@ set(SRC_FILES
     test_simwild_swap_tags.cpp
     test_wild_conformance.cpp
     test_embed_surface_components.cpp
+    test_envelope_tags.cpp
     test_simplify_boundary.cpp
     test_late_feature_tracking.cpp
     test_order2_tube.cpp
