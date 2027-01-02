@@ -15,11 +15,14 @@
 #include <Eigen/Geometry>
 
 #include <atomic>
+#include <map>
 #include <memory>
+#include <optional>
 #include <queue>
 
 #include <wmtk/envelope/BoundaryEnvelope.hpp>
 #include <wmtk/envelope/Envelope.hpp>
+#include <wmtk/utils/InputCover.hpp>
 
 namespace wmtk::components::shortest_edge_collapse {
 
@@ -66,6 +69,12 @@ public:
     wmtk::BoundaryEnvelope m_boundary_envelope;
     wmtk::AttributeCollection<VertexAttributes> vertex_attrs;
     wmtk::AttributeCollection<FaceAttributes> face_attrs;
+    /// With create_mesh()'s cover_eps: the edges of the mesh given to it, and per face what it
+    /// holds of them, as TetOptimizerMesh::cover_input().
+    using CoverList = std::vector<wmtk::utils::InputCover<3>::Piece>;
+    std::optional<wmtk::utils::InputCover<3>> m_input_cover;
+    wmtk::AttributeCollection<CoverList> face_covers;
+    wmtk::AttributeContainerGroup m_face_attr_group;
 
     int retry_limit = 10;
     ShortestEdgeCollapse(
@@ -93,6 +102,9 @@ public:
      *   (m_input_envelopes).
      * @param per_input_envelopes  false: one envelope for all inputs whatever tri_input says,
      *   which then only goes into face_attrs (OptimizerParameters::per_input_envelopes).
+     * @param cover_eps    > 0: hold these triangles near what is left too
+     *   (OptimizerParameters::two_sided_envelope). A collapse that leaves a point of their edges
+     *   farther than this from every face of its input around it is refused.
      */
     void create_mesh(
         size_t n_vertices,
@@ -101,7 +113,8 @@ public:
         double eps = 0,
         double boundary_eps = 0,
         const std::vector<int>& tri_input = {},
-        bool per_input_envelopes = true);
+        bool per_input_envelopes = true,
+        double cover_eps = 0);
 
     ~ShortestEdgeCollapse() {}
 
@@ -135,10 +148,14 @@ private:
         // envelope; with a frozen boundary they stay false.
         bool v1_on_boundary = false;
         bool v2_on_boundary = false;
+        /// What the faces at v1 and v2 hold, with cover_eps.
+        std::vector<std::pair<size_t, CoverList>> covers;
     };
     wmtk::threading::enumerable_thread_specific<PositionInfoCache> position_cache;
 
     std::vector<TriMesh::Tuple> new_edges_after(const std::vector<TriMesh::Tuple>& t) const;
+    /// Whether the faces a collapse leaves hold what those before it did, which they then do.
+    bool cover_held(const std::vector<Tuple>& new_tris);
 };
 
 } // namespace wmtk::components::shortest_edge_collapse

@@ -86,7 +86,8 @@ The *envelope* is the set of points within distance \(\varepsilon\) of the input
 components keep their tracked surface (or, in 2D, their tracked curves) inside it: an operation
 that creates or moves a surface face checks the new faces, and is refused if one leaves the
 envelope. The envelope bounds how far the output strays from the input. It does not bound the
-converse: a part of the input the output no longer covers is not detected by it.
+converse, how far the input is from the output, unless
+[asked to](#the-input-near-the-output-two_sided_envelope).
 
 \(\varepsilon\) is set relative to the input. [`eps_rel`](../reference/tetwild.md#eps_rel) is a
 fraction of the diagonal of the input's bounding box, \(\varepsilon = \texttt{eps\_rel} \cdot
@@ -102,6 +103,51 @@ in a tube of `order2_envelope_ratio` \(\cdot\,\varepsilon\); feature curves in o
 `feature_envelope_ratio` \(\cdot\,\varepsilon\). With several inputs,
 each tracked face is held to the envelopes of the inputs it lies on, not only to the envelope of
 all of them together.
+
+### The input near the output: `two_sided_envelope`
+
+The envelope looks at the output: every tracked face must be near the input. Where the input comes
+back within \(\varepsilon\) of itself, that is not enough to keep all of it. A stroke drawn out
+and back is the plain case. Its tip can be collapsed back along the stroke, one edge at a time;
+every edge left lies on the other half, inside the envelope, and nothing notices that the tip is
+gone. The same happens to the crease of a sheet folded onto itself, to one of two sheets that share
+a border, to a slit, and to a region thinner than \(\varepsilon\), which can disappear as a whole.
+
+`two_sided_envelope` ([tetwild](../reference/tetwild.md#two_sided_envelope),
+[triwild](../reference/triwild.md#two_sided_envelope),
+[simwild](../reference/simwild.md#two_sided_envelope); off by default) adds the other direction:
+
+- Every stretch of every input segment is *held* by one tracked edge that lies within
+  \(\varepsilon\) of all of it. In 3D the segments are the edges of the input triangles, and
+  tracked faces hold them. Only an edge or face of the same input can hold a stretch, in simwild
+  only one that bounds the same region.
+- An operation that moves or removes edges or faces hands what they held to the ones it leaves
+  around the vertex. If a part is farther than \(\varepsilon\) from all of them, the operation is
+  refused. Splits only divide what they hold, and are never refused.
+- The test is exact, not sampled: the points of a segment within \(\varepsilon\) of a convex
+  shape form one interval, so what an edge or face holds is described by two parameters.
+
+The input simplification does the same within its own, smaller tolerance. What this does not cover:
+
+- In 3D the edges of the input triangles are held, and nothing is asked of a triangle's inside. In
+  the runs measured, no interior point was farther than 0.8 \(\varepsilon\).
+- What is not near the tracked surface when the optimization starts is not held. The log gives both
+  lengths at the start (`held near the output: ... farther already, not held`) and what is still
+  held at the end.
+
+Off, the option changes nothing. On, inputs that do not come back on themselves keep their size and
+time; the others keep geometry they used to lose, and pay for its cells. Two walls half an
+\(\varepsilon\) apart need cells of that size between them, so the cost is highest where the most
+was lost. The tutorials show it on strokes
+([TriWild](../tutorials/triwild.md#strokes-that-come-back-two_sided_envelope)) and on surfaces
+([TetWild](../tutorials/tetwild.md#surfaces-that-come-back-two_sided_envelope)).
+
+In simwild it is the regions that are at stake. A square with a coating a quarter of an
+\(\varepsilon\) thick, each a region, is meshed with 758 triangles and none in the coating; with
+the option the coating has 185 triangles, of 2,612. In 3D, a plate half an \(\varepsilon\) thick
+and about 700 times as wide takes 297,000 tets, against 12,000 when it is lost. To keep such regions
+through the simplification too, simwild then simplifies after the insertion, also when
+`preserve_topology` is false.
 
 ### The containment test: exact or sampled
 

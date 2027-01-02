@@ -15,6 +15,7 @@
 #include <wmtk/simplex/Simplex.hpp>
 #include <wmtk/threading/enumerable_thread_specific.hpp>
 #include <wmtk/utils/FeatureInputs.hpp>
+#include <wmtk/utils/InputCover.hpp>
 #include <wmtk/utils/SizingMesh.hpp>
 #include <wmtk/utils/SurfaceTopology.hpp>
 
@@ -624,6 +625,72 @@ public:
         const utils::FeatureInputs* input,
         double eps,
         bool exact);
+    /**
+     * @name The input held near the output (OptimizerParameters::two_sided_envelope), as
+     * TriOptimizerMesh::cover_input(): here the edges of the input triangles, each stretch held by
+     * one tracked face of its input within eps of all of it. The rim of an open sheet and the
+     * crease of a folded one, which nothing else notices receding where a second sheet lies within
+     * eps, are edges of it.
+     * @{
+     */
+    using CoverList = std::vector<utils::InputCover<3>::Piece>;
+    /// Hold the edges of the triangles (V, F), each once per label of its triangles (`F_labels`, as
+    /// many as F or none) and by faces of that label; those of one without a label by any. A part
+    /// already farther than eps from all of those is not held. What an earlier call held is
+    /// dropped. Returns the lengths {held, not held}.
+    std::pair<double, double> cover_input(
+        const std::vector<Eigen::Vector3d>& V,
+        const std::vector<Eigen::Vector3i>& F,
+        const std::vector<LabelIds>& F_labels,
+        double eps);
+    /// {the length of the input held, how far the worst of it is from the face that holds it, in
+    /// eps}: what the operations keep, measured on the mesh as it is.
+    std::pair<double, double> covered_input() const;
+    /// Log covered_input(), as a warning if some of what cover_input() held is not any more.
+    void report_covered_input() const;
+    /// Whether the tracked faces at `vid`, where they are now, hold what they held; what one no
+    /// longer does goes to another of them. They hold what they did when it answers false.
+    bool smoothing_covers_input(size_t vid);
+
+protected:
+    bool m_cover_input = false;
+    utils::InputCover<3> m_input_cover;
+    std::vector<int> m_cover_labels; // per input edge, its label; -1: any face may hold it
+    /// Whether tracked face `f` is one of input `label` (-1: of any), and can hold it. simwild asks
+    /// the tags too: a face can keep the label of a region it no longer bounds.
+    virtual bool face_holds(const Tuple& f, int label) const;
+    double m_cover_length = 0; // what cover_input() held
+    /// Per tracked face, what it holds of the input.
+    AttributeCollection<CoverList> m_face_cover;
+    /// Write what a face holds, without recording a write that changes nothing.
+    void set_face_cover(const size_t fid, const CoverList& pieces)
+    {
+        if (!pieces.empty() || !m_face_cover.at(fid).empty()) m_face_cover[fid] = pieces;
+    }
+    std::vector<std::array<size_t, 3>> tracked_faces_at(size_t vid) const;
+    utils::InputCover<3>::Holder cover_holder(const std::array<size_t, 3>& f) const;
+    /// Hand `pieces` to `faces`: false, and nothing written, if a part is farther than eps from all
+    /// of them. `kept`: {face, what it holds from now on}, written first. Not `refuse`: such a part
+    /// is held no more, and the rest is handed over.
+    bool hand_over_cover(
+        const std::vector<std::array<size_t, 3>>& faces,
+        CoverList& pieces,
+        std::vector<std::pair<size_t, CoverList>>* kept = nullptr,
+        bool refuse = true);
+    using FaceCovers = std::map<std::array<size_t, 3>, CoverList>;
+    /// What the faces of these tets hold, by their sorted vertices.
+    void cache_covers(const std::vector<size_t>& tids, FaceCovers& covers) const;
+    /// Write it back to the faces of the tets a swap made. `flip`: {a, b, c, d}, the faces (a,b,c)
+    /// and (a,b,d) having become (a,c,d) and (b,c,d), which take what they held or the swap is
+    /// refused.
+    bool restore_covers(
+        const std::vector<size_t>& tids,
+        const FaceCovers& covers,
+        const std::array<size_t, 4>* flip);
+
+public:
+    /** @} */
+
     /**
      * @brief After a collapse: drop the order2 kind from each edge of `cache` (v_old renamed to
      * v_new) that holds_order2_edge_at() no longer holds.
@@ -2152,6 +2219,7 @@ protected:
     {
         double max_energy;
         std::map<std::array<size_t, 3>, FaceAttributes> changed_faces;
+        FaceCovers changed_covers; // with two_sided_envelope
         /// Edge tag bits of the affected tets, by sorted vid pair (m_track_feature_edges).
         std::map<std::array<size_t, 2>, FeatureEdgeAttributes> changed_edges;
 
@@ -2176,6 +2244,7 @@ protected:
         FeatureEdgeAttributes edge_tags;
         size_t edge_order = 0;
         std::vector<std::pair<FaceAttributes, std::array<size_t, 3>>> changed_faces;
+        FaceCovers changed_covers; // with two_sided_envelope
         /// Edge tag bits of the affected tets, by sorted vid pair (m_track_feature_edges).
         std::map<std::array<size_t, 2>, FeatureEdgeAttributes> changed_edges;
         /// check_extrusion_directions, on a surface edge: the ends and the third corners of its
@@ -2197,6 +2266,7 @@ protected:
         /// and width zero sees the move (collapse_edge_before()).
         bool moves = false;
         std::vector<std::pair<FaceAttributes, std::array<size_t, 3>>> changed_faces;
+        FaceCovers changed_covers; // with two_sided_envelope
         /// The tracked faces (v1,x,y) the collapse moves, as (v2,x,y), each with the attributes
         /// it will carry -- its own, or the merged ones of changed_faces where it becomes one
         /// face with (v2,x,y) -- for the containment check, which runs before they are written.

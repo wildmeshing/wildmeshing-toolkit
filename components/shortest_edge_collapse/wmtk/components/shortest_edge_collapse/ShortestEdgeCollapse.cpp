@@ -49,7 +49,8 @@ void ShortestEdgeCollapse::create_mesh(
     double eps,
     double boundary_eps,
     const std::vector<int>& tri_input,
-    const bool per_input_envelopes)
+    const bool per_input_envelopes,
+    const double cover_eps)
 {
     wmtk::TriMesh::init(n_vertices, tris);
     if (!tri_input.empty()) {
@@ -110,6 +111,32 @@ void ShortestEdgeCollapse::create_mesh(
                 n_inputs);
         }
     }
+    if (cover_eps > 0) {
+        if (!m_input_cover) {
+            m_face_attr_group.add(&face_attrs);
+            m_face_attr_group.add(&face_covers);
+            p_face_attrs = &m_face_attr_group;
+        }
+        face_covers.resize(tri_capacity());
+        // Each edge once per input that has it, held by a face of it.
+        std::vector<std::array<size_t, 4>> edges; // {input, a, b, face}
+        for (size_t i = 0; i < tris.size(); ++i) {
+            for (int j = 0; j < 3; ++j) {
+                const size_t a = tris[i][j], b = tris[i][(j + 1) % 3];
+                edges.push_back({{size_t(face_attrs[i].input), std::min(a, b), std::max(a, b), i}});
+            }
+        }
+        std::sort(edges.begin(), edges.end());
+        std::vector<wmtk::utils::InputCover<3>::Segment> input;
+        for (size_t i = 0; i < edges.size(); ++i) {
+            const auto& [in, a, b, f] = edges[i];
+            if (i > 0 && std::equal(edges[i].begin(), edges[i].begin() + 3, edges[i - 1].begin()))
+                continue;
+            face_covers[f].push_back({uint32_t(input.size()), 0, 1});
+            input.push_back({{vertex_attrs[a].pos, vertex_attrs[b].pos}});
+        }
+        m_input_cover.emplace(std::move(input), cover_eps);
+    }
     partition_mesh();
     for (size_t v : frozen_verts) {
         vertex_attrs[v].freeze = true;
@@ -142,12 +169,49 @@ void ShortestEdgeCollapse::partition_mesh()
 }
 
 
+bool ShortestEdgeCollapse::cover_held(const std::vector<Tuple>& new_tris)
+{
+    using Cover = wmtk::utils::InputCover<3>;
+    const auto& before = position_cache.local().covers;
+    if (before.empty()) return true;
+    std::vector<size_t> fids;
+    std::vector<Cover::Holder> at;
+    for (const Tuple& t : new_tris) {
+        fids.push_back(t.fid(*this));
+        const auto vs = oriented_tri_vertices(t);
+        auto& s = at.emplace_back();
+        for (int j = 0; j < 3; ++j) s[j] = vertex_attrs[vs[j].vid(*this)].pos;
+    }
+    // What a face still holds stays with it, the rest goes to another, of the same input.
+    std::vector<CoverList> now(fids.size());
+    std::map<int, CoverList> moved; // per input
+    for (const auto& [fid, held] : before) {
+        const size_t k = std::find(fids.begin(), fids.end(), fid) - fids.begin();
+        for (const auto& p : held) {
+            (k < fids.size() && m_input_cover->holds(at[k], p) ? now[k]
+                                                               : moved[face_attrs[fid].input])
+                .push_back(p);
+        }
+    }
+    thread_local std::vector<std::pair<size_t, Cover::Piece>> out;
+    for (auto& [input, pieces] : moved) {
+        const auto own_input = [&, in = input](const uint32_t, const size_t k) {
+            return face_attrs[fids[k]].input == in;
+        };
+        if (m_input_cover->hand_over(pieces, at, own_input, out) > 0) return false;
+        for (const auto& [k, p] : out) now[k].push_back(p);
+    }
+    for (size_t k = 0; k < fids.size(); ++k) face_covers[fids[k]] = std::move(now[k]);
+    return true;
+}
+
 bool ShortestEdgeCollapse::invariants(const std::vector<Tuple>& new_tris)
 {
     // First: it touches only boundary edges, and is far cheaper than the surface test.
     if (!m_boundary_envelope.boundary_edges_inside(*this, vertex_attrs, new_tris)) {
         return false;
     }
+    if (m_input_cover && !cover_held(new_tris)) return false;
     if (m_has_envelope) {
         // Every new triangle inside its envelope, asked in Envelope::any_outside's order.
         thread_local std::vector<wmtk::Envelope::TriangleQuery> queries;
@@ -251,6 +315,17 @@ bool ShortestEdgeCollapse::collapse_edge_before(const Tuple& t)
 
     cache.v1p = vertex_attrs[v1].pos;
     cache.v2p = vertex_attrs[v2].pos;
+    if (m_input_cover) {
+        cache.covers.clear();
+        std::vector<size_t> fids;
+        for (const size_t v : {v1, v2}) {
+            for (const size_t f : get_one_ring_fids_for_vertex(v)) fids.push_back(f);
+        }
+        wmtk::vector_unique(fids);
+        for (const size_t f : fids) {
+            if (!face_covers.at(f).empty()) cache.covers.emplace_back(f, face_covers.at(f));
+        }
+    }
     return true;
 }
 

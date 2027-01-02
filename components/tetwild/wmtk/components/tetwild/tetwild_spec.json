@@ -18,6 +18,7 @@
       "simplify_boundary_envelope",
       "envelope_reference",
       "per_input_envelopes",
+      "two_sided_envelope",
       "order2_envelope_ratio",
       "feature_envelope_ratio",
       "DEBUG_feature_retention",
@@ -203,6 +204,12 @@
     "type": "bool",
     "default": true,
     "doc": "Hold each input to its own envelopes. With two or more input files: one surface envelope per input, one order-2 and one feature tube per input, and the input simplification's envelope per input likewise, so a face or curve of one input cannot end up on another. false: one shared envelope of each kind for all inputs, faster where inputs come within eps of each other (the simplification measured 3% to 20% faster shared, 2026-11), but an input may then end up on another within eps. Anchors are per point either way, and either way each tracked face records the inputs it lies on, the output's face tags (see input_names); until 2026-11 false gave every face input 0's."
+  },
+  {
+    "pointer": "/two_sided_envelope",
+    "type": "bool",
+    "default": false,
+    "doc": "Hold the input near the output too, not only the output near the input. The envelope checks one side: every output face lies within eps of the input. Where the input comes back within eps of itself -- a sheet folded onto itself, two sheets that share a border or lie on each other -- a part of it can therefore disappear: its rim or crease recedes along the other sheet and stays inside. With true, every stretch of every edge of the input triangles is held by one output face of its own input within eps of all of it (within the simplification's eps during the input simplification), and an operation that would leave a stretch farther than that from every face around it is refused; exact along the edges, and nothing is asked of a triangle's inside. What is already farther when the tetrahedralization starts is not held, and the log says how much. Measured (2026-12): false loses 16% to 28% of the edge length of a sheet folded back at 0.3 eps (farther than 1.05 eps from the output, up to 141 eps), true none; on the bunny and Thingi10K 104509 the size and the time stay the same. false: the output does not change."
   },
   {
     "pointer": "/order2_envelope_ratio",

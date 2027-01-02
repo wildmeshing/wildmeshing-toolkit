@@ -35,6 +35,7 @@ set(TEST_SOURCES
     test_slot_allocation.cpp
     test_screening.cpp
     test_history.cpp
+    test_input_cover.cpp
     test_tracked_curves.cpp
     test_ball_refinement.cpp
     test_simplicial_embedding.cpp
@@ -190,8 +191,17 @@ if(TARGET wildmeshing AND Python_EXECUTABLE)
                 COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
                         "${Python_EXECUTABLE}" -m pytest -q -p no:cacheprovider
                         "${PROJECT_SOURCE_DIR}/tests/python/test_tetwild_freeze.py")
+            # two_sided_envelope of tetwild, triwild and simwild: many small runs, so Release
+            # builds only, as the slow cases of the component tests.
+            if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+                add_test(
+                    NAME python_two_sided_envelope
+                    COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=$<TARGET_FILE_DIR:wildmeshing>/.."
+                            "${Python_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+                            "${PROJECT_SOURCE_DIR}/tests/python/test_two_sided_envelope.py")
+            endif()
         else()
-            message(STATUS "pytest not found for ${Python_EXECUTABLE}: python_pipeline, python_v_rational and python_tetwild_freeze are not registered")
+            message(STATUS "pytest not found for ${Python_EXECUTABLE}: python_pipeline, python_v_rational, python_tetwild_freeze and python_two_sided_envelope are not registered")
         endif()
     else()
         message(STATUS "NumPy not found for ${Python_EXECUTABLE}: python_memory_io, python_tracking and python_extrusion_directions are not registered")

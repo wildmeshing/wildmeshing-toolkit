@@ -1325,7 +1325,10 @@ the one it ends at.
   the embed, the input simplification having cut the folds, it is of that order (a 99th
   percentile of 82 units, at most 220). At
   default topology the largest is 29 segment lengths (32% of the diagonal). `info` warns on
-  both (`drift.large`).
+  both (`drift.large`). triwild's `two_sided_envelope` keeps the folds, and the points near them
+  with them: at default topology (1 thread) the midpoints of the same drawing drift a mean of 0.27
+  segment lengths with it, against 0.82 without, a 99th percentile of 3.1 against 7.8, and at most
+  10.5 against 14.6. What is left is the sliding along the curves.
 
 Both distortions come from mapping by arc length what no longer runs along the same curve.
 `anchors: nearest` maps those operations by projection instead: see the next section.

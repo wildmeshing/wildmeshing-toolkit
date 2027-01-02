@@ -85,3 +85,23 @@ for filter in ["none", "flood", "input", "tracked"]:
     area = 0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]).sum()
     print(f"filter {filter}: {len(F)} triangles, area {area:.0f}")
 # --8<-- [end:open]
+
+# --8<-- [start:two_sided]
+# A stroke drawn from x = 1 out to 9 and back to 2, half an eps apart, in a square frame.
+eps = 0.001 * 10 * 2**0.5
+x = np.r_[np.linspace(1, 9, 81), np.linspace(9, 2, 71)]
+stroke = np.c_[x, np.where(np.arange(152) < 81, 5, 5 + eps / 2), np.zeros(152)]
+frame = np.array([[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10.0, 0]])
+sketch = {
+    "stroke": {"V": stroke, "cells": {"edge": {"connectivity": np.c_[np.arange(151), np.arange(1, 152)]}}},
+    "frame": {"V": frame, "cells": {"edge": {"connectivity": np.array([[0, 1], [1, 2], [2, 3], [3, 0]])}}},
+}
+for two_sided in [False, True]:
+    outputs, report = triangulate({"two_sided_envelope": two_sided}, sketch, ["stroke", "frame"])
+    mesh = outputs["mesh"]
+    edges = mesh["cells"]["edge"]
+    on_stroke = np.asarray(edges["attributes"]["tags"]["values"])[:, 0] == 1
+    tip = mesh["V"][edges["connectivity"][on_stroke]][..., 0].max()
+    print(f"two_sided_envelope {two_sided}: the stroke reaches x = {tip:.2f}, "
+          f"{report['#t']} triangles")
+# --8<-- [end:two_sided]

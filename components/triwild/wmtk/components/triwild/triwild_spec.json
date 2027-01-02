@@ -17,6 +17,7 @@
       "eps_simplify",
       "envelope_reference",
       "per_input_envelopes",
+      "two_sided_envelope",
       "simplify_use_sample_envelope",
       "use_sample_envelope",
       "filter",
@@ -164,6 +165,12 @@
     "type": "bool",
     "default": true,
     "doc": "Hold each input to its own envelopes. With two or more input files: one curve envelope per input, and the input simplification's envelope per input likewise, so a segment of one input cannot end up on another. false: one shared envelope for all inputs, faster where inputs come within eps of each other (measured on the 3D simplification, 3% to 20% faster shared, 2026-11), but an input may then end up on another within eps. Anchors are per point either way."
+  },
+  {
+    "pointer": "/two_sided_envelope",
+    "type": "bool",
+    "default": false,
+    "doc": "Hold the input near the output too, not only the output near the input. The envelope checks one side: every output curve lies within eps of the input. Where the input comes back within eps of itself -- a stroke drawn out and back, a tight hairpin, two strokes on top of each other -- a stretch of it can therefore disappear: its curve collapses back along the other one and stays inside. With true, every stretch of every input segment is held by one output segment of its own input within eps of all of it (within the simplification's eps during the input simplification), and an operation that would leave a stretch farther than that from every segment around it is refused; exact, not sampled. What is already farther when the triangulation starts is not held, and the log says how much. Measured (2026-12) on ten of the challenging_triwild drawings at the defaults: false loses up to 29% of the input's length (farther than 1.05 eps from the output, up to 128 eps); true loses none, and the output has 1.0 to 1.8 times the triangles, the most where the strokes come back the most, in 1 to 3 times the time; on two of the ten (191874, 193153) the max energy then stops at 139 instead of below the stop energy. false: the output does not change."
   },
   {
     "pointer": "/simplify_use_sample_envelope",

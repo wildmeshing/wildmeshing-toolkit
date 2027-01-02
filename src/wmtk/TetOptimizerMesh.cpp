@@ -2486,6 +2486,235 @@ bool TetOptimizerMesh::holds_order2_edge_at(const std::array<size_t, 2>& vids) c
     return holds_order2_edge(labels.size()) || some_label_on_one(labels);
 }
 
+std::vector<std::array<size_t, 3>> TetOptimizerMesh::tracked_faces_at(const size_t vid) const
+{
+    std::vector<std::array<size_t, 3>> faces;
+    if (!m_vertex_attribute.at(vid).m_is_on_surface) return faces;
+    const simplex::SimplexCollection surf = get_surface_faces_for_vertex(vid); // named: see faces()
+    for (const simplex::Face& f : surf.faces()) faces.push_back(f.vertices());
+    return faces;
+}
+
+utils::InputCover<3>::Holder TetOptimizerMesh::cover_holder(const std::array<size_t, 3>& f) const
+{
+    const auto& VA = m_vertex_attribute;
+    return {{VA.at(f[0]).m_posf, VA.at(f[1]).m_posf, VA.at(f[2]).m_posf}};
+}
+
+bool TetOptimizerMesh::face_holds(const Tuple& f, const int label) const
+{
+    return label < 0 || m_face_attribute.at(f.fid(*this)).labels().contains(LabelId(label));
+}
+
+std::pair<double, double> TetOptimizerMesh::cover_input(
+    const std::vector<Eigen::Vector3d>& V,
+    const std::vector<Eigen::Vector3i>& F,
+    const std::vector<LabelIds>& F_labels,
+    const double eps)
+{
+    if (!m_cover_input) {
+        m_face_attr_group.add(&m_face_cover);
+        m_face_cover.resize(m_face_attribute.size());
+    }
+    m_cover_input = true;
+    for (size_t f = 0; f < m_face_cover.size(); ++f) set_face_cover(f, {});
+    std::vector<std::array<int, 3>> edges; // {label, a, b}
+    for (size_t f = 0; f < F.size(); ++f) {
+        for (int j = 0; j < 3; ++j) {
+            const int v = F[f][j], w = F[f][(j + 1) % 3];
+            const int a = std::min(v, w), b = std::max(v, w);
+            if (F_labels.size() != F.size() || F_labels[f].none())
+                edges.push_back({{-1, a, b}});
+            else
+                for (const LabelId l : F_labels[f]) edges.push_back({{int(l), a, b}});
+        }
+    }
+    wmtk::vector_unique(edges);
+    std::vector<utils::InputCover<3>::Segment> input;
+    m_cover_labels.clear();
+    for (const auto& [label, a, b] : edges) {
+        input.push_back({{V[a], V[b]}});
+        m_cover_labels.push_back(label);
+    }
+    m_input_cover = utils::InputCover<3>(std::move(input), eps);
+
+    std::vector<Eigen::Vector3d> P(vert_capacity());
+    for (size_t v = 0; v < P.size(); ++v) P[v] = m_vertex_attribute[v].m_posf;
+    std::vector<Tuple> faces;
+    std::vector<Eigen::Vector3i> S;
+    double size = 0;
+    for (const Tuple& f : get_faces()) {
+        if (!m_face_attribute[f.fid(*this)].m_is_surface_fs) continue;
+        faces.push_back(f);
+        const auto vs = get_face_vids(f);
+        S.emplace_back(int(vs[0]), int(vs[1]), int(vs[2]));
+        size += (P[vs[1]] - P[vs[0]]).norm();
+    }
+    double held = 0, not_held = 0;
+    if (S.empty()) {
+        for (const auto& [a, b] : m_input_cover.input()) not_held += (b - a).norm();
+    } else {
+        size = std::max(4 * size / double(S.size()), eps);
+        Envelope tracked(false);
+        tracked.init(P, S, eps);
+        std::vector<int64_t> nearby;
+        std::vector<utils::InputCover<3>::Holder> at;
+        std::vector<std::pair<size_t, utils::InputCover<3>::Piece>> out;
+        const Eigen::Vector3d reach = Eigen::Vector3d::Constant(1.0001 * eps);
+        for (uint32_t i = 0; i < m_input_cover.input().size(); ++i) {
+            const auto& [a, b] = m_input_cover.input()[i];
+            const double l = (b - a).norm();
+            // A long edge part by part: its box holds a whole side of a cube.
+            const int n = std::max(1, int(std::ceil(l / size)));
+            for (int k = 0; k < n; ++k) {
+                const double t0 = double(k) / n, t1 = double(k + 1) / n;
+                const Eigen::Vector3d p = a + t0 * (b - a), q = a + t1 * (b - a);
+                tracked.primitives_in_box(
+                    Eigen::Vector3d(p.cwiseMin(q) - reach),
+                    Eigen::Vector3d(p.cwiseMax(q) + reach),
+                    nearby);
+                at.clear();
+                for (const int64_t s : nearby) at.push_back({{P[S[s][0]], P[S[s][1]], P[S[s][2]]}});
+                const auto own_input = [&](const uint32_t, const size_t j) {
+                    return face_holds(faces[nearby[j]], m_cover_labels[i]);
+                };
+                CoverList part{{i, t0, t1}};
+                const double lost = m_input_cover.hand_over(part, at, own_input, out, false);
+                held += (t1 - t0 - lost) * l;
+                not_held += lost * l;
+                for (const auto& [j, piece] : out)
+                    m_face_cover[faces[nearby[j]].fid(*this)].push_back(piece);
+            }
+        }
+    }
+    logger().info(
+        "input edges held near the output: {:.6} of their length within {:.6}; {:.6} farther "
+        "already, not held",
+        held,
+        eps,
+        not_held);
+    m_cover_length = held;
+    return {held, not_held};
+}
+
+void TetOptimizerMesh::report_covered_input() const
+{
+    if (!m_cover_input) return;
+    const auto [length, worst] = covered_input();
+    // The slack hand_over() takes as rounding, once per time a stretch is handed on.
+    const bool kept = length >= (1 - 1e-3) * m_cover_length && worst < 1.01;
+    logger().log(
+        kept ? spdlog::level::info : spdlog::level::warn,
+        "input edges held near the output: {:.6} of {:.6}, the farthest {:.4} eps from it",
+        length,
+        m_cover_length,
+        worst);
+}
+
+std::pair<double, double> TetOptimizerMesh::covered_input() const
+{
+    double length = 0, worst = 0;
+    if (!m_cover_input) return {0, 0};
+    for (const Tuple& f : get_faces()) {
+        const size_t fid = f.fid(*this);
+        if (!m_face_attribute.at(fid).m_is_surface_fs) continue;
+        const auto s = cover_holder(get_face_vids(f));
+        for (const auto& p : m_face_cover.at(fid)) {
+            if (!face_holds(f, m_cover_labels[p.segment])) continue;
+            const auto& [a, b] = m_input_cover.input()[p.segment];
+            length += (p.t1 - p.t0) * (b - a).norm();
+            for (const double t : {p.t0, p.t1})
+                worst = std::max(worst, utils::InputCover<3>::distance2(a + t * (b - a), s));
+        }
+    }
+    return {length, std::sqrt(worst) / m_input_cover.eps()};
+}
+
+bool TetOptimizerMesh::hand_over_cover(
+    const std::vector<std::array<size_t, 3>>& faces,
+    CoverList& pieces,
+    std::vector<std::pair<size_t, CoverList>>* kept,
+    const bool refuse)
+{
+    if (pieces.empty()) return true;
+    std::vector<Tuple> tuples;
+    std::vector<utils::InputCover<3>::Holder> at;
+    for (const auto& f : faces) {
+        tuples.push_back(std::get<0>(tuple_from_face(f)));
+        at.push_back(cover_holder(f));
+    }
+    const auto own_input = [&](const uint32_t s, const size_t k) {
+        // A split, which refuses nothing, hands to the halves of the face that held.
+        return !refuse || face_holds(tuples[k], m_cover_labels[s]);
+    };
+    thread_local std::vector<std::pair<size_t, utils::InputCover<3>::Piece>> out;
+    if (m_input_cover.hand_over(pieces, at, own_input, out, refuse) > 0 && refuse) return false;
+    if (kept) {
+        for (auto& [fid, pieces_kept] : *kept) m_face_cover[fid] = std::move(pieces_kept);
+    }
+    for (const auto& [k, p] : out) m_face_cover[tuples[k].fid(*this)].push_back(p);
+    return true;
+}
+
+bool TetOptimizerMesh::smoothing_covers_input(const size_t vid)
+{
+    if (!m_cover_input) return true;
+    const auto faces = tracked_faces_at(vid);
+    CoverList pieces;
+    std::vector<std::pair<size_t, CoverList>> kept; // those that lose some
+    for (const auto& f : faces) {
+        const size_t fid = std::get<1>(tuple_from_face(f));
+        const CoverList& list = m_face_cover.at(fid);
+        if (list.empty()) continue;
+        const auto s = cover_holder(f);
+        CoverList keeps;
+        for (const auto& p : list) (m_input_cover.holds(s, p) ? keeps : pieces).push_back(p);
+        if (keeps.size() < list.size()) kept.emplace_back(fid, std::move(keeps));
+    }
+    return hand_over_cover(faces, pieces, &kept);
+}
+
+void TetOptimizerMesh::cache_covers(const std::vector<size_t>& tids, FaceCovers& covers) const
+{
+    covers.clear();
+    for (const size_t t : tids) {
+        for (int j = 0; j < 4; ++j) {
+            const Tuple f = tuple_from_face(t, j);
+            const CoverList& list = m_face_cover.at(f.fid(*this));
+            if (list.empty() || !m_face_attribute.at(f.fid(*this)).m_is_surface_fs) continue;
+            auto vids = get_face_vids(f);
+            std::sort(vids.begin(), vids.end());
+            covers.try_emplace(vids, list);
+        }
+    }
+}
+
+bool TetOptimizerMesh::restore_covers(
+    const std::vector<size_t>& tids,
+    const FaceCovers& covers,
+    const std::array<size_t, 4>* flip)
+{
+    for (const size_t t : tids) {
+        for (int j = 0; j < 4; ++j) {
+            const Tuple f = tuple_from_face(t, j);
+            auto vids = get_face_vids(f);
+            std::sort(vids.begin(), vids.end());
+            const auto it = covers.find(vids);
+            set_face_cover(f.fid(*this), it == covers.end() ? CoverList{} : it->second);
+        }
+    }
+    if (!flip) return true;
+    const auto& [a, b, c, d] = *flip;
+    CoverList pieces;
+    for (const size_t x : {c, d}) {
+        std::array<size_t, 3> old{{a, b, x}};
+        std::sort(old.begin(), old.end());
+        if (const auto it = covers.find(old); it != covers.end())
+            pieces.insert(pieces.end(), it->second.begin(), it->second.end());
+    }
+    return hand_over_cover({{{a, c, d}}, {{b, c, d}}}, pieces);
+}
+
 void TetOptimizerMesh::drop_stale_order2_tags(
     const std::map<std::array<size_t, 2>, FeatureEdgeAttributes>& cache,
     const size_t v_old,

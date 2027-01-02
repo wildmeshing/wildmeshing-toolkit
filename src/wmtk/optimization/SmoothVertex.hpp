@@ -660,6 +660,12 @@ bool smooth_vertex_3d(
         }
     }
 
+    // The other side: the input near the faces (TetOptimizerMesh::cover_input()).
+    if (!m.smoothing_covers_input(vid)) {
+        if (counters) ++counters->envelope;
+        return false;
+    }
+
     if (counters) ++counters->accepted;
     return true;
 }
@@ -985,6 +991,11 @@ bool smooth_vertex_2d(
                 return false;
             }
         }
+    }
+    // The other side: the input near the segments (TriOptimizerMesh::cover_input()).
+    if (!m.smoothing_covers_input(vid)) {
+        if (counters) ++counters->envelope;
+        return false;
     }
 
     if (counters) ++counters->accepted;

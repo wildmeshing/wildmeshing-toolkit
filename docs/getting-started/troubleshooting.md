@@ -32,6 +32,12 @@ every time. See [Concepts: scheduling](../concepts/scheduling.md).
 **Simplification stops before the target.** The envelope (`eps_rel`) refuses the remaining
 collapses: thicken it, or accept the larger mesh. See the [QSlim tutorial](../tutorials/qslim.md#the-envelope-eps_rel).
 
+**A part of the input is missing from the output.** A thin region, a slit, the tip of a stroke
+drawn out and back: where the input comes back within `eps_rel` of itself, the envelope lets one
+part collapse onto the other. Set
+[`two_sided_envelope`](../concepts/robust-geometry.md#the-input-near-the-output-two_sided_envelope)
+in tetwild, triwild or simwild, or lower `eps_rel` below the distance between the two.
+
 **Simplification is very slow on some inputs.** Inputs where one triangle overlaps millions of
 small ones (some Thingi10K models) make the exact envelope test expensive. Try
 `use_sample_envelope: true`: the same envelope, tested approximately and much faster there.

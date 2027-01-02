@@ -63,6 +63,9 @@ struct InputData
     /// inserted, and the mesh holds the input's own curves and curve points around the input
     /// (TetOptimizerMesh::InputCurves); around the simplified geometry it is the simplification.
     bool simplified_before_insertion = false;
+    /// Whether the simplification that runs there with preserve_topology off was left for after the
+    /// insertion (two_sided_envelope; simplification_runs() says why).
+    bool simplify_after_insertion = false;
     /// The diagonal eps_rel, eps_simplify_rel and length_rel are relative to (Parameters::init()):
     /// the inputs' own bounding box, the feature curves and points included, as in tetwild and
     /// triwild. -1 for a mesh input, whose own box is V_input's. Until 2026-11 SimWild used the

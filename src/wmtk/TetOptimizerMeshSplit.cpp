@@ -230,6 +230,12 @@ bool TetOptimizerMesh::split_edge_before(const Tuple& loc0)
     }
     wmtk::vector_unique(cache.changed_faces, comp, is_equal);
 
+    if (m_cover_input) {
+        std::vector<size_t> tids;
+        for (const Tuple& t : tets) tids.push_back(t.tid(*this));
+        cache_covers(tids, cache.changed_covers);
+    }
+
     // check_extrusion_directions: the stars the split changes are those of the edge's ends and of
     // the third corners of its tracked faces. Each of those faces is halved in place, so in exact
     // arithmetic no vertex's normals change, and the new vertex's are some of either end's; the
@@ -478,6 +484,27 @@ bool TetOptimizerMesh::split_edge_after(const Tuple& loc)
             auto [_2, global_fid2] = tuple_from_face(
                 {{old_vids[j_vn[0]], old_vids[j_vn[1]], v_id}}); // todo: avoid dup comp
             m_face_attribute[global_fid2].reset();
+        }
+    }
+
+    // What the split faces hold goes to their halves, the same triangles. A split is not refused
+    // for it: what a rounded midpoint leaves out by a hair is held no more.
+    if (m_cover_input) {
+        std::vector<size_t> tids;
+        for (const Tuple& t : locs) tids.push_back(t.tid(*this));
+        restore_covers(tids, cache.changed_covers, nullptr);
+        for (const auto& [f, held] : cache.changed_covers) {
+            size_t c = 0;
+            int n_ends = 0;
+            for (const size_t v : f) {
+                if (v == v1_id || v == v2_id)
+                    ++n_ends;
+                else
+                    c = v;
+            }
+            if (n_ends != 2) continue;
+            CoverList pieces = held;
+            hand_over_cover({{{v1_id, v_id, c}}, {{v2_id, v_id, c}}}, pieces, nullptr, false);
         }
     }
 

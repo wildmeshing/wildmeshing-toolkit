@@ -134,6 +134,30 @@ default `envelope_reference`: lower both together.
 The distance is the containment that `DEBUG_hausdorff` measures: the largest distance from a
 point of the output's curves to the input. It stays below \(\varepsilon\) in every run.
 
+### Strokes that come back: `two_sided_envelope`
+
+The envelope asks the output's curves to be near the input, not the input to be near the output.
+Where a stroke comes back within \(\varepsilon\) of itself, as in a hand drawing, its tip can
+therefore recede along the other half. [`two_sided_envelope`](../reference/triwild.md#two_sided_envelope)
+(default false) refuses the operations that would leave a stretch of the input farther than
+\(\varepsilon\) from the output ([how](../concepts/robust-geometry.md#the-input-near-the-output-two_sided_envelope)).
+A stroke drawn from x = 1 out to 9 and back:
+
+```python
+--8<-- "docs/examples/python/triwild.py:two_sided"
+```
+
+| `two_sided_envelope` | the stroke reaches | triangles |
+|---|---|---|
+| false (default) | x = 4.44 | 812 |
+| true | x = 9.00 | 796 |
+
+On ten drawings of the example data (`challenging_triwild_*.obj`), without it up to 29% of the
+input's length ends farther than \(\varepsilon\) from the output; with it, none. The meshes have
+1.0 to 1.8 times the triangles and take 1 to 3 times as long, the most where the strokes come back
+the most, and on two of the ten the largest energy stops at 139, above the target of 100. Use it
+when every stroke matters more than the size of the mesh.
+
 ### The edge length: `length_rel`
 
 [`length_rel`](../reference/triwild.md#length_rel) (default 0.05) is the target edge length,

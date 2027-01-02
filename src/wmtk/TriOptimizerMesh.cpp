@@ -340,6 +340,7 @@ bool TriOptimizerMesh::swap_edge_before(const Tuple& t)
 
     auto& cache = swap_cache.local();
     cache.changed_edges.clear();
+    cache.changed_covers.clear();
     const auto incident_faces = get_incident_fids_for_edge(t);
     cache.face_tags = m_face_attribute[incident_faces[0]].tags;
 
@@ -355,6 +356,8 @@ bool TriOptimizerMesh::swap_edge_before(const Tuple& t)
             const simplex::Edge e = simplex_from_edge(tup);
             if (e != edge) {
                 cache.changed_edges.try_emplace(e, m_edge_attribute[tup.eid(*this)]);
+                if (m_cover_input)
+                    cache.changed_covers.emplace_back(e, m_edge_cover.at(tup.eid(*this)));
             }
         }
     }
@@ -387,6 +390,11 @@ bool TriOptimizerMesh::swap_edge_after(const Tuple& t)
         m_edge_attribute[eid] = e_attrs;
     }
     m_edge_attribute[t.eid(*this)].reset();
+    if (m_cover_input) {
+        for (const auto& [e, points] : cache.changed_covers)
+            set_edge_cover(std::get<1>(tuple_from_edge(e.vertices())), points);
+        set_edge_cover(t.eid(*this), {});
+    }
     return true;
 }
 
@@ -855,6 +863,171 @@ void TriOptimizerMesh::set_reference_points(const MatrixXd& P, const std::vector
     ref.labels = labels;
     logger().info("reference: {} input points", ref.V.size());
     m_reference_points = std::move(ref);
+}
+
+bool TriOptimizerMesh::edge_holds(const Tuple& e, const int label) const
+{
+    return label < 0 || m_edge_attribute.at(e.eid(*this)).labels().contains(LabelId(label));
+}
+
+std::pair<double, double> TriOptimizerMesh::cover_input(
+    const std::vector<Vector2d>& V,
+    const std::vector<Vector2i>& E,
+    const std::vector<LabelIds>& E_labels,
+    const double eps)
+{
+    throw_if_in_operation_pass("cover_input");
+    if (!m_cover_input) {
+        m_edge_attr_group.add(&m_edge_cover);
+        m_edge_cover.resize(m_edge_attribute.size());
+    }
+    m_cover_input = true;
+    for (size_t e = 0; e < m_edge_cover.size(); ++e) set_edge_cover(e, {});
+    std::vector<utils::InputCover<2>::Segment> input;
+    m_cover_labels.clear();
+    const auto add = [&](const Vector2i& e, const int label) {
+        input.push_back({{V[e[0]], V[e[1]]}});
+        m_cover_labels.push_back(label);
+    };
+    for (size_t i = 0; i < E.size(); ++i) {
+        if (E_labels.size() != E.size() || E_labels[i].none())
+            add(E[i], -1);
+        else
+            for (const LabelId l : E_labels[i]) add(E[i], int(l));
+    }
+    m_input_cover = utils::InputCover<2>(std::move(input), eps);
+
+    std::vector<Vector2d> P(vert_capacity());
+    for (size_t v = 0; v < P.size(); ++v) P[v] = m_vertex_attribute[v].m_posf;
+    std::vector<Tuple> edges;
+    std::vector<Vector2i> S;
+    for (const Tuple& e : get_edges()) {
+        if (!m_edge_attribute[e.eid(*this)].m_is_surface_fs) continue;
+        edges.push_back(e);
+        S.emplace_back(int(e.vid(*this)), int(e.switch_vertex(*this).vid(*this)));
+    }
+    double held = 0, not_held = 0;
+    if (S.empty()) {
+        for (const auto& [a, b] : m_input_cover.input()) not_held += (b - a).norm();
+    } else {
+        Envelope tracked(false);
+        tracked.init(P, S, eps);
+        std::vector<int64_t> nearby;
+        std::vector<utils::InputCover<2>::Holder> at;
+        std::vector<std::pair<size_t, utils::InputCover<2>::Piece>> out;
+        const Vector2d reach = Vector2d::Constant(1.0001 * eps);
+        for (uint32_t i = 0; i < m_input_cover.input().size(); ++i) {
+            const auto& [a, b] = m_input_cover.input()[i];
+            tracked.primitives_in_box(
+                Vector2d(a.cwiseMin(b) - reach),
+                Vector2d(a.cwiseMax(b) + reach),
+                nearby);
+            at.clear();
+            for (const int64_t s : nearby) at.push_back({{P[S[s][0]], P[S[s][1]]}});
+            const auto own_input = [&](const uint32_t, const size_t k) {
+                return edge_holds(edges[nearby[k]], m_cover_labels[i]);
+            };
+            CoverList whole{{i, 0, 1}};
+            const double lost = m_input_cover.hand_over(whole, at, own_input, out, false);
+            const double l = (b - a).norm();
+            held += (1 - lost) * l;
+            not_held += lost * l;
+            for (const auto& [k, p] : out) m_edge_cover[edges[nearby[k]].eid(*this)].push_back(p);
+        }
+    }
+    logger().info(
+        "input held near the output: {:.6} of its length within {:.6}; {:.6} farther already, not "
+        "held",
+        held,
+        eps,
+        not_held);
+    m_cover_length = held;
+    return {held, not_held};
+}
+
+void TriOptimizerMesh::report_covered_input() const
+{
+    if (!m_cover_input) return;
+    const auto [length, worst] = covered_input();
+    // The slack hand_over() takes as rounding, once per time a stretch is handed on.
+    const bool kept = length >= (1 - 1e-3) * m_cover_length && worst < 1.01;
+    logger().log(
+        kept ? spdlog::level::info : spdlog::level::warn,
+        "input held near the output: {:.6} of {:.6}, the farthest {:.4} eps from it",
+        length,
+        m_cover_length,
+        worst);
+}
+
+bool TriOptimizerMesh::hand_over_cover(
+    const size_t vid,
+    CoverList& pieces,
+    std::vector<std::pair<size_t, CoverList>>* kept,
+    const bool refuse)
+{
+    if (pieces.empty()) return true;
+    std::vector<Tuple> edges; // the tracked segments at vid
+    std::vector<utils::InputCover<2>::Holder> at;
+    const simplex::SimplexCollection surf =
+        get_surface_edges_for_vertex(vid); // named: edges() is a reference
+    for (const simplex::Edge& e : surf.edges()) {
+        const auto& vs = e.vertices();
+        edges.push_back(std::get<0>(tuple_from_edge(vs)));
+        at.push_back({{m_vertex_attribute.at(vs[0]).m_posf, m_vertex_attribute.at(vs[1]).m_posf}});
+    }
+    const auto own_input = [&](const uint32_t s, const size_t k) {
+        // A split, which refuses nothing, hands to the halves of the edge that held.
+        return !refuse || edge_holds(edges[k], m_cover_labels[s]);
+    };
+    thread_local std::vector<std::pair<size_t, utils::InputCover<2>::Piece>> out;
+    if (m_input_cover.hand_over(pieces, at, own_input, out, refuse) > 0 && refuse) return false;
+    if (kept) {
+        for (auto& [eid, pieces_kept] : *kept) m_edge_cover[eid] = std::move(pieces_kept);
+    }
+    for (const auto& [k, p] : out) m_edge_cover[edges[k].eid(*this)].push_back(p);
+    return true;
+}
+
+std::pair<double, double> TriOptimizerMesh::covered_input() const
+{
+    double length = 0, worst = 0;
+    if (!m_cover_input) return {0, 0};
+    for (const Tuple& e : get_edges()) {
+        const size_t eid = e.eid(*this);
+        if (!m_edge_attribute.at(eid).m_is_surface_fs) continue;
+        const utils::InputCover<2>::Holder s = {
+            {m_vertex_attribute.at(e.vid(*this)).m_posf,
+             m_vertex_attribute.at(e.switch_vertex(*this).vid(*this)).m_posf}};
+        for (const auto& p : m_edge_cover.at(eid)) {
+            if (!edge_holds(e, m_cover_labels[p.segment])) continue;
+            const auto& [a, b] = m_input_cover.input()[p.segment];
+            length += (p.t1 - p.t0) * (b - a).norm();
+            for (const double t : {p.t0, p.t1})
+                worst = std::max(worst, utils::InputCover<2>::distance2(a + t * (b - a), s));
+        }
+    }
+    return {length, std::sqrt(worst) / m_input_cover.eps()};
+}
+
+bool TriOptimizerMesh::smoothing_covers_input(const size_t vid)
+{
+    if (!m_cover_input || !m_vertex_attribute.at(vid).m_is_on_surface) return true;
+    CoverList pieces;
+    std::vector<std::pair<size_t, CoverList>> kept; // those that lose some
+    const simplex::SimplexCollection surf =
+        get_surface_edges_for_vertex(vid); // named: edges() is a reference
+    for (const simplex::Edge& e : surf.edges()) {
+        const auto& vs = e.vertices();
+        const size_t eid = std::get<1>(tuple_from_edge(vs));
+        const utils::InputCover<2>::Holder s = {
+            {m_vertex_attribute.at(vs[0]).m_posf, m_vertex_attribute.at(vs[1]).m_posf}};
+        CoverList keeps;
+        for (const auto& p : m_edge_cover.at(eid)) {
+            (m_input_cover.holds(s, p) ? keeps : pieces).push_back(p);
+        }
+        if (keeps.size() < m_edge_cover.at(eid).size()) kept.emplace_back(eid, std::move(keeps));
+    }
+    return hand_over_cover(vid, pieces, &kept);
 }
 
 bool TriOptimizerMesh::anchor_feature_point(const size_t vid, const double radius)

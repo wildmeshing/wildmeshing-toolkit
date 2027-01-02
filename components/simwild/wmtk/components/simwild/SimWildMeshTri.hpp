@@ -243,6 +243,8 @@ public:
      * @see check_interface_edges_tagged, which verifies the post-condition in both directions.
      */
     void update_attributes() override;
+    /// As in 3D (SimWildMesh::face_holds()).
+    bool edge_holds(const Tuple& e, int label) const override;
     std::vector<size_t> active_vertices() const override;
 
     /**

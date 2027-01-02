@@ -1359,6 +1359,19 @@ bool SimWildMeshTri::check_interface_edges_tagged(const bool verbose) const
     return num_missing == 0 && num_spurious == 0;
 }
 
+bool SimWildMeshTri::edge_holds(const Tuple& e, const int label) const
+{
+    const LabelIds& labels = m_edge_attribute.at(e.eid(*this)).labels();
+    if (label >= 0 && !labels.contains(LabelId(label))) return false;
+    const int n = int(m_edge_tag_names.size());
+    if (label < 0 ? has_edge_tag(labels) : label < n) return true;
+    const auto opposite = e.switch_face(*this);
+    if (!opposite) return false;
+    const CellTag& in = m_face_attribute.at(e.fid(*this)).tags;
+    const CellTag& out = m_face_attribute.at(opposite->fid(*this)).tags;
+    return label < 0 ? in != out : in.count(label - n) != out.count(label - n);
+}
+
 void SimWildMeshTri::update_attributes()
 {
     if (m_params.preserve_topology) {

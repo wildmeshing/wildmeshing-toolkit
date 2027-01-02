@@ -12,6 +12,7 @@
 #include <wmtk/optimization/SmoothVertex.hpp>
 #include <wmtk/optimization/solver.hpp>
 #include <wmtk/threading/enumerable_thread_specific.hpp>
+#include <wmtk/utils/InputCover.hpp>
 #include <wmtk/utils/SizingMesh.hpp>
 
 #include <spdlog/fmt/bundled/format.h>
@@ -501,6 +502,35 @@ public:
      * from the per-operation checks.
      */
     std::pair<size_t, size_t> feature_retention(double* worst_ratio = nullptr) const;
+    /** @} */
+
+    /**
+     * @name The input held near the output (OptimizerParameters::two_sided_envelope).
+     *
+     * Every stretch of the input is held by one tracked segment of its input within eps of all of
+     * it (utils::InputCover). An operation that moves or removes segments hands what they hold to
+     * the ones it leaves at the vertex, and is refused if a part is farther than eps from all of
+     * them. Registered, and paid for, only once cover_input() ran.
+     * @{
+     */
+    /// Hold the curves (V, E), each segment once per label (`E_labels`, as many as E or none) and
+    /// by tracked segments of that label; one without a label by any. A part already farther than
+    /// eps from all of those is not held. What an earlier call held is dropped. Returns the lengths
+    /// {held, not held}.
+    std::pair<double, double> cover_input(
+        const std::vector<Vector2d>& V,
+        const std::vector<Vector2i>& E,
+        const std::vector<LabelIds>& E_labels,
+        double eps);
+    /// {the length of the input held, how far the worst of it is from the segment that holds it, in
+    /// eps}: what the operations keep, measured on the mesh as it is.
+    std::pair<double, double> covered_input() const;
+    /// Log covered_input(), as a warning if some of what cover_input() held is not any more.
+    void report_covered_input() const;
+    /// Whether the tracked segments at `vid`, where they are now, hold what they held; what one no
+    /// longer does goes to another of them. Smoothing asks after a move. They hold what they did
+    /// when it answers false.
+    bool smoothing_covers_input(size_t vid);
     /** @} */
 
     explicit TriOptimizerMesh(OptimizerParameters& params)
@@ -1141,6 +1171,30 @@ public:
     /// a vertex, and smoothing after it does.
     bool held_at_vertex(size_t vid) const;
 
+    using CoverList = std::vector<utils::InputCover<2>::Piece>;
+    bool m_cover_input = false;
+    utils::InputCover<2> m_input_cover;
+    std::vector<int> m_cover_labels; // per input segment, its label; -1: any segment may hold it
+    /// Whether tracked edge `e` is one of input `label` (-1: of any), and can hold it. simwild asks
+    /// the tags too: an edge can keep the label of a region it no longer bounds.
+    virtual bool edge_holds(const Tuple& e, int label) const;
+    double m_cover_length = 0; // what cover_input() held
+    /// Per tracked segment, what it holds of the input.
+    AttributeCollection<CoverList> m_edge_cover;
+    /// Write what a segment holds, without recording a write that changes nothing.
+    void set_edge_cover(const size_t eid, const CoverList& pieces)
+    {
+        if (!pieces.empty() || !m_edge_cover.at(eid).empty()) m_edge_cover[eid] = pieces;
+    }
+    /// Hand `pieces` to the tracked segments at `vid`: false, and nothing written, if a part is
+    /// farther than eps from all of them. `kept`: {segment, what it holds from now on}, written
+    /// first. Not `refuse`: such a part is held no more, and the rest is handed over.
+    bool hand_over_cover(
+        size_t vid,
+        CoverList& pieces,
+        std::vector<std::pair<size_t, CoverList>>* kept = nullptr,
+        bool refuse = true);
+
     /// Whether the tracked-surface segment (a,b) with attributes `attr` (see
     /// surface_envelope_for_edge()) is outside its containment envelope. False when it has none.
     /// Every surface containment check in the operations goes through here.
@@ -1173,6 +1227,9 @@ protected:
         EdgeAttributes old_e_attrs;
         std::map<simplex::Edge, EdgeAttributes> changed_edges;
         std::map<size_t, FaceAttributes> faces;
+        /// With two_sided_envelope: what the split edge holds, and the edges around it.
+        CoverList cover;
+        std::vector<std::pair<simplex::Edge, CoverList>> changed_covers;
     };
     wmtk::threading::enumerable_thread_specific<SplitInfoCache> split_cache;
 
@@ -1196,6 +1253,10 @@ protected:
         std::vector<std::pair<std::array<size_t, 2>, EdgeAttributes>> renamed_orientations;
         std::vector<size_t> changed_fids;
         std::vector<double> changed_energies;
+        /// With two_sided_envelope: what every tracked segment holds that the collapse moves,
+        /// merges or removes, and the far ends of those it leaves at v2.
+        CoverList cover;
+        std::vector<size_t> cover_ends;
         /// Coarsening pass only: the worst relative quality in the region the composite may
         /// disturb, measured before the collapse. See collapse_edge_after.
         double region_max_rel_before = 0.;
@@ -1210,6 +1271,7 @@ private:
     {
         double max_energy;
         std::map<simplex::Edge, EdgeAttributes> changed_edges;
+        std::vector<std::pair<simplex::Edge, CoverList>> changed_covers;
         std::set<int64_t> face_tags;
     };
     wmtk::threading::enumerable_thread_specific<SwapInfoCache> swap_cache;

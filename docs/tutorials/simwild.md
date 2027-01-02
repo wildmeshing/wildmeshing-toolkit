@@ -208,6 +208,36 @@ The farthest point is over the interfaces' vertices and triangle centroids, agai
 triangles, in one run each. The thinner envelope costs elements on the interfaces, and the largest
 energy ends close to the target (9.6 to 9.99 for 10).
 
+### Thin regions: `two_sided_envelope`
+
+The envelope asks the interfaces to be near the inputs, not the inputs to be near an interface. A
+region thinner than \(\varepsilon\) can therefore disappear: one of its sides collapses onto the
+other, which is inside the envelope. So can a slit, or a curve that comes back on itself.
+[`two_sided_envelope`](../reference/simwild.md#two_sided_envelope) (default false) refuses the
+operations that would leave a stretch of an input farther than \(\varepsilon\) from its own
+region's boundary, or from the faces or edges with its tag
+([how](../concepts/robust-geometry.md#the-input-near-the-output-two_sided_envelope)). A square with
+a coating a quarter of an \(\varepsilon\) thick:
+
+```python
+--8<-- "docs/examples/python/simwild.py:two_sided"
+```
+
+| `two_sided_envelope` | triangles in the coating | triangles in all | largest energy |
+|---|---|---|---|
+| false (default) | 0 | 758 | 3.5 |
+| true | 185 | 2,612 | 10.0 |
+
+The thin region is meshed at its own thickness, which is what the extra triangles are for: in 3D, a
+plate half an \(\varepsilon\) thick and about 700 times as wide takes 297,000 tets, against
+12,000 when it is lost. Where nothing is thinner than \(\varepsilon\) the option costs little:
+three 3D models change size by less than 6%.
+
+With it, the inputs are simplified after the insertion also when `preserve_topology` is false. A
+part of an input that bounds no region, such as a wall inside its own solid, is not held; the log
+gives its length when the optimization starts. Only `remeshing` reads the option, on a tagged mesh
+as well.
+
 ### The edge length: `length_rel`
 
 [`length_rel`](../reference/simwild.md#length_rel) (default 0.05) is the target edge length,
@@ -323,8 +353,8 @@ iteration anyway. A target the cells cannot reach makes the run refine until `ma
 TriWild) keeps the topology of the interfaces as inserted: a collapse along them must pass a link
 condition that keeps it, and the inputs are simplified after the insertion, within
 [`eps_simplify_rel`](../reference/simwild.md#eps_simplify_rel). With `false`, the inputs are
-simplified before the insertion, the collapses skip that check, and the interfaces' topology may
-change. On
+simplified before the insertion (after it with `two_sided_envelope`), the collapses skip that check,
+and the interfaces' topology may change. On
 the curves at `length_rel` 0.02, `false` gives 1,842 triangles and a largest energy of 5.4 in one
 run. On inputs with tiny features it matters more: see [Pitfalls](#pitfalls).
 
