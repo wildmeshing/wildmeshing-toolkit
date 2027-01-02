@@ -320,8 +320,8 @@ def component_schema(spec, base_url):
     s["title"] = spec.name
     # wmtk_app accepts the key that names this schema, and ignores it.
     s.setdefault("properties", {})["$schema"] = {"type": "string"}
-    # Only topological_offset refuses an option its spec does not list; the others ignore it,
-    # so a misspelled option silently keeps its default. The schema flags it either way.
+    # Only topological_offset and topological_growth refuse an option their spec does not list; the
+    # others ignore it, so a misspelled option silently keeps its default. The schema flags it either way.
     s["additionalProperties"] = False
     return s
 

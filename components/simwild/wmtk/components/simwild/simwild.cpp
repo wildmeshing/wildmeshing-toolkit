@@ -1029,9 +1029,10 @@ static void run(nlohmann::json json_params, io::ComponentIO& component_io)
         json_params,
         component_io.memory() ? &component_io : nullptr);
     // Exact positions are read on a tagged mesh alone (read_mesh_data()), the only mesh simwild,
-    // topological_offset and manifold_extraction return them on (io::takes_exact_positions()):
-    // a surface, curve or point input is read for its V, and so is an envelope, which none of
-    // them writes them on. Refused before anything is read, rather than dropped.
+    // topological_offset, topological_growth and manifold_extraction return them on
+    // (io::takes_exact_positions()): a surface, curve or point input is read for its V, and so is
+    // an envelope, which none of them writes them on. Refused before anything is read, rather than
+    // dropped.
     if (component_io.memory()) {
         if (dimension != 0) {
             for (const std::string& path : input_paths) {

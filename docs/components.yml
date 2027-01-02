@@ -73,6 +73,11 @@ components:
     papers:
       - "[Topological Offsets, ACM TOG 2025](https://dl.acm.org/doi/10.1145/3731157)"
 
+  topological_growth:
+    title: Topological growth
+    group: offsets
+    key_options: [input, output, offsets, forbidden, self_contact, front_conv_rel, use_max_tol, max_tol_rel, min_edge_length_rel, max_rounds, num_threads]
+
   manifold_extraction:
     title: Manifold extraction
     group: offsets

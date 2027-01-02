@@ -14,13 +14,13 @@
 
 namespace wmtk::io {
 // Exact vertex positions (MeshData::V_exact, Python's V_rational) pass only between simwild,
-// topological_offset and manifold_extraction, on the tagged mesh each reads (simwild's
-// read_mesh_data()): the only mesh any of them returns them on. Every other reader of a mesh
-// takes its V alone, so it refuses a mesh that has them rather than drop them without a word.
+// topological_offset, topological_growth and manifold_extraction, on the tagged mesh each reads
+// (simwild's read_mesh_data()): the only mesh any of them returns them on. Every other reader of a
+// mesh takes its V alone, so it refuses a mesh that has them rather than drop them without a word.
 inline bool takes_exact_positions(const std::string& component)
 {
     return component == "simwild" || component == "topological_offset" ||
-           component == "manifold_extraction";
+           component == "topological_growth" || component == "manifold_extraction";
 }
 // Throws if `mesh` has exact vertex positions; `what` names it, e.g. "tetwild's input mesh 'm'".
 inline void refuse_exact_positions(const MeshData& mesh, const std::string& what)
@@ -28,8 +28,9 @@ inline void refuse_exact_positions(const MeshData& mesh, const std::string& what
     if (mesh.V_exact.empty()) return;
     log_and_throw_error(
         "{} has exact vertex positions (V_rational) on {} vertices: only simwild, "
-        "topological_offset and manifold_extraction take them, on their tagged mesh input. Pass "
-        "the mesh through one of them first; a result whose vertices are all rounded has none",
+        "topological_offset, topological_growth and manifold_extraction take them, on their tagged "
+        "mesh input. Pass the mesh through one of them first; a result whose vertices are all "
+        "rounded has none",
         what,
         mesh.V_exact.rows.size());
 }

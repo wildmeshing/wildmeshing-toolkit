@@ -4239,7 +4239,8 @@ TEST_CASE(
 #endif
 
 TEST_CASE(
-    "Only simwild, topological_offset and manifold_extraction take exact positions",
+    "Only simwild, topological_offset, topological_growth and manifold_extraction take exact "
+    "positions",
     "[component_io][rational]")
 {
     // Every mesh of a call is checked in prepare(), before a component reads anything: any other
@@ -4264,7 +4265,8 @@ TEST_CASE(
             Catch::Matchers::ContainsSubstring(
                 component + "'s input mesh 'm' has exact vertex positions"));
     }
-    for (const std::string component : {"simwild", "topological_offset", "manifold_extraction"}) {
+    for (const std::string component :
+         {"simwild", "topological_offset", "topological_growth", "manifold_extraction"}) {
         nlohmann::json j = nlohmann::json::object();
         REQUIRE_NOTHROW(component_io.prepare(j, component));
     }

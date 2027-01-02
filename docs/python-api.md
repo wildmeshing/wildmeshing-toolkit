@@ -30,6 +30,7 @@ One function per component, with two calls:
 | `wm.triwild` | [tutorial](tutorials/triwild.md) | [options](reference/triwild.md) |
 | `wm.simwild` | — | [options](reference/simwild.md) |
 | `wm.topological_offset` | [tutorial](tutorials/topological_offset.md) | [options](reference/topological_offset.md) |
+| `wm.topological_growth` | — | [options](reference/topological_growth.md) |
 | `wm.manifold_extraction` | [tutorial](tutorials/manifold_extraction.md) | [options](reference/manifold_extraction.md) |
 | `wm.tracking` | [tutorial](tutorials/tracking.md) | [options](reference/tracking.md) |
 | `wm.prismatic_mesh` | work in progress | [options](reference/prismatic_mesh.md) |
@@ -46,7 +47,7 @@ One function per component, with two calls:
     its [reference](reference/index.md) is generated.
 
 An option a component does not have logs a warning, and has no effect (except in
-`topological_offset`, which refuses it).
+`topological_offset` and `topological_growth`, which refuse it).
 
 ## Meshes and files
 

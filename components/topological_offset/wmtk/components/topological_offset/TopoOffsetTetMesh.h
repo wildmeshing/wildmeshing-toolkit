@@ -29,7 +29,6 @@
 #include "ExactBandIntegral.hpp"
 #include "OffsetPotential.hpp"
 #include "Parameters.h"
-#include "TrackedFeatures.hpp"
 
 // clang-format off
 #include <wmtk/utils/DisableWarnings.hpp>
@@ -44,9 +43,6 @@ class WindingNumberHierarchy;
 
 
 namespace wmtk::components::topological_offset {
-
-class Growth3d;
-class GrowthOperation3d;
 
 class SimplicialComplexBVH;
 
@@ -187,8 +183,7 @@ public: // mode for splitting in marching tets
         SphereTrace = 1, // marching_tets (construction_mode): sphere tracing along the edge to
                          // d(x) = m_construction_distance, midpoint when the trace leaves the
                          // edge
-        Optimization = 5, // the optimization phase; the shared engine places the vertex
-        TSplit = 6 // Growth's split: at m_t_split's fraction from its end
+        Optimization = 5 // the optimization phase; the shared engine places the vertex
     };
 
 public:
@@ -226,27 +221,6 @@ public:
     /// Set by hold_curves_and_points(): the engine's feature tags hold the edge tags, and its
     /// anchors the input points.
     bool m_edge_tags_held = false;
-    /// The tracked feature of a simplex, for Growth, read from all the input's tags, before Growth
-    /// writes the output tags. Each simplex lies in exactly one. A region: the tets of one tag
-    /// set. A face is tracked if it has a face tag or its two sides differ; a surface: the tracked
-    /// faces with the same sides and face tags. A curve edge has an edge tag, or one, three or more,
-    /// or two tracked faces of different surfaces at it; a curve: the curve edges with the same tags
-    /// around them. A point has a point tag, one, three or more, or two different curve edges at it,
-    /// or none and tracked faces of several surfaces. 2D's (TopoOffsetTriMesh), one dimension up.
-    using TrackedFeatures = topological_offset::TrackedFeatures;
-    int tracked_feature_t(TrackedFeatures& tf, size_t tid);
-    int tracked_feature_f(TrackedFeatures& tf, const std::array<size_t, 3>& f);
-    int tracked_feature_e(TrackedFeatures& tf, size_t a, size_t b);
-    int tracked_feature_v(TrackedFeatures& tf, size_t v);
-    /// Whether the tets have one tag set.
-    bool one_tag_set(const std::vector<size_t>& tids) const;
-    /// Whether the face has a face tag of its own.
-    bool face_has_own_tag(const std::array<size_t, 3>& f) const;
-    /// A tet at an edge, or at a vertex, inside one region with no tag of its own on any simplex
-    /// there: that has the region's feature. -1 if there is none. Most simplices have one, and it
-    /// is read without sets.
-    size_t plain_tet_at_edge(size_t a, size_t b) const;
-    size_t plain_tet_at_vertex(size_t v) const;
     /// The surface group as loaded, kept because the classification below is redone on demand.
     MatrixXd m_sheet_V;
     MatrixXi m_sheet_F;
@@ -429,12 +403,6 @@ public:
     {
         return k < m_offset_curves.size() ? m_offset_curves[k] : m_phi_F.rows() == 0;
     }
-    /// Whether hold_curves_and_points() holds entry k's own curves and points: only an entry's
-    /// without faces; Growth's every entry's, whose complex can have them beside its faces.
-    bool holds_curves(const size_t k) const
-    {
-        return m_offset_params.t_ops_grow || offset_curves(k);
-    }
     /// The entry of Parameters::offsets a complex vertex (label 1) is on: 0 when there is one, so
     /// that a complex labelled by hand (the unit tests) is that entry's.
     size_t offset_of(const size_t vid) const
@@ -525,11 +493,6 @@ public:
     std::vector<int64_t> m_phi_seg_region; ///< per m_phi_E row: region index, -1 unknown
     /// per m_phi_E row: an edge of an input's edge tag, which the edge tags hold
     std::vector<bool> m_phi_seg_held;
-    /// Growth: the edge tags with an edge off the input complex (label 1), by
-    /// EdgeAttributes::feature_inputs; empty without Growth. And whether one of `tags` is none of
-    /// them, so that its tube lies around the complex.
-    LabelIds edge_tags_off_input() const;
-    static bool held_by_edge_tag(const LabelIds& tags, const LabelIds& off);
     std::vector<int64_t> m_phi_face_region; ///< per m_phi_F row: region index, -1 unknown
     std::vector<int64_t> m_phi_point_region; ///< per m_phi_P entry: region index, -1 unknown
     std::vector<int> m_cell_region; ///< per tet: band's region, -1 none, -2 reached from two
@@ -826,8 +789,8 @@ public:
      */
     bool optimize_construction_pass(const std::string& front_envelope);
     /// The offset surface's envelope eps while optimize_construction_pass() runs: half the
-    /// distance the march traced the front to, m_construction_distance / 2; and l while Growth
-    /// remeshes. 0 at every other time, when build_offset_envelope() takes envelope_size.
+    /// distance the march traced the front to, m_construction_distance / 2. 0 at every other time,
+    /// when build_offset_envelope() takes envelope_size.
     double m_construction_envelope_eps = 0.;
     /// Which envelope that is, for the log: "half_traced_distance", "envelope_size", "front_conv".
     std::string m_construction_envelope_name;
@@ -839,8 +802,6 @@ public:
     /// equilateral AMIPS term alone, no band term; and the operations and the smoother follow
     /// TetWild's own rules (m_op_rules, set there too).
     bool m_tetwild_pass = false;
-    /// Whether Growth remeshes (Growth3d::remesh()), which holds the front as a TetWild pass does.
-    bool growth_remeshes() const { return m_offset_params.t_ops_grow && m_tetwild_pass; }
 
     /**
      * @brief Which rules the operations and the smoother follow -- the one switch for them.
@@ -2054,28 +2015,13 @@ public:
     }
     /// The edges of the offset surface with exactly two offset faces, sorted by fold_test(): the
     /// folds, and the ridge edges with the largest field angle among their faces. `fold_faces`,
-    /// when given, receives the two faces of every fold as sorted vertex triples. An offset face
-    /// on the domain boundary is read only with `domain_boundary` (Growth, whose front goes on
-    /// along it).
+    /// when given, receives the two faces of every fold as sorted vertex triples.
     struct FoldCount
     {
         size_t folds = 0, ridge_edges = 0;
         double ridge_max_angle = 0.;
     };
-    FoldCount count_folds(
-        std::vector<std::array<size_t, 3>>* fold_faces = nullptr,
-        bool domain_boundary = false) const;
-    /// Whether edge (a, b) is a fold (fold_test()), from a's tets alone.
-    bool edge_is_fold(size_t a, size_t b) const;
-    /// The edges of the tracked faces with a corner among vs that are folds.
-    std::vector<std::array<size_t, 2>> folds_around(const std::vector<size_t>& vs) const;
-    /// Growth's check of the tracked surface (the engine's hooks): an operation is refused if it
-    /// makes a fold that was not there before. A collapse carries a fold of the removed vertex to
-    /// the kept one. Not asked of a split, which moves nothing, nor of a swap (`all`), since none
-    /// changes the front (swap_before_surface()).
-    void tracked_surface_before(const std::vector<size_t>& vs, bool all) override;
-    bool tracked_surface_after(const std::vector<size_t>& vs, bool all) override;
-    wmtk::threading::enumerable_thread_specific<std::vector<std::array<size_t, 2>>> m_folds_before;
+    FoldCount count_folds(std::vector<std::array<size_t, 3>>* fold_faces = nullptr) const;
     /// Whether edge (a, b) lies on the band's outer surface: some incident face does.
     bool edge_is_offset_surface_live(size_t a, size_t b) const;
     /// Every live offset-surface face as a sorted vertex triple.
@@ -2495,10 +2441,6 @@ public:
     /// exempted it from the envelopes. init_surfaces_and_boundaries() tracks the faces it holds
     /// of at load; untrack_covered_boundaries() asks it again after the band's retagging.
     bool face_is_tag_boundary(const Tuple& f) const;
-    /// The tags face `fid` (Tuple::fid()) carries itself: the sheet group (on_sheet) and its face
-    /// tags (their input-set bits), as face_is_tag_boundary() reads them. 2D's
-    /// edge_own_tags_held().
-    CellTag face_own_tags_held(size_t fid) const;
 
     /// Whether edge `loc` lies on a region boundary / on the offset surface, by the cached face
     /// classes.
@@ -3565,9 +3507,8 @@ public:
     std::vector<int8_t> m_phi_F_inner;
     std::vector<int> m_phi_P;
 
-    /// label connected simplicial complex components (simplices labelled 1 or 2); their number, and
-    /// in `piece`, if given, the component of each such vertex
-    size_t flood_fill(std::vector<size_t>* piece = nullptr);
+    /// label connected simplicial complex components (simplices labelled 1 or 2)
+    size_t flood_fill();
 
     //// overriden splits/invariants
     bool split_edge_before(const Tuple& t) override;
@@ -3578,28 +3519,6 @@ public:
     bool split_tet_after(const Tuple& t) override;
     bool invariants(const std::vector<Tuple>& tets) override;
     //// overriden splits/invariants
-
-    /// Growth: O, the claimed region, grows from the input to the level set and the mesh is remeshed
-    /// around it, in place of the march, label growth and the optimization (Growth3d.hpp). The labels
-    /// say what is in O: 1 on the input, 2 on the rest of O, 0 off O.
-    void t_ops_grow();
-    friend class Growth3d; // it calls the engine's protected functions
-    friend class GrowthScaffold3d;
-    friend class GrowthOperation3d;
-    /// Set around the smoothing of Growth's remeshing, which asks it about the level set
-    /// (GrowthOperation3d::move_allowed()); null elsewhere.
-    GrowthOperation3d* m_growth = nullptr;
-    /// The place of a split made by Growth (EdgeSplitMode::TSplit): at `fraction` of the edge from
-    /// its end `from`, exactly. new_vertex is the vertex the split made.
-    struct TSplitPlacement
-    {
-        size_t from = 0;
-        Rational fraction = Rational(0.5);
-        size_t new_vertex = size_t(-1);
-    };
-    wmtk::threading::enumerable_thread_specific<TSplitPlacement> m_t_split;
-    /// Turns g, the direction toward the input at x, toward the forbidden set where that is nearer.
-    std::function<void(const Vector3d&, Vector3d&)> m_t_ops_grow_toward_forbidden;
 
     /// Construction, start to finish, on the input mesh as given: the simplicial embedding,
     /// marching_tets(), the re-embedding and the offset tagging. The optimization is
@@ -3631,10 +3550,8 @@ public:
     /// update 'tags' data for tets in the offset region (tets labelled 2), and on the faces it
     /// covers (both tets band, the input complex's own faces excepted) the face tags and the sheet
     /// group, by the same rule: each gives way unless the face is protected (its own tags satisfy
-    /// protected_tags) and the expression names it. `entries`: per tet the entry of offsets whose
-    /// output tags it takes; empty: band_cell_entry(), which holds only beside the march, where
-    /// every band cell has a vertex on the input complex.
-    void set_offset_tet_tags(const std::vector<size_t>& entries = {});
+    /// protected_tags) and the expression names it.
+    void set_offset_tet_tags();
     /**
      * @brief After set_offset_tet_tags(): a tracked face stays tracked iff it still passes the
      * load-time rule (face_is_tag_boundary()) or is the input complex's (below); any other is
@@ -3727,8 +3644,8 @@ public:
         VectorXd s_err, s_over, s_signed, s_dist_ratio, s_sq, s_face, s_point;
     };
     /// The mesh's part of write_vtu(): every array of the four files. Does not change the mesh
-    /// (the band-region map it re-derives is put back). `result`: under Growth the per-cell energy
-    /// fields, which a result does not keep, are left NaN.
+    /// (the band-region map it re-derives is put back). `result`: the per-cell energy fields,
+    /// which a result does not keep, are left NaN.
     VtuFrame gather_vtu_frame(const std::string& path, bool result = false);
     /// The files' part: paraviewo encodes and writes `frame`, nothing else is read. A debug
     /// frame carries every field; a `result` only the tags, the data fields and two annotations.
