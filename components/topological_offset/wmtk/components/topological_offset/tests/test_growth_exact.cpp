@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <wmtk/components/topological_offset/GrowthExact.hpp>
+#include <wmtk/components/topological_offset/GrowthShared.hpp>
 
 #include <array>
 #include <cmath>

@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <queue>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -40,6 +41,10 @@ struct CutParams
 inline Vector3r lift(const Vector2r& p)
 {
     return Vector3r(p[0], p[1], Rational(0));
+}
+inline Vector3d lift(const Vector2d& p)
+{
+    return Vector3d(p[0], p[1], 0);
 }
 
 /// f compared with a rational bound c, through f2 = f^2: a bound that is not positive decides alone.
@@ -345,11 +350,6 @@ bool triangle_reaches(
     const Vector3r& c,
     const Rational& bound);
 
-/// The sign of size - l. The size of a d-simplex is 2 d |sigma| over the sum of the (d-1)-volumes of
-/// its facets, |sigma| its volume.
-int size_sign(const std::array<Vector2r, 3>& tri, const Rational& l);
-int size_sign(const std::array<Vector3r, 4>& tet, const Rational& l);
-
 /// The sign of r0 + sum_i r[i] sqrt(q[i]), q[i] >= 0, by removing one root after the other: beta +
 /// gamma sqrt(q) has the sign of beta or gamma if they agree, else sign(beta) sign(beta^2 - gamma^2
 /// q).
@@ -362,10 +362,30 @@ int sign_sum_sqrt(
 Rational volume(const std::array<Vector2r, 3>& tri);
 Rational volume(const std::array<Vector3r, 4>& tet);
 
-/// Whether the homology over Z2 of a set of simplices is 0, relative to the simplices left out:
-/// x[d], its d-simplices, each with the places in x[d - 1] of its facets that are in the set (not
-/// sorted; reduced in place). The boundary matrices are reduced from the top dimension down; the
-/// homology is 0 iff every simplex is then in a pair.
-bool acyclic(std::array<std::vector<std::vector<size_t>>, 4>& x);
-
 } // namespace wmtk::components::topological_offset::grow_exact
+
+namespace wmtk::components::topological_offset {
+
+/// The cut rules: at the level set, at a point farther than delta + max_tol, at one nearer than
+/// delta - max_tol.
+enum class CutRule { None, Root, Rise, Dip };
+inline bool past_max_tol(const CutRule r)
+{
+    return r == CutRule::Rise || r == CutRule::Dip;
+}
+
+/// The queues take the smallest f first, compared exactly through f^2, then the smallest vertex id.
+using Key = std::pair<Rational, size_t>; // (f^2, vertex)
+struct QueueOrder
+{
+    bool operator()(const Key& x, const Key& y) const
+    {
+        return grow_exact::f_order_less(x.first, int64_t(x.second), y.first, int64_t(y.second));
+    }
+};
+using Queue = std::set<Key, QueueOrder>;
+
+/// A cut rule's answer on an edge: its cut, or none where the rule does not apply.
+using OptionalCut = std::optional<grow_exact::Cut>;
+
+} // namespace wmtk::components::topological_offset

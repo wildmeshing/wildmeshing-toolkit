@@ -7,6 +7,7 @@
 #include <wmtk/utils/SimplicialEmbedding.hpp>
 #include <wmtk/utils/WindingNumber.hpp>
 #include "Growth3d.hpp"
+#include "GrowthOperation3d.hpp"
 #include "SimplicialComplexBVH.hpp"
 #include "TopoOffsetTetMesh.h"
 

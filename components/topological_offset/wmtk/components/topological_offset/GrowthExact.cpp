@@ -1,4 +1,5 @@
 #include "GrowthExact.hpp"
+#include "GrowthShared.hpp"
 #include "LabelChangeTest.hpp"
 
 #include <wmtk/utils/Logger.hpp>

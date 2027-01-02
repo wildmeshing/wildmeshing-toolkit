@@ -27,6 +27,7 @@ using CellTag = std::set<int64_t>;
 namespace wmtk::components::topological_offset {
 
 class Growth2d;
+class GrowthOperation2d;
 
 
 const int64_t TEMP_OFFSET_TRI_TAG = -1;
@@ -3405,9 +3406,11 @@ public:
     /// say what is in O: 1 on the input, 2 on the rest of O, 0 off O.
     void t_ops_grow();
     friend class Growth2d; // it calls the engine's protected functions
+    friend class GrowthScaffold2d;
+    friend class GrowthOperation2d;
     /// Set around the smoothing of Growth's remeshing, which asks it about the level set
-    /// (Growth2d::move_allowed()); null elsewhere. As 3D's.
-    Growth2d* m_growth = nullptr;
+    /// (GrowthOperation2d::move_allowed()); null elsewhere. As 3D's.
+    GrowthOperation2d* m_growth = nullptr;
     /// Turns g, the direction toward the input at x, toward the forbidden set where that is nearer.
     std::function<void(const Vector2d&, Vector2d&)> m_t_ops_grow_toward_forbidden;
     /// The place of a split made by Growth (EdgeSplitMode::TSplit): at `fraction` of the edge from
