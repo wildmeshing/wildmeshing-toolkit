@@ -1,4 +1,5 @@
 #include "rod_mesh.hpp"
+#include "collapse_pass.hpp"
 #include "junction_protection.hpp"
 
 #include <Eigen/Eigenvalues>
@@ -6,9 +7,44 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <tuple>
 #include <wmtk/utils/Logger.hpp>
 
 namespace wmtk::components::prismatic_mesh {
+
+namespace {
+Eigen::Quaterniond mean_rotation(const std::vector<Eigen::Quaterniond>& rotations, bool edge_based)
+{
+    Eigen::Quaterniond q = rotations.front();
+    if (rotations.size() == 2) {
+        auto next = rotations[1];
+        if (q.dot(next) < 0) next.coeffs() *= -1;
+        q = q.slerp(.5, next).normalized();
+        if (edge_based) {
+            // The corner plane is geometric. A full quaternion midpoint
+            // couples its normal to unrelated in-plane ring phases.
+            const Vector3d normal =
+                rotations[0] * Vector3d::UnitZ() + rotations[1] * Vector3d::UnitZ();
+            if (normal.norm() > 1e-12)
+                q = (Eigen::Quaterniond::FromTwoVectors(
+                         q * Vector3d::UnitZ(),
+                         normal.normalized()) *
+                     q)
+                        .normalized();
+        }
+    } else if (rotations.size() > 2) {
+        Eigen::Matrix4d M = Eigen::Matrix4d::Zero();
+        for (const auto& r : rotations) M += r.coeffs() * r.coeffs().transpose();
+        const Eigen::SelfAdjointEigenSolver<Eigen::Matrix4d> solver(M);
+        if (solver.info() != Eigen::Success)
+            throw std::runtime_error("rod mesh: vertex quaternion mean failed");
+        q.coeffs() = solver.eigenvectors().col(3);
+        q.normalize();
+        if (q.dot(rotations.front()) < 0) q.coeffs() *= -1;
+    }
+    return q;
+}
+} // namespace
 
 void average_rod_vertex_frames(RodMeshState& state)
 {
@@ -20,34 +56,7 @@ void average_rod_vertex_frames(RodMeshState& state)
             incident[v].push_back(state.edge_frames[i].rotation.normalized());
     state.vertex_rotations.clear();
     for (const auto& [v, rotations] : incident) {
-        Eigen::Quaterniond q = rotations.front();
-        if (rotations.size() == 2) {
-            auto next = rotations[1];
-            if (q.dot(next) < 0) next.coeffs() *= -1;
-            q = q.slerp(.5, next).normalized();
-            if (state.options.edge_based) {
-                // The corner plane is geometric. A full quaternion midpoint
-                // couples its normal to unrelated in-plane ring phases.
-                const Vector3d normal =
-                    rotations[0] * Vector3d::UnitZ() + rotations[1] * Vector3d::UnitZ();
-                if (normal.norm() > 1e-12)
-                    q = (Eigen::Quaterniond::FromTwoVectors(
-                             q * Vector3d::UnitZ(),
-                             normal.normalized()) *
-                         q)
-                            .normalized();
-            }
-        } else if (rotations.size() > 2) {
-            Eigen::Matrix4d M = Eigen::Matrix4d::Zero();
-            for (const auto& r : rotations) M += r.coeffs() * r.coeffs().transpose();
-            const Eigen::SelfAdjointEigenSolver<Eigen::Matrix4d> solver(M);
-            if (solver.info() != Eigen::Success)
-                throw std::runtime_error("rod mesh: vertex quaternion mean failed");
-            q.coeffs() = solver.eigenvectors().col(3);
-            q.normalize();
-            if (q.dot(rotations.front()) < 0) q.coeffs() *= -1;
-        }
-        state.vertex_rotations[v] = q;
+        state.vertex_rotations[v] = mean_rotation(rotations, state.options.edge_based);
     }
 }
 
@@ -106,44 +115,6 @@ void rebuild(PrismaticMeshInput& input)
     input.offset_face_tags.clear();
 }
 
-PrismaticMeshInput copy_input(const PrismaticMeshInput& input)
-{
-    PrismaticMeshInput r;
-    r.vertices = input.vertices;
-    r.tetrahedra = input.tetrahedra;
-    r.vertex_tags = input.vertex_tags;
-    r.source_vertex_ids = input.source_vertex_ids;
-    r.corr_input_vid = input.corr_input_vid;
-    r.source_edges = input.source_edges;
-    r.source_faces = input.source_faces;
-    r.layered_junction_vertices = input.layered_junction_vertices;
-    r.layered_correspondence_report = input.layered_correspondence_report;
-    r.relative_tet_volume_floor = input.relative_tet_volume_floor;
-    r.corr_input_vertex = input.corr_input_vertex;
-    r.input_vertices = input.input_vertices;
-    r.offset_vertices = input.offset_vertices;
-    r.input_to_offset_vertices = input.input_to_offset_vertices;
-    r.input_cells = input.input_cells;
-    r.offset_tet_tags = input.offset_tet_tags;
-    r.offset_components = input.offset_components;
-    r.input_to_components = input.input_to_components;
-    r.vertex_component_ids = input.vertex_component_ids;
-    r.singular_vertex_tags = input.singular_vertex_tags;
-    r.optimal_normals = input.optimal_normals;
-    r.target_positions = input.target_positions;
-    r.fixed_background_vertices = input.fixed_background_vertices;
-    r.input_average_edge_length = input.input_average_edge_length;
-    r.target_thickness = input.target_thickness;
-    r.target_thickness_override = input.target_thickness_override;
-    r.optimization_iterations = input.optimization_iterations;
-    r.jacobian_smoothing_report = input.jacobian_smoothing_report;
-    r.background_remeshing_report = input.background_remeshing_report;
-    r.open_boundary_report = input.open_boundary_report;
-    r.rod_state = input.rod_state;
-    r.junction_protection = input.junction_protection;
-    return r;
-}
-
 size_t append_vertex(PrismaticMeshInput& input, const Vector3d& p, int label, int64_t parent = -1)
 {
     const size_t v = input.vertices.rows();
@@ -182,76 +153,129 @@ size_t append_vertex(PrismaticMeshInput& input, const Vector3d& p, int label, in
     return v;
 }
 
-bool split_construction_edge(
-    PrismaticMeshInput& input,
-    Edge e,
-    int label,
-    int64_t parent,
-    double floor)
+// A split replaces each incident row by two consecutive children. Keep that
+// order in both the vertex stars and a linked list of rows. Appending all
+// second children at the end would change link traversal and frame fitting.
+struct RingSplits
 {
-    PrismaticMeshInput r = copy_input(input);
-    const size_t m =
-        append_vertex(r, (position(input, e[0]) + position(input, e[1])) / 2, label, parent);
-    std::vector<Tet> cells;
-    std::vector<int> regions, band;
-    size_t changed = 0;
-    for (size_t i = 0; i < static_cast<size_t>(input.tetrahedra.rows()); ++i) {
-        const Tet t = tet_at(input, i);
-        const bool incident = std::find(t.begin(), t.end(), e[0]) != t.end() &&
-                              std::find(t.begin(), t.end(), e[1]) != t.end();
-        if (incident && protected_tet(input, t) && !input.rod_state->options.edge_based)
+    PrismaticMeshInput& input;
+    std::vector<size_t> next;
+    std::vector<std::vector<size_t>> stars;
+    std::set<size_t> affected;
+
+    explicit RingSplits(PrismaticMeshInput& source)
+        : input(source)
+    {}
+
+    const std::vector<size_t>& star(size_t v) const
+    {
+        return stars.empty() ? input.mesh->get_one_ring_tids_for_vertex(v) : stars[v];
+    }
+
+    bool split(Edge edge, double floor)
+    {
+        auto& state = *input.rod_state;
+        const auto parent = input.corr_input_vertex[edge[0]];
+        if (input.vertex_tags[edge[0]] != 2 || input.vertex_tags[edge[1]] != 2 ||
+            parent != input.corr_input_vertex[edge[1]] ||
+            (!state.options.edge_based &&
+             (state.frozen_offset.count(edge[0]) || state.frozen_offset.count(edge[1]))))
             return false;
-        const auto add = [&](Tet child) {
-            if (!tet_volume_above_threshold(
-                    r.vertices,
-                    child,
-                    input.offset_tet_tags[i] == 1 ? floor : 0))
-                return false;
-            cells.push_back(child);
+
+        // Validate both children of every incident tet before appending a vertex.
+        const Vector3d point = (position(input, edge[0]) + position(input, edge[1])) / 2;
+        std::vector<size_t> rows;
+        MatrixXd child(4, 3);
+        for (size_t i : star(edge[0])) {
+            const Tet t = tet_at(input, i);
+            if (std::find(t.begin(), t.end(), edge[1]) == t.end()) continue;
+            if (!state.options.edge_based && protected_tet(input, t)) return false;
+            for (size_t end : edge) {
+                for (size_t k = 0; k < 4; ++k)
+                    child.row(k) = (t[k] == end ? point : position(input, t[k])).transpose();
+                if (!tet_volume_above_threshold(
+                        child,
+                        {0, 1, 2, 3},
+                        input.offset_tet_tags[i] == 1 ? floor : 0))
+                    return false;
+            }
+            rows.push_back(i);
+        }
+        if (rows.empty()) return false;
+
+        if (stars.empty()) {
+            stars.resize(input.vertices.rows());
+            next.resize(input.tetrahedra.rows());
+            for (size_t i = 0; i < next.size(); ++i) {
+                for (size_t v : tet_at(input, i)) stars[v].push_back(i);
+                next[i] = i + 1;
+            }
+            next.back() = size_t(-1);
+        }
+        const size_t m = append_vertex(input, point, 2, parent);
+        stars.emplace_back();
+        affected = {m};
+        // The tags and next.size() count live rows until finish() trims storage.
+        if (next.size() + rows.size() > size_t(input.tetrahedra.rows()))
+            input.tetrahedra.conservativeResize(next.size() * 2, 4);
+        for (size_t i : rows) {
+            const Tet old = tet_at(input, i);
+            const size_t j = next.size();
+            next.push_back(next[i]);
+            next[i] = j;
+            input.input_cells.push_back(input.input_cells[i]);
+            input.offset_tet_tags.push_back(input.offset_tet_tags[i]);
+            stars[m].push_back(i);
+            stars[m].push_back(j);
+            for (size_t k = 0; k < 4; ++k) {
+                const size_t v = old[k];
+                affected.insert(v);
+                input.tetrahedra(i, k) = int(v == edge[0] ? m : v);
+                input.tetrahedra(j, k) = int(v == edge[1] ? m : v);
+                if (v == edge[1]) continue;
+                auto& ids = stars[v];
+                auto it = std::find(ids.begin(), ids.end(), i);
+                require(it != ids.end(), "inconsistent vertex star during ring split");
+                if (v == edge[0])
+                    *it = j;
+                else
+                    ids.insert(it + 1, j);
+            }
+            // Splitting an offset edge leaves the source graph intact. Every
+            // child retains the same source centers as its parent, so only
+            // the midpoint can acquire protection before the next snapshot.
+            if (state.options.edge_based && input.offset_tet_tags[i] == 1 &&
+                input.input_cells[i] != 1 && junction_tet_protected(input, old))
+                state.frozen_offset.insert(m);
+        }
+        return true;
+    }
+
+    void finish()
+    {
+        if (stars.empty()) return;
+        MatrixXi cells(next.size(), 4);
+        std::vector<int> regions, bands;
+        regions.reserve(next.size());
+        bands.reserve(next.size());
+        for (size_t i = 0; i != size_t(-1); i = next[i]) {
+            cells.row(regions.size()) = input.tetrahedra.row(i);
             regions.push_back(input.input_cells[i]);
-            band.push_back(input.offset_tet_tags[i]);
-            return true;
-        };
-        if (!incident) {
-            cells.push_back(t);
-            regions.push_back(input.input_cells[i]);
-            band.push_back(input.offset_tet_tags[i]);
-        } else {
-            Tet a = t, b = t;
-            *std::find(a.begin(), a.end(), e[0]) = m;
-            *std::find(b.begin(), b.end(), e[1]) = m;
-            if (!add(a) || !add(b)) return false;
-            ++changed;
+            bands.push_back(input.offset_tet_tags[i]);
+        }
+        input.tetrahedra = std::move(cells);
+        input.input_cells = std::move(regions);
+        input.offset_tet_tags = std::move(bands);
+        stars.clear();
+        next.clear();
+        rebuild(input);
+        if (input.rod_state->options.edge_based) {
+            input.junction_protection.reset();
+            initialize_junction_protection(input);
+            input.rod_state->frozen_offset = input.junction_protection->offset_vertices;
         }
     }
-    if (!changed) return false;
-    r.tetrahedra.resize(cells.size(), 4);
-    for (size_t i = 0; i < cells.size(); ++i)
-        for (int j = 0; j < 4; ++j) r.tetrahedra(i, j) = cells[i][j];
-    r.input_cells = std::move(regions);
-    r.offset_tet_tags = std::move(band);
-    rebuild(r);
-    input = std::move(r);
-    if (input.rod_state->options.edge_based) {
-        // A conforming refinement does not move the protected joint geometry.
-        // Capture its refined stars before any subsequent collapse/relocation.
-        input.junction_protection.reset();
-        initialize_junction_protection(input);
-        auto& state = *input.rod_state;
-        state.frozen_offset = input.junction_protection->offset_vertices;
-    }
-    return true;
-}
-
-bool split_ring_edge(PrismaticMeshInput& input, Edge e, double floor)
-{
-    if (input.vertex_tags[e[0]] != 2 || input.vertex_tags[e[1]] != 2 ||
-        input.corr_input_vertex[e[0]] != input.corr_input_vertex[e[1]] ||
-        (!input.rod_state->options.edge_based && (input.rod_state->frozen_offset.count(e[0]) ||
-                                                  input.rod_state->frozen_offset.count(e[1]))))
-        return false;
-    return split_construction_edge(input, e, 2, input.corr_input_vertex[e[0]], floor);
-}
+};
 
 void classify_graph(PrismaticMeshInput& input)
 {
@@ -424,22 +448,44 @@ std::vector<size_t> ordered_ring(const std::vector<Edge>& edges)
     return ring.size() == adj.size() ? ring : std::vector<size_t>{};
 }
 
-std::vector<Tri> rod_offset_front(const PrismaticMeshInput& input)
+std::vector<Tri> rod_offset_front(
+    const PrismaticMeshInput& input,
+    const std::set<size_t>* parents,
+    const RingSplits* splits)
 {
     std::map<Tri, size_t> counts;
-    for (size_t tid = 0; tid < input.offset_tet_tags.size(); ++tid) {
-        if (input.offset_tet_tags[tid] != 1) continue;
+    auto count_faces = [&](size_t tid) {
+        if (input.offset_tet_tags[tid] != 1) return;
         const auto t = tet_at(input, tid);
         for (size_t omit = 0; omit < 4; ++omit) {
             Tri f;
             size_t j = 0;
             for (size_t k = 0; k < 4; ++k)
                 if (k != omit) f[j++] = t[k];
-            if (std::all_of(f.begin(), f.end(), [&](size_t v) {
+            if (!std::all_of(f.begin(), f.end(), [&](size_t v) {
                     return input.vertex_tags[v] == 2;
                 }))
-                ++counts[sorted(f)];
+                continue;
+            if (parents && std::none_of(f.begin(), f.end(), [&](size_t v) {
+                    return parents->count(input.corr_input_vertex[v]);
+                }))
+                continue;
+            ++counts[sorted(f)];
         }
+    };
+    if (parents) {
+        // Every coface of a requested face is in the star of its offset vertex.
+        // Ignore faces across the cut, where the local count could be incomplete.
+        std::set<size_t> visited;
+        for (size_t parent : *parents)
+            for (size_t v : input.input_to_offset_vertices.at(parent)) {
+                const auto& star =
+                    splits ? splits->star(v) : input.mesh->get_one_ring_tids_for_vertex(v);
+                for (size_t tid : star)
+                    if (visited.insert(tid).second) count_faces(tid);
+            }
+    } else {
+        for (size_t tid = 0; tid < input.offset_tet_tags.size(); ++tid) count_faces(tid);
     }
     std::vector<Tri> result;
     for (const auto& [f, count] : counts)
@@ -707,10 +753,13 @@ struct RegionSurface
     std::map<size_t, std::set<size_t>> adjacent;
     std::map<Edge, std::set<size_t>> opposite;
 };
-RegionSurface region_surface(const PrismaticMeshInput& input)
+RegionSurface region_surface(
+    const PrismaticMeshInput& input,
+    const std::set<size_t>* parents = nullptr,
+    const RingSplits* splits = nullptr)
 {
     RegionSurface result;
-    for (const auto& f : rod_offset_front(input)) {
+    for (const auto& f : rod_offset_front(input, parents, splits)) {
         for (size_t v : f) {
             const auto parent = input.corr_input_vertex[v];
             if (parent >= 0 && input.rod_state->input_vertices.count(parent))
@@ -803,80 +852,95 @@ size_t collapse_vertex_regions(PrismaticMeshInput& input)
         neighbors[e[0]].push_back(e[1]);
         neighbors[e[1]].push_back(e[0]);
     }
-    struct Candidate
-    {
-        double cost;
-        size_t parent, a, b;
+    // Match the global sort, including all tie breakers. A failed direction
+    // cannot become viable until the topology at one of its endpoints changes.
+    using Candidate = std::tuple<double, size_t, size_t, size_t>;
+    std::set<Candidate> pending;
+    std::map<size_t, std::vector<Candidate>> by_parent;
+    auto enqueue = [&](size_t parent, const VertexRegion& r, const RegionSurface& surface) {
+        if (neighbors[parent].size() != 2 || state.protected_input.count(parent) ||
+            !valid_region_complex(r) || !region_ring(r).empty())
+            return;
+        const Vector3d center = position(input, parent);
+        const Vector3d axis =
+            (position(input, neighbors[parent][1]) - position(input, neighbors[parent][0]))
+                .normalized();
+        for (const auto& e : r.edges) {
+            if (state.frozen_offset.count(e[0]) || state.frozen_offset.count(e[1]) ||
+                !junction_collapse_allowed(input, e[0]) || !junction_collapse_allowed(input, e[1]))
+                continue;
+            const auto& opposite = surface.opposite.at(e);
+            if (opposite.size() != 2) continue;
+            std::set<size_t> common;
+            const auto& a = surface.adjacent.at(e[0]);
+            const auto& b = surface.adjacent.at(e[1]);
+            std::set_intersection(
+                a.begin(),
+                a.end(),
+                b.begin(),
+                b.end(),
+                std::inserter(common, common.end()));
+            if (common != opposite || !collapse_preserves_region(r, e[0], e[1])) continue;
+            Vector3d x = position(input, e[0]) - center, y = position(input, e[1]) - center;
+            x -= axis * x.dot(axis);
+            y -= axis * y.dot(axis);
+            if (!(x.norm() > 0 && y.norm() > 0)) continue;
+            const double angle = std::acos(std::clamp(x.normalized().dot(y.normalized()), -1., 1.));
+            const double length = (position(input, e[0]) - position(input, e[1])).norm();
+            const Candidate candidate{
+                angle * angle + .001 * length / state.radius,
+                parent,
+                e[0],
+                e[1]};
+            pending.insert(candidate);
+            by_parent[parent].push_back(candidate);
+        }
     };
+    for (const auto& [parent, r] : initial.regions) enqueue(parent, r, initial);
+
     size_t accepted = 0, attempts = 0;
     auto operations = nlohmann::json::array();
     state.collapsing_regions = true;
     const size_t budget = input.offset_vertices.size();
-    for (size_t step = 0; step < budget; ++step) {
-        const auto surface = region_surface(input);
-        std::vector<Candidate> candidates;
-        for (const auto& [parent, r] : surface.regions) {
-            if (neighbors[parent].size() != 2 || state.protected_input.count(parent) ||
-                !valid_region_complex(r) || !region_ring(r).empty())
+    detail::CollapsePass pass;
+    while (!pending.empty() && accepted < budget) {
+        const auto [cost, parent, a, b] = *pending.begin();
+        pending.erase(pending.begin());
+        for (int side = 0; side < 2; ++side) {
+            const size_t removed = side ? b : a, survivor = side ? a : b;
+            ++attempts;
+            if (!detail::collapse_in_pass(
+                    input,
+                    removed,
+                    survivor,
+                    state.options.min_tet_volume,
+                    pass))
                 continue;
-            const Vector3d center = position(input, parent);
-            const Vector3d axis =
-                (position(input, neighbors[parent][1]) - position(input, neighbors[parent][0]))
-                    .normalized();
-            for (const auto& e : r.edges) {
-                if (state.frozen_offset.count(e[0]) || state.frozen_offset.count(e[1]) ||
-                    !junction_collapse_allowed(input, e[0]) ||
-                    !junction_collapse_allowed(input, e[1]))
-                    continue;
-                const auto& opposite = surface.opposite.at(e);
-                if (opposite.size() != 2) continue;
-                std::set<size_t> common;
-                const auto& a = surface.adjacent.at(e[0]);
-                const auto& b = surface.adjacent.at(e[1]);
-                std::set_intersection(
-                    a.begin(),
-                    a.end(),
-                    b.begin(),
-                    b.end(),
-                    std::inserter(common, common.end()));
-                if (common != opposite || !collapse_preserves_region(r, e[0], e[1])) continue;
-                Vector3d x = position(input, e[0]) - center, y = position(input, e[1]) - center;
-                x -= axis * x.dot(axis);
-                y -= axis * y.dot(axis);
-                if (!(x.norm() > 0 && y.norm() > 0)) continue;
-                const double angle =
-                    std::acos(std::clamp(x.normalized().dot(y.normalized()), -1., 1.));
-                const double length = (position(input, e[0]) - position(input, e[1])).norm();
-                candidates.push_back(
-                    {angle * angle + .001 * length / state.radius, parent, e[0], e[1]});
+            operations.push_back(
+                {{"center_vid", input.source_vertex_ids[parent]},
+                 {"removed_vid", input.source_vertex_ids[removed]},
+                 {"survivor_vid", input.source_vertex_ids[survivor]}});
+            ++accepted;
+
+            // Include background neighbors: their volume/link tests can change
+            // even if the triangles on the offset front are unchanged.
+            std::set<size_t> dirty;
+            for (size_t v : pass.affected_vertices) {
+                const auto p = input.corr_input_vertex[v];
+                if (p >= 0 && state.input_vertices.count(p)) dirty.insert(p);
             }
-        }
-        std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
-            return std::tie(a.cost, a.parent, a.a, a.b) < std::tie(b.cost, b.parent, b.a, b.b);
-        });
-        bool changed = false;
-        for (const auto& c : candidates) {
-            for (int side = 0; side < 2; ++side) {
-                const size_t removed = side ? c.b : c.a, survivor = side ? c.a : c.b;
-                ++attempts;
-                if (!try_collapse_offset_edge(
-                        input,
-                        removed,
-                        survivor,
-                        state.options.min_tet_volume))
-                    continue;
-                operations.push_back(
-                    {{"center_vid", input.source_vertex_ids[c.parent]},
-                     {"removed_vid", input.source_vertex_ids[removed]},
-                     {"survivor_vid", input.source_vertex_ids[survivor]}});
-                ++accepted;
-                changed = true;
-                break;
+            const auto local = region_surface(input, &dirty);
+            for (size_t p : dirty) {
+                auto& previous = by_parent[p];
+                for (const auto& c : previous) pending.erase(c);
+                previous.clear();
+                const auto it = local.regions.find(p);
+                if (it != local.regions.end()) enqueue(p, it->second, local);
             }
-            if (changed) break;
+            break;
         }
-        if (!changed) break;
     }
+    pass.finish(input);
     state.collapsing_regions = false;
     const auto final = region_surface(input);
     auto& report = state.report["vertex_regions"];
@@ -904,13 +968,60 @@ size_t collapse_vertex_regions(PrismaticMeshInput& input)
 
 Vector3d normal_basis(const Vector3d& t);
 
+// Centerline connectivity stays fixed throughout degree alignment. Keep the
+// original edge order for both quaternion averaging and frame ownership.
+struct FrameGraph
+{
+    std::map<size_t, std::vector<size_t>> incident;
+    std::vector<size_t> rod, order;
+
+    explicit FrameGraph(const RodMeshState& s)
+        : rod(s.input_edges.size())
+        , order(s.input_edges.size())
+    {
+        for (size_t i = 0; i < s.input_edges.size(); ++i)
+            for (size_t v : s.input_edges[i]) incident[v].push_back(i);
+        for (size_t r = 0; r < s.rods.size(); ++r)
+            for (size_t k = 0; k < s.rods[r].size(); ++k) {
+                const size_t e = s.rods[r][k];
+                rod[e] = r;
+                order[e] = k;
+            }
+    }
+};
+
+struct FrameUpdate
+{
+    std::set<size_t> paths, centers;
+
+    FrameUpdate(
+        const PrismaticMeshInput& input,
+        const FrameGraph& graph,
+        const std::set<size_t>& affected)
+    {
+        const auto& s = *input.rod_state;
+        for (size_t v : affected) {
+            const auto p = input.vertex_tags[v] == 1 ? int64_t(v) : input.corr_input_vertex[v];
+            if (p < 0 || !graph.incident.count(p)) continue;
+            for (size_t i : graph.incident.at(p)) paths.insert(graph.rod[i]);
+        }
+        // Phase transport couples the entire path. At a shared endpoint we
+        // average all incident edges, including those on unchanged paths.
+        for (size_t r : paths)
+            for (size_t i : s.rods[r])
+                centers.insert(s.input_edges[i].begin(), s.input_edges[i].end());
+    }
+};
+
 void build_edge_and_vertex_frames(
     PrismaticMeshInput& input,
-    const std::map<Edge, std::vector<Edge>>& links)
+    const std::map<Edge, std::vector<Edge>>& links,
+    const FrameGraph& graph,
+    const FrameUpdate* update)
 {
     auto& s = *input.rod_state;
     s.edge_frames.resize(s.input_edges.size());
-    for (const auto& path : s.rods) {
+    auto build_path = [&](const auto& path) {
         Eigen::Quaterniond previous = Eigen::Quaterniond::Identity();
         Vector3d previous_t = Vector3d::Zero();
         for (size_t index : path) {
@@ -966,11 +1077,34 @@ void build_edge_and_vertex_frames(
             previous = result.rotation;
             previous_t = t;
         }
+    };
+    if (!update) {
+        for (const auto& path : s.rods) build_path(path);
+        average_rod_vertex_frames(s);
+        return;
     }
-    average_rod_vertex_frames(s);
+    for (size_t r : update->paths) build_path(s.rods[r]);
+    for (size_t v : update->centers) {
+        std::vector<Eigen::Quaterniond> rotations;
+        for (size_t i : graph.incident.at(v))
+            rotations.push_back(s.edge_frames[i].rotation.normalized());
+        s.vertex_rotations[v] = mean_rotation(rotations, s.options.edge_based);
+    }
 }
 
-void extract_frames(PrismaticMeshInput& input, bool preserve_rotations = false)
+void index_valid_frames(RodMeshState& s)
+{
+    s.vertex_frame.clear();
+    for (size_t i = 0; i < s.frames.size(); ++i)
+        if (s.frames[i].valid) s.vertex_frame[s.frames[i].center] = i;
+}
+
+void extract_frames(
+    PrismaticMeshInput& input,
+    bool preserve_rotations,
+    const FrameGraph& graph,
+    const FrameUpdate* update,
+    const RingSplits* splits = nullptr)
 {
     auto& s = *input.rod_state;
     // Retain material labels when only geometry changes. Re-fitting the cyclic
@@ -978,41 +1112,63 @@ void extract_frames(PrismaticMeshInput& input, bool preserve_rotations = false)
     // already aligned sections. An intentional pose update still reindexes.
     using CycleKey = std::pair<size_t, std::vector<size_t>>;
     std::map<CycleKey, std::pair<Eigen::Quaterniond, std::vector<size_t>>> material_cycles;
-    if (preserve_rotations)
-        for (const auto& f : s.frames)
-            if (f.valid)
-                material_cycles.emplace(
-                    CycleKey{f.center, sorted(f.ring)},
-                    std::make_pair(f.rotation, f.ring));
+    const auto locate = [&](size_t v) {
+        return std::lower_bound(
+            s.frames.begin(),
+            s.frames.end(),
+            v,
+            [](const RodFrame& f, size_t center) { return f.center < center; });
+    };
+    const auto remember = [&](const RodFrame& f) {
+        if (f.valid)
+            material_cycles.emplace(
+                CycleKey{f.center, sorted(f.ring)},
+                std::make_pair(f.rotation, f.ring));
+    };
+    if (preserve_rotations) {
+        if (update) {
+            for (size_t v : update->centers) {
+                const auto it = locate(v);
+                if (it != s.frames.end() && it->center == v) remember(*it);
+            }
+        } else {
+            for (const auto& f : s.frames) remember(f);
+        }
+    }
     std::map<Edge, std::vector<Edge>> links;
-    for (size_t i = 0; i < static_cast<size_t>(input.tetrahedra.rows()); ++i) {
-        if (input.offset_tet_tags[i] != 1) continue;
+    const auto collect = [&](size_t i) {
+        if (input.offset_tet_tags[i] != 1) return;
         const auto t = tet_at(input, i);
         const auto in = input_corners(input, t);
-        if (in.size() != 2) continue;
+        if (in.size() != 2) return;
         Edge off;
         size_t n = 0;
         for (size_t v : t)
             if (input.vertex_tags[v] == 2 && n < 2) off[n++] = v;
         if (n == 2) links[sorted(Edge{in[0], in[1]})].push_back(off);
+    };
+    if (update) {
+        // Both input corners see each link in row order. Visit each tet
+        // through just one of them, retaining that order even during splits.
+        std::set<size_t> visited;
+        for (size_t v : update->centers) {
+            const auto& star =
+                splits ? splits->star(v) : input.mesh->get_one_ring_tids_for_vertex(v);
+            for (size_t i : star)
+                if (visited.insert(i).second) collect(i);
+        }
+    } else {
+        for (size_t i = 0; i < size_t(input.tetrahedra.rows()); ++i) collect(i);
     }
     const auto edge_frames = preserve_rotations ? s.edge_frames : std::vector<RodEdgeFrame>{};
-    const auto rotations = s.vertex_rotations;
-    build_edge_and_vertex_frames(input, links);
+    const auto rotations = preserve_rotations ? s.vertex_rotations : decltype(s.vertex_rotations){};
+    build_edge_and_vertex_frames(input, links, graph, update);
     if (preserve_rotations) {
         for (size_t i = 0; i < edge_frames.size(); ++i)
             s.edge_frames[i].rotation = edge_frames[i].rotation;
         s.vertex_rotations = rotations;
     }
-    s.frames.clear();
-    s.vertex_frame.clear();
-    std::vector<size_t> rod(s.input_edges.size()), order(s.input_edges.size());
-    for (size_t i = 0; i < s.rods.size(); ++i)
-        for (size_t k = 0; k < s.rods[i].size(); ++k) {
-            const size_t e = s.rods[i][k];
-            rod[e] = i;
-            order[e] = k;
-        }
+    if (!update) s.frames.clear();
     const auto orient_frame = [&](RodFrame& f) {
         f.rotation = s.vertex_rotations.at(f.center);
         f.tangent = f.rotation * Vector3d::UnitZ();
@@ -1069,8 +1225,18 @@ void extract_frames(PrismaticMeshInput& input, bool preserve_rotations = false)
         else
             f.valid = true;
     };
-    auto surface = region_surface(input);
-    for (const auto& [center, edge] : s.section_edges) surface.regions[center];
+    auto surface = region_surface(input, update ? &update->centers : nullptr, splits);
+    if (update) {
+        for (size_t v : update->centers) {
+            if (s.section_edges.count(v)) surface.regions[v];
+            if (!surface.regions.count(v)) {
+                const auto it = locate(v);
+                if (it != s.frames.end() && it->center == v) s.frames.erase(it);
+            }
+        }
+    } else {
+        for (const auto& [center, edge] : s.section_edges) surface.regions[center];
+    }
     // A free end's region is a disk, including its offset cone cap. Its material
     // ring is the boundary against the neighboring region, not the whole disk.
     std::map<size_t, std::set<Edge>> end_rims;
@@ -1090,18 +1256,16 @@ void extract_frames(PrismaticMeshInput& input, bool preserve_rotations = false)
         }
     }
     for (const auto& [center, region] : surface.regions) {
-        const auto it =
-            std::find_if(s.input_edges.begin(), s.input_edges.end(), [&](const Edge& e) {
-                return e[0] == center || e[1] == center;
-            });
-        if (it == s.input_edges.end()) continue;
-        const size_t e = it - s.input_edges.begin();
+        if (update && !update->centers.count(center)) continue;
+        const auto found_edge = graph.incident.find(center);
+        if (found_edge == graph.incident.end()) continue;
+        const size_t e = found_edge->second.front();
         RodFrame frame;
-        frame.edge = *it;
+        frame.edge = s.input_edges[e];
         frame.edge_index = e;
         frame.center = center;
-        frame.rod = rod[e];
-        frame.order = order[e];
+        frame.rod = graph.rod[e];
+        frame.order = graph.order[e];
         frame.ring = region_ring(region);
         if (s.section_edges.count(center)) {
             const auto found = links.find(s.section_edges.at(center));
@@ -1116,14 +1280,28 @@ void extract_frames(PrismaticMeshInput& input, bool preserve_rotations = false)
             frame.reason = "region_not_single_cycle";
         else
             orient_frame(frame);
-        if (frame.valid) s.vertex_frame[center] = s.frames.size();
-        s.frames.push_back(std::move(frame));
+        if (!update) {
+            s.frames.push_back(std::move(frame));
+        } else {
+            const auto it = locate(center);
+            if (it != s.frames.end() && it->center == center)
+                *it = std::move(frame);
+            else
+                s.frames.insert(it, std::move(frame));
+        }
     }
+    if (!update) index_valid_frames(s);
+}
+
+void extract_frames(PrismaticMeshInput& input, bool preserve_rotations = false)
+{
+    extract_frames(input, preserve_rotations, FrameGraph(*input.rod_state), nullptr);
 }
 
 size_t equalize_degrees(PrismaticMeshInput& input, bool preserve_rotations = false)
 {
     auto& s = *input.rod_state;
+    const FrameGraph graph(s);
     std::vector<size_t> target(s.rods.size(), 0);
     const auto eligible = [&](const RodFrame& f) { return f.valid; };
     for (const auto& f : s.frames)
@@ -1144,6 +1322,7 @@ size_t equalize_degrees(PrismaticMeshInput& input, bool preserve_rotations = fal
         evaluate_target_positions(input, s.options.thicknessratio);
         s.collapsing_regions = true;
         size_t collapsed = 0;
+        detail::CollapsePass pass;
         for (size_t index = 0; index < s.frames.size(); ++index) {
             while (index < s.frames.size() && s.frames[index].valid &&
                    s.frames[index].ring.size() > target[s.frames[index].rod]) {
@@ -1158,15 +1337,17 @@ size_t equalize_degrees(PrismaticMeshInput& input, bool preserve_rotations = fal
                 bool accepted = false;
                 for (const auto& [cost, edge] : candidates) {
                     for (int direction = 0; direction < 2; ++direction) {
-                        if (!try_collapse_offset_edge(
+                        if (!detail::collapse_in_pass(
                                 input,
                                 edge[direction],
                                 edge[1 - direction],
-                                s.options.min_tet_volume))
+                                s.options.min_tet_volume,
+                                pass))
                             continue;
                         ++collapsed;
                         accepted = true;
-                        extract_frames(input, preserve_rotations);
+                        const FrameUpdate update(input, graph, pass.affected_vertices);
+                        extract_frames(input, preserve_rotations, graph, &update);
                         break;
                     }
                     if (accepted) break;
@@ -1174,6 +1355,8 @@ size_t equalize_degrees(PrismaticMeshInput& input, bool preserve_rotations = fal
                 if (!accepted) break;
             }
         }
+        pass.finish(input);
+        index_valid_frames(s);
         s.collapsing_regions = false;
         s.report["ring_degree_collapses"] =
             s.report.value("ring_degree_collapses", size_t(0)) + collapsed;
@@ -1187,6 +1370,7 @@ size_t equalize_degrees(PrismaticMeshInput& input, bool preserve_rotations = fal
     s.report["target_degrees"] = target;
     nlohmann::json operations = nlohmann::json::array();
     size_t splits = 0, blocked = 0;
+    RingSplits refinement(input);
     for (size_t index = 0; index < s.frames.size(); ++index) {
         while (index < s.frames.size() && eligible(s.frames[index]) &&
                s.frames[index].ring.size() < target[s.frames[index].rod]) {
@@ -1205,7 +1389,7 @@ size_t equalize_degrees(PrismaticMeshInput& input, bool preserve_rotations = fal
             std::sort(candidates.begin(), candidates.end());
             bool accepted = false;
             for (const auto& [angle, edge] : candidates) {
-                if (split_ring_edge(input, edge, s.options.min_tet_volume)) {
+                if (refinement.split(edge, s.options.min_tet_volume)) {
                     accepted = true;
                     ++splits;
                     operations.push_back(
@@ -1215,7 +1399,15 @@ size_t equalize_degrees(PrismaticMeshInput& input, bool preserve_rotations = fal
                          {"split_edge_vids",
                           {input.source_vertex_ids[edge[0]], input.source_vertex_ids[edge[1]]}},
                          {"new_vertex_vid", input.source_vertex_ids.back()}});
-                    extract_frames(input, preserve_rotations);
+                    // Refresh the initial protection snapshot after coarsening.
+                    // Layered centers can be offsets, so never defer their refresh.
+                    if (splits == 1 || !input.layered_junction_vertices.empty()) {
+                        refinement.finish();
+                        extract_frames(input, preserve_rotations, graph, nullptr);
+                    } else {
+                        const FrameUpdate update(input, graph, refinement.affected);
+                        extract_frames(input, preserve_rotations, graph, &update, &refinement);
+                    }
                     break;
                 }
             }
@@ -1225,6 +1417,8 @@ size_t equalize_degrees(PrismaticMeshInput& input, bool preserve_rotations = fal
             }
         }
     }
+    refinement.finish();
+    index_valid_frames(s);
     s.report["ring_edge_splits"] = s.report.value("ring_edge_splits", size_t(0)) + splits;
     s.report["degree_alignment_blocked"] = blocked;
     nlohmann::json remaining = nlohmann::json::array();

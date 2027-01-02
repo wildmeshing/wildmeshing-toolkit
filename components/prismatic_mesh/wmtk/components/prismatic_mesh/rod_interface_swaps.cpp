@@ -57,6 +57,132 @@ std::map<Tri, Tri> layer_boundary(const Decomposition& cells)
 }
 using SwapEdge = std::array<size_t, 2>;
 
+// Swaps remove rows and append replacements. Keep those IDs stable during
+// the search so both iteration order and the final compacted order are unchanged.
+struct SwapMesh
+{
+    struct Cell
+    {
+        Tet tet;
+        int region, band;
+        bool active = true;
+    };
+    struct Checkpoint
+    {
+        size_t rows, removals;
+        bool validated;
+    };
+
+    const PrismaticMeshInput& input;
+    std::vector<Cell> cells;
+    std::vector<std::vector<size_t>> incident;
+    std::vector<std::vector<size_t>> offsets;
+    std::vector<size_t> removed;
+    bool validated = false;
+
+    explicit SwapMesh(const PrismaticMeshInput& source)
+        : input(source)
+        , incident(source.vertices.rows())
+        , offsets(source.vertices.rows())
+    {
+        cells.reserve(source.tetrahedra.rows());
+        for (size_t v = 0; v < offsets.size(); ++v) {
+            const auto parent = source.corr_input_vertex[v];
+            if (source.vertex_tags[v] != 1 && parent >= 0) offsets.at(parent).push_back(v);
+        }
+        for (size_t i = 0; i < size_t(source.tetrahedra.rows()); ++i)
+            append(source_tet(source, i), source.input_cells[i], source.offset_tet_tags[i]);
+    }
+
+    void append(const Tet& t, int region, int band)
+    {
+        for (size_t v : t) incident[v].push_back(cells.size());
+        cells.push_back({t, region, band});
+    }
+
+    void erase(size_t i)
+    {
+        cells[i].active = false;
+        removed.push_back(i);
+    }
+
+    bool protected_cell(size_t i) const
+    {
+        const auto& cell = cells[i];
+        return cell.region == 1 || junction_tet_protected(input, cell.tet) ||
+               input.rod_state->fixed_shell_tets.count(sorted(cell.tet));
+    }
+
+    Checkpoint checkpoint() const { return {cells.size(), removed.size(), validated}; }
+
+    void rollback(Checkpoint start)
+    {
+        validated = start.validated;
+        while (removed.size() > start.removals) {
+            cells[removed.back()].active = true;
+            removed.pop_back();
+        }
+        while (cells.size() > start.rows) {
+            for (size_t v : cells.back().tet) incident[v].pop_back();
+            cells.pop_back();
+        }
+    }
+
+    template <size_t N>
+    std::vector<size_t> star(const std::array<size_t, N>& simplex) const
+    {
+        std::vector<size_t> rows;
+        for (size_t i : incident[simplex[0]]) {
+            const auto& t = cells[i].tet;
+            if (cells[i].active && std::all_of(simplex.begin() + 1, simplex.end(), [&](size_t v) {
+                    return std::find(t.begin(), t.end(), v) != t.end();
+                }))
+                rows.push_back(i);
+        }
+        return rows;
+    }
+
+    Decomposition layer(const SwapEdge& axis) const
+    {
+        std::set<size_t> rows;
+        auto collect = [&](size_t v) {
+            for (size_t i : incident[v]) {
+                const auto& cell = cells[i];
+                if (!cell.active || cell.band != 1) continue;
+                std::set<int64_t> parents;
+                for (size_t u : cell.tet)
+                    parents.insert(
+                        input.vertex_tags[u] == 1 ? int64_t(u) : input.corr_input_vertex[u]);
+                if (parents == std::set<int64_t>{int64_t(axis[0]), int64_t(axis[1])})
+                    rows.insert(i);
+            }
+        };
+        collect(axis[0]);
+        for (size_t v : offsets[axis[0]]) collect(v);
+        Decomposition result;
+        for (size_t i : rows) result.push_back(cells[i].tet);
+        return result;
+    }
+
+    Decomposition write_to(PrismaticMeshInput& out) const
+    {
+        Decomposition tets;
+        tets.reserve(cells.size() - removed.size());
+        out.tetrahedra.resize(cells.size() - removed.size(), 4);
+        out.input_cells.resize(out.tetrahedra.rows());
+        out.offset_tet_tags.resize(out.tetrahedra.rows());
+        for (const auto& cell : cells) {
+            if (!cell.active) continue;
+            const size_t i = tets.size();
+            for (int j = 0; j < 4; ++j) out.tetrahedra(i, j) = cell.tet[j];
+            out.input_cells[i] = cell.region;
+            out.offset_tet_tags[i] = cell.band;
+            tets.push_back(cell.tet);
+        }
+        return tets;
+    }
+};
+
 struct InterfaceSwapPartition
 {
     std::vector<size_t> old_rows;
@@ -66,16 +192,17 @@ struct InterfaceSwapPartition
 };
 
 bool split_interface_star(
-    const PrismaticMeshInput& input,
+    const SwapMesh& mesh,
     const SwapEdge& edge,
     const SwapEdge& ends,
     double floor,
     InterfaceSwapPartition& part,
     std::string& reason)
 {
+    const auto& input = mesh.input;
     std::map<size_t, std::set<size_t>> adjacency;
     for (size_t tid : part.old_rows) {
-        const auto t = source_tet(input, tid);
+        const auto t = mesh.cells[tid].tet;
         std::vector<size_t> opposite;
         for (size_t v : t)
             if (v != edge[0] && v != edge[1]) opposite.push_back(v);
@@ -179,11 +306,10 @@ bool split_interface_star(
         return false;
     }
     part.replacement = std::move(dp[0][n - 1].tets);
-    part.input_tag = input.input_cells[part.old_rows.front()];
-    part.offset_tag = input.offset_tet_tags[part.old_rows.front()];
+    part.input_tag = mesh.cells[part.old_rows.front()].region;
+    part.offset_tag = mesh.cells[part.old_rows.front()].band;
     for (size_t tid : part.old_rows)
-        if (input.input_cells[tid] != part.input_tag ||
-            input.offset_tet_tags[tid] != part.offset_tag) {
+        if (mesh.cells[tid].region != part.input_tag || mesh.cells[tid].band != part.offset_tag) {
             reason = "mixed_volume_star_regions";
             return false;
         }
@@ -191,13 +317,14 @@ bool split_interface_star(
 }
 
 bool try_rod_interface_swap(
-    PrismaticMeshInput& input,
+    SwapMesh& mesh,
     const SwapEdge& old_edge,
     const SwapEdge& new_edge,
     double floor,
     nlohmann::json& operation,
     std::string& reason)
 {
+    const auto& input = mesh.input;
     if (input.rod_state->frozen_offset.count(old_edge[0]) ||
         input.rod_state->frozen_offset.count(old_edge[1]) ||
         input.rod_state->frozen_offset.count(new_edge[0]) ||
@@ -208,17 +335,13 @@ bool try_rod_interface_swap(
     InterfaceSwapPartition band, background;
     std::set<size_t> removed;
     Decomposition old;
-    for (size_t tid = 0; tid < size_t(input.tetrahedra.rows()); ++tid) {
-        const auto t = source_tet(input, tid);
-        if (std::find(t.begin(), t.end(), old_edge[0]) == t.end() ||
-            std::find(t.begin(), t.end(), old_edge[1]) == t.end())
-            continue;
-        if (input.input_cells[tid] == 1 || junction_tet_protected(input, t) ||
-            is_fixed_shell_tet(input, tid)) {
+    for (size_t tid : mesh.star(old_edge)) {
+        const auto& t = mesh.cells[tid].tet;
+        if (mesh.protected_cell(tid)) {
             reason = "protected_volume_star";
             return false;
         }
-        (input.offset_tet_tags[tid] == 1 ? band : background).old_rows.push_back(tid);
+        (mesh.cells[tid].band == 1 ? band : background).old_rows.push_back(tid);
         removed.insert(tid);
         old.push_back(t);
     }
@@ -226,11 +349,11 @@ bool try_rod_interface_swap(
         reason = "missing_interface_side";
         return false;
     }
-    if (!split_interface_star(input, old_edge, new_edge, floor, band, reason)) {
+    if (!split_interface_star(mesh, old_edge, new_edge, floor, band, reason)) {
         reason = "band_" + reason;
         return false;
     }
-    if (!split_interface_star(input, old_edge, new_edge, floor, background, reason)) {
+    if (!split_interface_star(mesh, old_edge, new_edge, floor, background, reason)) {
         reason = "background_" + reason;
         return false;
     }
@@ -251,9 +374,7 @@ bool try_rod_interface_swap(
         }
     std::set<Tet> all;
     std::map<Tri, std::vector<Tri>> faces;
-    Decomposition cells;
-    std::vector<int> input_tags, offset_tags;
-    auto append = [&](const Tet& t, int region, int offset) {
+    auto check = [&](const Tet& t) {
         if (!all.insert(sorted(t)).second) return false;
         for (const auto& f : tet_faces(t)) {
             auto& owners = faces[sorted(f)];
@@ -261,24 +382,37 @@ bool try_rod_interface_swap(
                 return false;
             owners.push_back(f);
         }
-        cells.push_back(t);
-        input_tags.push_back(region);
-        offset_tags.push_back(offset);
         return true;
     };
-    for (size_t tid = 0; tid < size_t(input.tetrahedra.rows()); ++tid) {
-        if (removed.count(tid)) continue;
-        if (!append(source_tet(input, tid), input.input_cells[tid], input.offset_tet_tags[tid])) {
+    // Establish the invariant on the first proposal, including unrelated rows.
+    // Later only rows sharing a vertex with a replacement can acquire a
+    // duplicate or an invalid face. A preparatory 2-3 flip preserves the
+    // boundary and introduces only faces containing a previously absent edge.
+    const auto check_survivors = [&]() {
+        if (!mesh.validated) {
+            for (size_t i = 0; i < mesh.cells.size(); ++i)
+                if (mesh.cells[i].active && !removed.count(i) && !check(mesh.cells[i].tet))
+                    return false;
+        } else {
+            std::set<size_t> neighbors;
+            for (const auto& t : replacement)
+                for (size_t v : t)
+                    for (size_t i : mesh.incident[v])
+                        if (mesh.cells[i].active && !removed.count(i)) neighbors.insert(i);
+            for (size_t i : neighbors)
+                if (!check(mesh.cells[i].tet)) return false;
+        }
+        return true;
+    };
+    if (!check_survivors()) {
+        reason = "nonmanifold_or_duplicate_swap";
+        return false;
+    }
+    for (const auto& t : replacement)
+        if (!check(t)) {
             reason = "nonmanifold_or_duplicate_swap";
             return false;
         }
-    }
-    for (const auto* part : {&band, &background})
-        for (const auto& t : part->replacement)
-            if (!append(t, part->input_tag, part->offset_tag)) {
-                reason = "nonmanifold_or_duplicate_swap";
-                return false;
-            }
     operation = {
         {"old_edge_vids",
          {input.source_vertex_ids[old_edge[0]], input.source_vertex_ids[old_edge[1]]}},
@@ -290,78 +424,52 @@ bool try_rod_interface_swap(
         {"new_background_tets", background.replacement.size()},
         {"band_link_size", band.link.size()},
         {"background_link_size", background.link.size()}};
-    input.tetrahedra.resize(cells.size(), 4);
-    for (size_t i = 0; i < cells.size(); ++i)
-        for (int j = 0; j < 4; ++j) input.tetrahedra(i, j) = cells[i][j];
-    input.input_cells = std::move(input_tags);
-    input.offset_tet_tags = std::move(offset_tags);
+    for (size_t i : removed) mesh.erase(i);
+    for (const auto* part : {&band, &background})
+        for (const auto& t : part->replacement) mesh.append(t, part->input_tag, part->offset_tag);
+    mesh.validated = true;
     return true;
 }
 
 bool prepare_background_face_swap(
-    PrismaticMeshInput& input,
+    SwapMesh& mesh,
     const Tri& key,
     double floor,
     nlohmann::json& operation)
 {
-    std::vector<size_t> owners;
-    for (size_t tid = 0; tid < size_t(input.tetrahedra.rows()); ++tid) {
-        const auto t = source_tet(input, tid);
-        if (std::all_of(key.begin(), key.end(), [&](size_t v) {
-                return std::find(t.begin(), t.end(), v) != t.end();
-            }))
-            owners.push_back(tid);
-    }
+    const auto& input = mesh.input;
+    const auto owners = mesh.star(key);
     if (owners.size() != 2) return false;
     for (size_t tid : owners)
-        if (input.offset_tet_tags[tid] == 1 || input.input_cells[tid] == 1 ||
-            junction_tet_protected(input, source_tet(input, tid)) || is_fixed_shell_tet(input, tid))
-            return false;
-    if (input.input_cells[owners[0]] != input.input_cells[owners[1]] ||
-        input.offset_tet_tags[owners[0]] != input.offset_tet_tags[owners[1]])
+        if (mesh.cells[tid].band == 1 || mesh.protected_cell(tid)) return false;
+    if (mesh.cells[owners[0]].region != mesh.cells[owners[1]].region ||
+        mesh.cells[owners[0]].band != mesh.cells[owners[1]].band)
         return false;
     std::array<size_t, 2> opposite;
     Tri face;
     for (int j = 0; j < 2; ++j) {
-        const auto t = source_tet(input, owners[j]);
+        const auto t = mesh.cells[owners[j]].tet;
         for (size_t v : t)
             if (std::find(key.begin(), key.end(), v) == key.end()) opposite[j] = v;
         if (j == 0)
             for (const auto& f : tet_faces(t))
                 if (sorted(f) == key) face = f;
     }
-    for (size_t tid = 0; tid < size_t(input.tetrahedra.rows()); ++tid) {
-        if (tid == owners[0] || tid == owners[1]) continue;
-        const auto t = source_tet(input, tid);
-        if (std::find(t.begin(), t.end(), opposite[0]) != t.end() &&
-            std::find(t.begin(), t.end(), opposite[1]) != t.end())
-            return false;
-    }
+    if (!mesh.star(opposite).empty()) return false;
     Decomposition proposal;
     for (int j = 0; j < 3; ++j) {
         const Tet t = {opposite[0], opposite[1], face[j], face[(j + 1) % 3]};
         if (!tet_volume_above_threshold(input.vertices, t, floor)) return false;
         proposal.push_back(t);
     }
-    const auto before =
-        layer_boundary({source_tet(input, owners[0]), source_tet(input, owners[1])});
+    const auto before = layer_boundary({mesh.cells[owners[0]].tet, mesh.cells[owners[1]].tet});
     const auto after = layer_boundary(proposal);
     if (before.size() != after.size()) return false;
     for (const auto& [f, orientation] : before)
         if (!after.count(f) || !same_orientation(orientation, after.at(f))) return false;
-    Decomposition tets;
-    std::vector<int> regions, bands;
-    for (size_t tid = 0; tid < size_t(input.tetrahedra.rows()); ++tid) {
-        if (tid == owners[0] || tid == owners[1]) continue;
-        tets.push_back(source_tet(input, tid));
-        regions.push_back(input.input_cells[tid]);
-        bands.push_back(input.offset_tet_tags[tid]);
-    }
-    for (const auto& t : proposal) {
-        tets.push_back(t);
-        regions.push_back(input.input_cells[owners[0]]);
-        bands.push_back(input.offset_tet_tags[owners[0]]);
-    }
+    const int region = mesh.cells[owners[0]].region, band = mesh.cells[owners[0]].band;
+    for (size_t tid : owners) mesh.erase(tid);
+    for (const auto& t : proposal) mesh.append(t, region, band);
     operation = {
         {"type", "background_2_to_3"},
         {"old_face_vids",
@@ -370,16 +478,11 @@ bool prepare_background_face_swap(
           input.source_vertex_ids[face[2]]}},
         {"new_edge_vids",
          {input.source_vertex_ids[opposite[0]], input.source_vertex_ids[opposite[1]]}}};
-    input.tetrahedra.resize(tets.size(), 4);
-    for (size_t i = 0; i < tets.size(); ++i)
-        for (int j = 0; j < 4; ++j) input.tetrahedra(i, j) = tets[i][j];
-    input.input_cells = std::move(regions);
-    input.offset_tet_tags = std::move(bands);
     return true;
 }
 
 bool search_rod_interface_swap(
-    PrismaticMeshInput& input,
+    SwapMesh& mesh,
     const SwapEdge& edge,
     const SwapEdge& replacement,
     double floor,
@@ -392,26 +495,22 @@ bool search_rod_interface_swap(
         reason = "background_swap_search_limit";
         return false;
     }
-    if (try_rod_interface_swap(input, edge, replacement, floor, operation, reason)) return true;
+    if (try_rod_interface_swap(mesh, edge, replacement, floor, operation, reason)) return true;
     if (depth == 0 || reason != "background_no_positive_volume_star_swap") return false;
     std::set<Tri> faces;
-    for (size_t tid = 0; tid < size_t(input.tetrahedra.rows()); ++tid) {
-        if (input.offset_tet_tags[tid] == 1 || input.input_cells[tid] == 1) continue;
-        const auto t = source_tet(input, tid);
-        if (std::find(t.begin(), t.end(), edge[0]) == t.end() ||
-            std::find(t.begin(), t.end(), edge[1]) == t.end())
-            continue;
+    for (size_t tid : mesh.star(edge)) {
+        if (mesh.cells[tid].band == 1 || mesh.cells[tid].region == 1) continue;
+        const auto& t = mesh.cells[tid].tet;
         for (const auto& f : tet_faces(t)) faces.insert(sorted(f));
     }
     for (const auto& face : faces) {
-        const auto backup = input.tetrahedra;
-        const auto backup_input = input.input_cells, backup_offset = input.offset_tet_tags;
+        const auto backup = mesh.checkpoint();
         nlohmann::json preparation;
-        if (!prepare_background_face_swap(input, face, floor, preparation)) continue;
+        if (!prepare_background_face_swap(mesh, face, floor, preparation)) continue;
         nlohmann::json candidate;
         std::string next_reason;
         if (search_rod_interface_swap(
-                input,
+                mesh,
                 edge,
                 replacement,
                 floor,
@@ -429,9 +528,7 @@ bool search_rod_interface_swap(
             reason.clear();
             return true;
         }
-        input.tetrahedra = backup;
-        input.input_cells = backup_input;
-        input.offset_tet_tags = backup_offset;
+        mesh.rollback(backup);
         if (attempts > 120) break;
     }
     return false;
@@ -456,6 +553,7 @@ nlohmann::json align_rod_interfaces_by_swaps(PrismaticMeshInput& input, double f
         report["skip_reason"] = "no_background";
         return report;
     }
+    SwapMesh mesh(input);
     auto& state = *input.rod_state;
     for (const auto& axis : state.input_edges) {
         if (!state.vertex_frame.count(axis[0]) || !state.vertex_frame.count(axis[1])) continue;
@@ -464,23 +562,12 @@ nlohmann::json align_rod_interfaces_by_swaps(PrismaticMeshInput& input, double f
         std::set<SwapEdge> target;
         for (size_t k = 0; k < lower.size(); ++k)
             target.insert(sorted(SwapEdge{lower[k], upper[k]}));
-        const auto old_tets = input.tetrahedra;
-        const auto old_inputs = input.input_cells, old_offsets = input.offset_tet_tags;
+        const auto start = mesh.checkpoint();
         auto operations = nlohmann::json::array();
         bool complete = false, changed = false;
         std::string failure;
         for (size_t iteration = 0; iteration < 4 * lower.size(); ++iteration) {
-            Decomposition cavity;
-            for (size_t tid = 0; tid < size_t(input.tetrahedra.rows()); ++tid) {
-                if (input.offset_tet_tags[tid] != 1) continue;
-                const auto t = source_tet(input, tid);
-                std::set<int64_t> parents;
-                for (size_t v : t)
-                    parents.insert(
-                        input.vertex_tags[v] == 1 ? int64_t(v) : input.corr_input_vertex[v]);
-                if (parents == std::set<int64_t>{int64_t(axis[0]), int64_t(axis[1])})
-                    cavity.push_back(t);
-            }
+            const auto cavity = mesh.layer(axis);
             const auto boundary = layer_boundary(cavity);
             std::map<SwapEdge, std::vector<Tri>> users;
             for (const auto& [key, f] : boundary) {
@@ -514,7 +601,7 @@ nlohmann::json align_rod_interfaces_by_swaps(PrismaticMeshInput& input, double f
                 size_t search_attempts = 0;
                 constexpr int search_depth = 3;
                 if (!search_rod_interface_swap(
-                        input,
+                        mesh,
                         edge,
                         replacement,
                         floor,
@@ -542,9 +629,7 @@ nlohmann::json align_rod_interfaces_by_swaps(PrismaticMeshInput& input, double f
         }
         if (!changed && complete) continue;
         if (!complete) {
-            input.tetrahedra = old_tets;
-            input.input_cells = old_inputs;
-            input.offset_tet_tags = old_offsets;
+            mesh.rollback(start);
             report["failed_layers"] = report["failed_layers"].get<size_t>() + 1;
         } else {
             report["swaps"] = report["swaps"].get<size_t>() + operations.size();
@@ -558,12 +643,10 @@ nlohmann::json align_rod_interfaces_by_swaps(PrismaticMeshInput& input, double f
              {"swaps", complete ? operations.size() : size_t(0)},
              {"reason", complete ? "" : failure}});
     }
-    std::vector<Tet> tets(input.tetrahedra.rows());
-    for (size_t i = 0; i < tets.size(); ++i) tets[i] = source_tet(input, i);
-    auto mesh = std::make_unique<TetMesh>();
-    mesh->init_with_isolated_vertices(input.vertices.rows(), tets);
-    require(mesh->check_mesh_connectivity_validity(), "invalid interface-swap tet mesh");
-    input.mesh = std::move(mesh);
+    const auto tets = mesh.write_to(input);
+    input.mesh = std::make_unique<TetMesh>();
+    input.mesh->init_with_isolated_vertices(input.vertices.rows(), tets);
+    require(input.mesh->check_mesh_connectivity_validity(), "invalid interface-swap tet mesh");
     label_offset_faces(input);
     for (const auto& tet : tets)
         require(tet_volume_above_threshold(input.vertices, tet, 0), "nonpositive swapped tet");

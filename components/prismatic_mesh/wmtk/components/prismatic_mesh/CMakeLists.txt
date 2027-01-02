@@ -47,6 +47,7 @@ set(SRC_FILES
     target_positions.cpp
     background_remeshing.hpp
     background_remeshing.cpp
+    collapse_pass.hpp
     optimization.cpp
     unlock.cpp
     prismatic_mesh_spec.json

@@ -1,4 +1,5 @@
 #include "background_remeshing.hpp"
+#include "collapse_pass.hpp"
 #include "junction_protection.hpp"
 #include "prismatic_mesh.hpp"
 #include "rod_mesh.hpp"
@@ -104,7 +105,7 @@ void synchronize_after_collapse(
     PrismaticMeshInput& input,
     size_t removed,
     const std::set<size_t>& affected,
-    bool compact)
+    detail::CollapsePass* pass)
 {
     // WMTK collapse preserves the tet IDs of retained cells and allocates no new cells.
     // Synchronize just the two endpoint stars; region tags stay in their original slots.
@@ -117,14 +118,17 @@ void synchronize_after_collapse(
         const auto tet = input.mesh->oriented_tet_vids(tuple);
         for (int j = 0; j < 4; ++j) input.tetrahedra(tid, j) = static_cast<int>(tet[j]);
     }
-    if (compact) rebuild_mesh(input);
+    if (!pass) rebuild_mesh(input);
     const auto cid = input.vertex_component_ids[removed];
     const auto parent = input.corr_input_vertex[removed];
     auto erase = [removed](auto& list) {
         list.erase(std::remove(list.begin(), list.end(), removed), list.end());
     };
     erase(input.offset_components.at(cid).vertices);
-    erase(input.offset_vertices);
+    if (pass)
+        pass->removed_vertices.insert(removed);
+    else
+        erase(input.offset_vertices);
     erase(input.input_to_offset_vertices.at(parent));
     input.vertex_component_ids[removed] = -1;
     input.singular_vertex_tags[removed] = -1;
@@ -145,6 +149,7 @@ namespace {
 struct CollapsePreflight
 {
     std::set<size_t> affected, modified;
+    std::set<size_t> affected_vertices;
     size_t background_blockers = 0;
 };
 
@@ -167,7 +172,7 @@ std::optional<CollapsePreflight> collapse_preflight(
     for (size_t tid : input.mesh->get_one_ring_tids_for_vertex(survivor)) affected.insert(tid);
     std::set<size_t> disappearing;
     auto& modified = result.modified;
-    std::set<size_t> affected_vertices;
+    auto& affected_vertices = result.affected_vertices;
     for (size_t tid : affected) {
         auto tet = input.mesh->oriented_tet_vids(tid);
         if (!volume_above(input.vertices, tet, 0)) return std::nullopt;
@@ -227,9 +232,9 @@ bool try_collapse_offset_edge_impl(
     size_t removed,
     size_t survivor,
     double min_tet_volume,
-    bool compact)
+    detail::CollapsePass* pass)
 {
-    const auto preflight = collapse_preflight(input, removed, survivor, min_tet_volume, false);
+    auto preflight = collapse_preflight(input, removed, survivor, min_tet_volume, false);
     if (!preflight) return false;
     const auto& affected = preflight->affected;
     const auto& modified = preflight->modified;
@@ -256,7 +261,8 @@ bool try_collapse_offset_edge_impl(
             return false;
         }
     }
-    synchronize_after_collapse(input, removed, affected, compact);
+    synchronize_after_collapse(input, removed, affected, pass);
+    if (pass) pass->affected_vertices = std::move(preflight->affected_vertices);
     return true;
 }
 } // namespace
@@ -293,7 +299,32 @@ bool try_collapse_offset_edge(
     size_t survivor,
     double min_tet_volume)
 {
-    return try_collapse_offset_edge_impl(input, removed, survivor, min_tet_volume, true);
+    return try_collapse_offset_edge_impl(input, removed, survivor, min_tet_volume, nullptr);
+}
+
+bool detail::collapse_in_pass(
+    PrismaticMeshInput& input,
+    size_t removed,
+    size_t survivor,
+    double min_tet_volume,
+    CollapsePass& pass)
+{
+    return try_collapse_offset_edge_impl(input, removed, survivor, min_tet_volume, &pass);
+}
+
+void detail::CollapsePass::finish(PrismaticMeshInput& input)
+{
+    if (removed_vertices.empty()) return;
+    auto& offsets = input.offset_vertices;
+    offsets.erase(
+        std::remove_if(
+            offsets.begin(),
+            offsets.end(),
+            [&](size_t v) { return removed_vertices.count(v) != 0; }),
+        offsets.end());
+    rebuild_mesh(input);
+    removed_vertices.clear();
+    affected_vertices.clear();
 }
 
 double smooth_offset_vertex(
@@ -399,7 +430,7 @@ void optimize_prismatic_mesh(PrismaticMeshInput& input, const OptimizationOption
     }
     auto collapse_pass = [&](OptimizationIteration& stats,
                              std::set<std::array<size_t, 2>>* accepted = nullptr) {
-        const size_t starting_collapses = stats.collapses;
+        detail::CollapsePass pass;
         std::set<std::tuple<double, size_t, size_t>> pending;
         auto enqueue = [&](size_t a, size_t b) {
             if (!same_component(input, a, b)) return;
@@ -440,19 +471,14 @@ void optimize_prismatic_mesh(PrismaticMeshInput& input, const OptimizationOption
                 std::swap(survivor, removed);
             }
             ++stats.collapse_attempts;
-            if (!try_collapse_offset_edge_impl(
-                    input,
-                    removed,
-                    survivor,
-                    options.min_tet_volume,
-                    false)) {
+            if (!detail::collapse_in_pass(input, removed, survivor, options.min_tet_volume, pass)) {
                 std::swap(survivor, removed);
-                if (!try_collapse_offset_edge_impl(
+                if (!detail::collapse_in_pass(
                         input,
                         removed,
                         survivor,
                         options.min_tet_volume,
-                        false))
+                        pass))
                     continue;
             }
             ++stats.collapses;
@@ -464,7 +490,7 @@ void optimize_prismatic_mesh(PrismaticMeshInput& input, const OptimizationOption
                     for (int b = a + 1; b < 4; ++b) enqueue(tet[a], tet[b]);
             }
         }
-        if (stats.collapses > starting_collapses) rebuild_mesh(input);
+        pass.finish(input);
     };
     for (int iteration = 0; iteration < options.iterations; ++iteration) {
         OptimizationIteration stats;

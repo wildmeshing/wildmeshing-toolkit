@@ -154,6 +154,46 @@ void refine_fixture_ring(PrismaticMeshInput& input, size_t a, size_t b)
     rebuild_fixture(input, tets);
 }
 
+void add_region_patch(
+    PrismaticMeshInput& input,
+    const std::array<size_t, 3>& face,
+    double weight = 1)
+{
+    const auto parent = input.corr_input_vertex[face[0]];
+    const size_t point = input.vertices.rows();
+    input.vertices.conservativeResize(point + 1, 3);
+    input.vertices.row(point) =
+        (input.vertices.row(face[0]) + weight * input.vertices.row(face[1]) +
+         input.vertices.row(face[2])) /
+        (2 + weight);
+    input.vertex_tags.push_back(2);
+    input.source_vertex_ids.push_back(input.source_vertex_ids.back() + 7);
+    input.corr_input_vertex.push_back(parent);
+    input.corr_input_vid.push_back(input.source_vertex_ids[parent]);
+    input.offset_vertices.push_back(point);
+    input.input_to_offset_vertices.resize(point + 1);
+    input.input_to_offset_vertices[parent].push_back(point);
+    std::vector<Tet> cells;
+    for (int i = 0; i < input.tetrahedra.rows(); ++i) {
+        Tet t;
+        for (int j = 0; j < 4; ++j) t[j] = input.tetrahedra(i, j);
+        if (std::all_of(face.begin(), face.end(), [&](size_t v) {
+                return std::find(t.begin(), t.end(), v) != t.end();
+            })) {
+            for (size_t corner : face) {
+                Tet child = t;
+                *std::find(child.begin(), child.end(), corner) = point;
+                REQUIRE(tet_volume_above_threshold(input.vertices, child, 0));
+                cells.push_back(child);
+            }
+        } else
+            cells.push_back(t);
+    }
+    input.input_cells.assign(cells.size(), 0);
+    input.offset_tet_tags.assign(cells.size(), 1);
+    rebuild_fixture(input, cells);
+}
+
 void attach_shell_fixture(PrismaticMeshInput& input, size_t center, double side)
 {
     const Vector3d origin = input.vertices.row(center);
@@ -250,38 +290,7 @@ TEST_CASE(
 TEST_CASE("An original-correspondence triangle patch collapses to one vertex ring", "[rod][rings]")
 {
     auto input = tube(3);
-    const std::array<size_t, 3> face = {8, 9, 16};
-    const size_t point = input.vertices.rows();
-    input.vertices.conservativeResize(point + 1, 3);
-    input.vertices.row(point) =
-        (input.vertices.row(face[0]) + input.vertices.row(face[1]) + input.vertices.row(face[2])) /
-        3;
-    input.vertex_tags.push_back(2);
-    input.source_vertex_ids.push_back(input.source_vertex_ids.back() + 7);
-    input.corr_input_vertex.push_back(7);
-    input.corr_input_vid.push_back(input.source_vertex_ids[7]);
-    input.offset_vertices.push_back(point);
-    input.input_to_offset_vertices.resize(point + 1);
-    input.input_to_offset_vertices[7].push_back(point);
-    std::vector<Tet> cells;
-    for (int i = 0; i < input.tetrahedra.rows(); ++i) {
-        Tet t;
-        for (int j = 0; j < 4; ++j) t[j] = input.tetrahedra(i, j);
-        if (std::all_of(face.begin(), face.end(), [&](size_t v) {
-                return std::find(t.begin(), t.end(), v) != t.end();
-            })) {
-            for (size_t corner : face) {
-                Tet child = t;
-                *std::find(child.begin(), child.end(), corner) = point;
-                REQUIRE(tet_volume_above_threshold(input.vertices, child, 0));
-                cells.push_back(child);
-            }
-        } else
-            cells.push_back(t);
-    }
-    input.input_cells.assign(cells.size(), 0);
-    input.offset_tet_tags.assign(cells.size(), 1);
-    rebuild_fixture(input, cells);
+    add_region_patch(input, {8, 9, 16});
     const auto centers = input.input_vertices;
     const auto positions = input.vertices;
     const auto parents = input.corr_input_vid;
@@ -292,6 +301,57 @@ TEST_CASE("An original-correspondence triangle patch collapses to one vertex rin
     CHECK(state.frames[state.vertex_frame.at(7)].ring.size() == 6);
     CHECK(input.corr_input_vid == parents);
     for (size_t v : centers) CHECK(input.vertices.row(v) == positions.row(v));
+}
+
+TEST_CASE("Rod collapse refreshes adjacent patches and retains distant candidates", "[rod][rings]")
+{
+    auto input = tube(8);
+    add_region_patch(input, {36, 37, 44});
+    add_region_patch(input, {15, 16, 23}, 2);
+    add_region_patch(input, {8, 9, 16}, 4);
+    add_region_patch(input, {9, 10, 17}, 3);
+    preprocess_rod_mesh(input, options());
+    const auto& regions = input.rod_state->report.at("vertex_regions");
+    const auto& pass = regions.at("passes").at(0);
+    // Reference order from recomputing the full front after each collapse.
+    const std::array<std::array<size_t, 3>, 4> expected{
+        {{7, 9, 58}, {7, 10, 59}, {14, 16, 57}, {35, 37, 56}}};
+    const auto& operations = pass.at("operations");
+    REQUIRE(operations.size() == expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        const auto [parent, removed, survivor] = expected[i];
+        CHECK(operations[i].at("center_vid") == input.source_vertex_ids[parent]);
+        CHECK(operations[i].at("removed_vid") == input.source_vertex_ids[removed]);
+        CHECK(operations[i].at("survivor_vid") == input.source_vertex_ids[survivor]);
+    }
+    CHECK(regions.at("regular_cycles") == 6);
+    CHECK(input.offset_vertices.size() == 48);
+    CHECK(input.tetrahedra.rows() == 126);
+    CHECK(input.tetrahedra.minCoeff() >= 0);
+    CHECK(input.input_cells.size() == size_t(input.tetrahedra.rows()));
+    CHECK(input.offset_tet_tags.size() == input.input_cells.size());
+}
+
+TEST_CASE("A distant rod collapse does not retry a blocked region", "[rod][rings]")
+{
+    auto run = [](bool distant) {
+        auto input = tube(8);
+        // This thin section fails the volume floor in both directions. Its
+        // cheapest candidate precedes the valid patch in the distant section.
+        input.vertices.topLeftCorner(21, 2) *= .01;
+        add_region_patch(input, {8, 9, 16}, 4);
+        if (distant) add_region_patch(input, {36, 37, 44});
+        auto opt = options();
+        opt.min_tet_volume = 1e-5;
+        preprocess_rod_mesh(input, opt);
+        return input.rod_state->report.at("vertex_regions").at("passes").at(0);
+    };
+    const auto blocked = run(false);
+    const auto both = run(true);
+    REQUIRE(blocked.at("collapses") == 0);
+    REQUIRE(blocked.at("attempts") > 0);
+    REQUIRE(both.at("collapses") == 1);
+    CHECK(both.at("attempts") == blocked.at("attempts").get<size_t>() + 1);
 }
 
 TEST_CASE(
@@ -316,6 +376,49 @@ TEST_CASE(
     }
     CHECK(input.rod_state->report["ring_edge_splits"] == 2);
     for (size_t v : centers) CHECK(input.vertices.row(v) == original_positions.row(v));
+}
+
+TEST_CASE("Ring splits preserve sequential child order and source IDs", "[rod][rings]")
+{
+    auto make_input = [] {
+        auto input = tube(5, 4);
+        refine_fixture_ring(input, 6, 7);
+        refine_fixture_ring(input, 7, 8);
+        return input;
+    };
+    auto input = make_input();
+    auto reference = make_input();
+    auto opt = options();
+    opt.iterations = 0;
+    SECTION("several consecutive splits") {}
+    SECTION("rejected splits leave no vertices or rows")
+    {
+        opt.min_tet_volume = 1;
+    }
+    preprocess_rod_mesh(input, opt);
+    const auto& pass = input.rod_state->report.at("degree_alignment_passes").at(0);
+    const auto& ops = pass.at("operations");
+    REQUIRE(ops.size() == (opt.min_tet_volume == 0 ? 8 : 0));
+    for (const auto& op : ops) {
+        const auto& ids = reference.source_vertex_ids;
+        const auto& edge = op.at("split_edge_vids");
+        const auto a = std::find(ids.begin(), ids.end(), edge.at(0).get<int64_t>());
+        const auto b = std::find(ids.begin(), ids.end(), edge.at(1).get<int64_t>());
+        REQUIRE(a != ids.end());
+        REQUIRE(b != ids.end());
+        const auto next = ids.back() + 1;
+        REQUIRE(op.at("new_vertex_vid") == next);
+        // This helper emits the child replacing its second argument first.
+        refine_fixture_ring(reference, b - ids.begin(), a - ids.begin());
+        reference.source_vertex_ids.back() = next;
+    }
+    CHECK(input.vertices == reference.vertices);
+    CHECK(input.tetrahedra == reference.tetrahedra);
+    CHECK(input.source_vertex_ids == reference.source_vertex_ids);
+    CHECK(input.corr_input_vertex == reference.corr_input_vertex);
+    CHECK(input.input_cells == reference.input_cells);
+    CHECK(input.offset_tet_tags == reference.offset_tet_tags);
+    CHECK(input.mesh->check_mesh_connectivity_validity());
 }
 
 namespace {
@@ -404,6 +507,32 @@ TEST_CASE("Interface swaps update both volume stars at fixed positions", "[rod][
         for (int j = 0; j < 4; ++j) t[j] = input.tetrahedra(i, j);
         CHECK(tet_volume_above_threshold(input.vertices, t, 0));
     }
+}
+
+TEST_CASE("An incomplete interface layer rolls back its earlier swaps", "[rod][rings][swap]")
+{
+    auto input = swapped_interface_fixture();
+    auto opt = options();
+    opt.iterations = 0;
+    preprocess_rod_mesh(input, opt);
+    const auto cells = input.tetrahedra;
+    const auto tags = input.offset_tet_tags;
+    const auto regions = input.input_cells;
+    auto& state = *input.rod_state;
+    auto& upper = state.frames.at(state.vertex_frame.at(7)).ring;
+    // Keep the repairable diagonal at the front but demand another connection
+    // on the opposite side, where the fixture has no background tetrahedra.
+    std::swap(upper.at(4), upper.at(5));
+    const auto failed = align_rod_interfaces_by_swaps(input, 0);
+    CHECK(failed.at("failed_layers") == 1);
+    CHECK(failed.at("operations").empty());
+    CHECK(input.tetrahedra == cells);
+    CHECK(input.input_cells == regions);
+    CHECK(input.offset_tet_tags == tags);
+    std::swap(upper.at(4), upper.at(5));
+    const auto repaired = align_rod_interfaces_by_swaps(input, 0);
+    CHECK(repaired.at("swaps") == 1);
+    CHECK(input.mesh->check_mesh_connectivity_validity());
 }
 
 TEST_CASE("Protected rod attachments retain their original offset vertices", "[rod][rings][mixed]")
