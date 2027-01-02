@@ -164,8 +164,28 @@ ReconstructionTopology reconstruction_topology(
 
 void initialize_junction_protection(PrismaticMeshInput& input)
 {
-    if (input.junction_protection) return;
+    initialize_junction_protection(input, {});
+}
+
+void initialize_junction_protection(
+    PrismaticMeshInput& input,
+    const std::set<size_t>& explicit_joint_vertices,
+    const std::set<size_t>& non_joint_surface_constraints)
+{
+    if (input.junction_protection) {
+        for (size_t v : explicit_joint_vertices)
+            if (!input.junction_protection->rod_joint_vertices.count(v))
+                throw std::runtime_error(
+                    "Explicit rod joints must be supplied before initialization");
+        return;
+    }
     auto state = std::make_shared<JunctionProtection>();
+    for (size_t v : explicit_joint_vertices) {
+        if (v >= input.vertex_tags.size() || input.vertex_tags[v] != 1 ||
+            input.mesh->get_one_ring_tids_for_vertex(v).empty())
+            throw std::runtime_error("Explicit rod joint must be an active source vertex");
+        state->rod_joint_vertices.insert(v);
+    }
     std::set<Tri> surface_faces;
     std::set<Edge> surface_edges, rod_edges, volume_edges;
     std::set<size_t> surface_vertices;
@@ -244,6 +264,10 @@ void initialize_junction_protection(PrismaticMeshInput& input)
     state->centers = state->rod_shell_vertices;
     state->centers.insert(state->rod_joint_vertices.begin(), state->rod_joint_vertices.end());
     state->layered_centers = input.layered_junction_vertices;
+    // Earlier surface offsets may be fixed angular constraints of the same
+    // rod, rather than additional source graph vertices or structural joints.
+    for (size_t v : non_joint_surface_constraints)
+        if (!explicit_joint_vertices.count(v)) state->layered_centers.erase(v);
     state->centers.insert(state->layered_centers.begin(), state->layered_centers.end());
     state->centers.insert(
         state->shell_terminal_vertices.begin(),

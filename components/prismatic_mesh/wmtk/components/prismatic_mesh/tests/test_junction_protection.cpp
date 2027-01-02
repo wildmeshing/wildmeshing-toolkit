@@ -335,6 +335,44 @@ TEST_CASE("an ordinary X intersection is not a protected terminal connection")
     for (size_t v : input.offset_vertices) REQUIRE(junction_collapse_allowed(input, v));
 }
 
+TEST_CASE(
+    "an explicit degree-two surface joint preserves the original rod graph",
+    "[junction][rod]")
+{
+    const std::vector<Tri> faces =
+        {{0, 1, 2}, {0, 2, 5}, {0, 5, 1}, {0, 3, 4}, {0, 4, 6}, {0, 6, 3}};
+    auto input = surface_fixture(faces);
+    input.source_faces = faces;
+    input.source_edges = {{1, 0}, {0, 3}};
+    const auto source_edges = input.source_edges;
+    const auto positions = input.vertices;
+    initialize_junction_protection(input, {0});
+    CHECK(input.source_edges == source_edges);
+    CHECK(input.vertices == positions);
+    REQUIRE(input.junction_protection->rod_joint_vertices == std::set<size_t>{0});
+    REQUIRE(input.junction_protection->centers == std::set<size_t>{0});
+    CHECK(input.junction_protection->original_band_cells.size() == faces.size());
+    for (size_t v : input.offset_vertices) CHECK_FALSE(junction_collapse_allowed(input, v));
+    REQUIRE_NOTHROW(verify_junction_one_rings(input));
+    CHECK(
+        junction_protection_report(input)["rod_joint_source_vids"] == nlohmann::json::array({100}));
+    REQUIRE_NOTHROW(initialize_junction_protection(input, {0}));
+    CHECK_THROWS(initialize_junction_protection(input, {1}));
+}
+
+TEST_CASE("fixed surface directions do not turn every offset into a joint", "[junction][rod]")
+{
+    auto input = surface_fixture(interior_disk());
+    input.source_faces = interior_disk();
+    input.source_edges = {{1, 0}, {0, 3}};
+    input.layered_junction_vertices = {8, 9, 10, 11};
+    initialize_junction_protection(input, {0}, {8, 9, 10, 11});
+    CHECK(input.junction_protection->layered_centers.empty());
+    CHECK(input.junction_protection->centers == std::set<size_t>{0});
+    CHECK(input.junction_protection->rod_joint_vertices == std::set<size_t>{0});
+    CHECK(input.source_edges == std::vector<std::array<size_t, 2>>{{1, 0}, {0, 3}});
+}
+
 TEST_CASE("shell curve ends on open boundary do not protect the intersection line")
 {
     auto faces = interior_disk();

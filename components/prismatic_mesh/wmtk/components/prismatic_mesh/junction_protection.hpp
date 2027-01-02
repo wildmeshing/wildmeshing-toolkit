@@ -29,6 +29,14 @@ struct JunctionProtection
 // curve endpoints only off the input open boundary, plus rod/non-rod attachments
 // and branching rod joints. Free rod ends and unconnected loops are not protected.
 void initialize_junction_protection(PrismaticMeshInput& input);
+// Explicit source joints include surface-nonmanifold points whose rod graph
+// degree is two. Supply them before geometry/topology changes; they do not
+// change or split the source rod graph. Earlier-layer surface constraints are
+// not structural joints unless explicitly named; callers keep their geometry fixed.
+void initialize_junction_protection(
+    PrismaticMeshInput& input,
+    const std::set<size_t>& explicit_joint_vertices,
+    const std::set<size_t>& non_joint_surface_constraints = {});
 bool junction_tet_protected(const PrismaticMeshInput& input, const std::array<size_t, 4>& tet);
 bool junction_collapse_allowed(const PrismaticMeshInput& input, size_t removed);
 void verify_junction_one_rings(PrismaticMeshInput& input);
