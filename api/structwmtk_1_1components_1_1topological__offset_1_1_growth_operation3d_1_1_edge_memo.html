@@ -5,7 +5,7 @@
 <meta http-equiv="X-UA-Compatible" content="IE=11"/>
 <meta name="generator" content="Doxygen 1.9.8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Wildmeshing Toolkit: wmtk::components::topological_offset::EdgeCuts Struct Reference</title>
+<title>Wildmeshing Toolkit: wmtk::components::topological_offset::GrowthOperation3d::EdgeMemo Struct Reference</title>
 <link href="tabs.css" rel="stylesheet" type="text/css"/>
 <script type="text/javascript" src="jquery.js"></script>
 <script type="text/javascript" src="dynsections.js"></script>
@@ -69,28 +69,38 @@ $(function() {
 
 <div id="nav-path" class="navpath">
   <ul>
-<li class="navelem"><b>wmtk</b></li><li class="navelem"><b>components</b></li><li class="navelem"><b>topological_offset</b></li><li class="navelem"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_edge_cuts.html">EdgeCuts</a></li>  </ul>
+<li class="navelem"><b>wmtk</b></li><li class="navelem"><b>components</b></li><li class="navelem"><b>topological_offset</b></li><li class="navelem"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d.html">GrowthOperation3d</a></li><li class="navelem"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d_1_1_edge_memo.html">EdgeMemo</a></li>  </ul>
 </div>
 </div><!-- top -->
 <div class="header">
   <div class="summary">
 <a href="#pub-attribs">Public Attributes</a> &#124;
-<a href="structwmtk_1_1components_1_1topological__offset_1_1_edge_cuts-members.html">List of all members</a>  </div>
-  <div class="headertitle"><div class="title">wmtk::components::topological_offset::EdgeCuts Struct Reference</div></div>
+<a href="structwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d_1_1_edge_memo-members.html">List of all members</a>  </div>
+  <div class="headertitle"><div class="title">wmtk::components::topological_offset::GrowthOperation3d::EdgeMemo Struct Reference</div></div>
 </div><!--header-->
 <div class="contents">
+
+<p>What the cut rules say of an edge, from its first vertex, each read when first asked.  
+ <a href="structwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d_1_1_edge_memo.html#details">More...</a></p>
+
+<p><code>#include &lt;<a class="el" href="_growth_operation3d_8hpp_source.html">GrowthOperation3d.hpp</a>&gt;</code></p>
 <table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
 Public Attributes</h2></td></tr>
-<tr class="memitem:a53c82e3ca627a1a8d775810de61a25e9" id="r_a53c82e3ca627a1a8d775810de61a25e9"><td class="memItemLeft" align="right" valign="top"><a id="a53c82e3ca627a1a8d775810de61a25e9" name="a53c82e3ca627a1a8d775810de61a25e9"></a>
-std::array&lt; size_t, 2 &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>at</b> {}</td></tr>
-<tr class="separator:a53c82e3ca627a1a8d775810de61a25e9"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1975611471c201e2cd6aae96809bd407" id="r_a1975611471c201e2cd6aae96809bd407"><td class="memItemLeft" align="right" valign="top"><a id="a1975611471c201e2cd6aae96809bd407" name="a1975611471c201e2cd6aae96809bd407"></a>
+<tr class="memitem:afea5da28332ced1331c24400381eb9d8" id="r_afea5da28332ced1331c24400381eb9d8"><td class="memItemLeft" align="right" valign="top"><a id="afea5da28332ced1331c24400381eb9d8" name="afea5da28332ced1331c24400381eb9d8"></a>
 std::array&lt; std::optional&lt; OptionalCut &gt;, 3 &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>cut</b></td></tr>
-<tr class="separator:a1975611471c201e2cd6aae96809bd407"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="separator:afea5da28332ced1331c24400381eb9d8"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a635aad5debc37ee2ca2bffd79d9312ee" id="r_a635aad5debc37ee2ca2bffd79d9312ee"><td class="memItemLeft" align="right" valign="top"><a id="a635aad5debc37ee2ca2bffd79d9312ee" name="a635aad5debc37ee2ca2bffd79d9312ee"></a>
+std::optional&lt; std::pair&lt; double, double &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>farthest</b></td></tr>
+<tr class="separator:a635aad5debc37ee2ca2bffd79d9312ee"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7458fdb8c1f08e06aaa3cf0866b7a4ae" id="r_a7458fdb8c1f08e06aaa3cf0866b7a4ae"><td class="memItemLeft" align="right" valign="top"><a id="a7458fdb8c1f08e06aaa3cf0866b7a4ae" name="a7458fdb8c1f08e06aaa3cf0866b7a4ae"></a>
+std::optional&lt; <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>at</b></td></tr>
+<tr class="separator:a7458fdb8c1f08e06aaa3cf0866b7a4ae"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
-<hr/>The documentation for this struct was generated from the following file:<ul>
-<li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_growth_shared_8hpp_source.html">GrowthShared.hpp</a></li>
+<a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
+<div class="textblock"><p>What the cut rules say of an edge, from its first vertex, each read when first asked. </p>
+</div><hr/>The documentation for this struct was generated from the following file:<ul>
+<li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_growth_operation3d_8hpp_source.html">GrowthOperation3d.hpp</a></li>
 </ul>
 </div><!-- contents -->
 <!-- start footer part -->

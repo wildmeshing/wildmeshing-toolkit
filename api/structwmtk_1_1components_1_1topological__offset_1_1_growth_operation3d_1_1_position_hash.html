@@ -5,7 +5,7 @@
 <meta http-equiv="X-UA-Compatible" content="IE=11"/>
 <meta name="generator" content="Doxygen 1.9.8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Wildmeshing Toolkit: wmtk::components::topological_offset::Growth3d::EdgeMemo Struct Reference</title>
+<title>Wildmeshing Toolkit: wmtk::components::topological_offset::GrowthOperation3d::PositionHash Struct Reference</title>
 <link href="tabs.css" rel="stylesheet" type="text/css"/>
 <script type="text/javascript" src="jquery.js"></script>
 <script type="text/javascript" src="dynsections.js"></script>
@@ -69,36 +69,32 @@ $(function() {
 
 <div id="nav-path" class="navpath">
   <ul>
-<li class="navelem"><b>wmtk</b></li><li class="navelem"><b>components</b></li><li class="navelem"><b>topological_offset</b></li><li class="navelem"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html">Growth3d</a></li><li class="navelem"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_edge_memo.html">EdgeMemo</a></li>  </ul>
+<li class="navelem"><b>wmtk</b></li><li class="navelem"><b>components</b></li><li class="navelem"><b>topological_offset</b></li><li class="navelem"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d.html">GrowthOperation3d</a></li><li class="navelem"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d_1_1_position_hash.html">PositionHash</a></li>  </ul>
 </div>
 </div><!-- top -->
 <div class="header">
   <div class="summary">
-<a href="#pub-attribs">Public Attributes</a> &#124;
-<a href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_edge_memo-members.html">List of all members</a>  </div>
-  <div class="headertitle"><div class="title">wmtk::components::topological_offset::Growth3d::EdgeMemo Struct Reference</div></div>
+<a href="#pub-methods">Public Member Functions</a> &#124;
+<a href="structwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d_1_1_position_hash-members.html">List of all members</a>  </div>
+  <div class="headertitle"><div class="title">wmtk::components::topological_offset::GrowthOperation3d::PositionHash Struct Reference</div></div>
 </div><!--header-->
 <div class="contents">
 
-<p>What the cut rules say of an edge, from its first vertex, each read when first asked.  
- <a href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_edge_memo.html#details">More...</a></p>
+<p>A hash of a position; zero and negative zero have the same.  
+ <a href="structwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d_1_1_position_hash.html#details">More...</a></p>
+
+<p><code>#include &lt;<a class="el" href="_growth_operation3d_8hpp_source.html">GrowthOperation3d.hpp</a>&gt;</code></p>
 <table class="memberdecls">
-<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
-Public Attributes</h2></td></tr>
-<tr class="memitem:a461f7c0d5752319fd8d421ee0842efba" id="r_a461f7c0d5752319fd8d421ee0842efba"><td class="memItemLeft" align="right" valign="top"><a id="a461f7c0d5752319fd8d421ee0842efba" name="a461f7c0d5752319fd8d421ee0842efba"></a>
-std::array&lt; std::optional&lt; OptionalCut &gt;, 3 &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>cut</b></td></tr>
-<tr class="separator:a461f7c0d5752319fd8d421ee0842efba"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a297b13aa256a327cac3326b588b00efb" id="r_a297b13aa256a327cac3326b588b00efb"><td class="memItemLeft" align="right" valign="top"><a id="a297b13aa256a327cac3326b588b00efb" name="a297b13aa256a327cac3326b588b00efb"></a>
-std::optional&lt; std::pair&lt; double, double &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>farthest</b></td></tr>
-<tr class="separator:a297b13aa256a327cac3326b588b00efb"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a6cf52c8e96527cbb29c9c76922afb095" id="r_a6cf52c8e96527cbb29c9c76922afb095"><td class="memItemLeft" align="right" valign="top"><a id="a6cf52c8e96527cbb29c9c76922afb095" name="a6cf52c8e96527cbb29c9c76922afb095"></a>
-std::optional&lt; <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>at</b></td></tr>
-<tr class="separator:a6cf52c8e96527cbb29c9c76922afb095"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-methods" name="pub-methods"></a>
+Public Member Functions</h2></td></tr>
+<tr class="memitem:a88bd748bd57422087127e09450d60abc" id="r_a88bd748bd57422087127e09450d60abc"><td class="memItemLeft" align="right" valign="top"><a id="a88bd748bd57422087127e09450d60abc" name="a88bd748bd57422087127e09450d60abc"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>operator()</b> (const std::array&lt; double, 3 &gt; &amp;x) const</td></tr>
+<tr class="separator:a88bd748bd57422087127e09450d60abc"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
-<div class="textblock"><p>What the cut rules say of an edge, from its first vertex, each read when first asked. </p>
+<div class="textblock"><p>A hash of a position; zero and negative zero have the same. </p>
 </div><hr/>The documentation for this struct was generated from the following file:<ul>
-<li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_growth3d_8hpp_source.html">Growth3d.hpp</a></li>
+<li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_growth_operation3d_8hpp_source.html">GrowthOperation3d.hpp</a></li>
 </ul>
 </div><!-- contents -->
 <!-- start footer part -->

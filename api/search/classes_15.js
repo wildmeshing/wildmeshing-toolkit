@@ -7,7 +7,7 @@ var searchData=
   ['vertexconnectivity_4',['vertexconnectivity',['../classwmtk_1_1_tet_mesh_1_1_vertex_connectivity.html',1,'wmtk::TetMesh::VertexConnectivity'],['../classwmtk_1_1_tri_mesh_1_1_vertex_connectivity.html',1,'wmtk::TriMesh::VertexConnectivity']]],
   ['vertexextra_5',['VertexExtra',['../classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html',1,'wmtk::components::topological_offset']]],
   ['vertexextra2d_6',['VertexExtra2d',['../classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra2d.html',1,'wmtk::components::topological_offset']]],
-  ['vertexf_7',['vertexf',['../structwmtk_1_1components_1_1topological__offset_1_1_growth2d_1_1_vertex_f.html',1,'wmtk::components::topological_offset::Growth2d::VertexF'],['../structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_vertex_f.html',1,'wmtk::components::topological_offset::Growth3d::VertexF']]],
+  ['vertexf_7',['vertexf',['../structwmtk_1_1components_1_1topological__offset_1_1_growth_operation2d_1_1_vertex_f.html',1,'wmtk::components::topological_offset::GrowthOperation2d::VertexF'],['../structwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d_1_1_vertex_f.html',1,'wmtk::components::topological_offset::GrowthOperation3d::VertexF']]],
   ['vertexface_8',['VertexFace',['../structwmtk_1_1_tet_mesh_1_1_vertex_face.html',1,'wmtk::TetMesh']]],
   ['vertexmove_9',['VertexMove',['../structwmtk_1_1history_1_1_vertex_move.html',1,'wmtk::history']]],
   ['vertexmutex_10',['VertexMutex',['../classwmtk_1_1threading_1_1_vertex_mutex.html',1,'wmtk::threading']]],

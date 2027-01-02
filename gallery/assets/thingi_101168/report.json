@@ -5,16 +5,16 @@
       "bytes": 240085
     },
     "output": {
-      "cells": 16101,
-      "bytes": 307909
+      "cells": 16024,
+      "bytes": 306176
     }
   },
   "report": {
-    "#iterations": 10,
-    "#t": 16101,
-    "#v": 5257,
+    "#iterations": 6,
+    "#t": 16024,
+    "#v": 5221,
     "all_rounded": true,
-    "avg_energy": 8.794805652965307,
+    "avg_energy": 8.991464761910372,
     "coarsen_accepted": 0,
     "coarsen_max_energy_after": 0.0,
     "coarsen_max_energy_before": 0.0,
@@ -25,11 +25,11 @@
     "hausdorff": -1.0,
     "inserted_crossing_pairs": -1,
     "inserted_degenerate_triangles": -1,
-    "insertion_and_preprocessing": 4.098617,
+    "insertion_and_preprocessing": 4.024075,
     "length": 8.050107874220656,
-    "max_energy": 94.31503665910509,
+    "max_energy": 96.6416973636267,
     "sizing_mesh": false,
     "threads": 8,
-    "time": 33.247657
+    "time": 27.610906
   }
 }

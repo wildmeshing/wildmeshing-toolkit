@@ -2465,8 +2465,8 @@ MatrixXi&#160;</td><td class="memItemRight" valign="bottom"><b>m_phi_F</b></td><
 <tr class="memitem:a0f0f3bce6aef20f7e63cbc695a79b5e3" id="r_a0f0f3bce6aef20f7e63cbc695a79b5e3"><td class="memItemLeft" align="right" valign="top"><a id="a0f0f3bce6aef20f7e63cbc695a79b5e3" name="a0f0f3bce6aef20f7e63cbc695a79b5e3"></a>
 std::vector&lt; int &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_phi_P</b></td></tr>
 <tr class="separator:a0f0f3bce6aef20f7e63cbc695a79b5e3"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a234f5e88e4ebd838c200156fd9514f13" id="r_a234f5e88e4ebd838c200156fd9514f13"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html">Growth3d</a> *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a234f5e88e4ebd838c200156fd9514f13">m_growth</a> = nullptr</td></tr>
-<tr class="separator:a234f5e88e4ebd838c200156fd9514f13"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ade8a0d3d2d49a735daeffec40fb0bf8f" id="r_ade8a0d3d2d49a735daeffec40fb0bf8f"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d.html">GrowthOperation3d</a> *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#ade8a0d3d2d49a735daeffec40fb0bf8f">m_growth</a> = nullptr</td></tr>
+<tr class="separator:ade8a0d3d2d49a735daeffec40fb0bf8f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a4bf7a0e270af01311ae32cfb3951fa2a" id="r_a4bf7a0e270af01311ae32cfb3951fa2a"><td class="memItemLeft" align="right" valign="top"><a id="a4bf7a0e270af01311ae32cfb3951fa2a" name="a4bf7a0e270af01311ae32cfb3951fa2a"></a>
 <a class="el" href="classwmtk_1_1threading_1_1enumerable__thread__specific.html">wmtk::threading::enumerable_thread_specific</a>&lt; <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh_1_1_t_split_placement.html">TSplitPlacement</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_t_split</b></td></tr>
 <tr class="separator:a4bf7a0e270af01311ae32cfb3951fa2a"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -2820,6 +2820,12 @@ Friends</h2></td></tr>
 <tr class="memitem:a953de536341b3c486f7bb44522444051" id="r_a953de536341b3c486f7bb44522444051"><td class="memItemLeft" align="right" valign="top"><a id="a953de536341b3c486f7bb44522444051" name="a953de536341b3c486f7bb44522444051"></a>
 class&#160;</td><td class="memItemRight" valign="bottom"><b>Growth3d</b></td></tr>
 <tr class="separator:a953de536341b3c486f7bb44522444051"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a3477bb876be28981f7ca165f697cc2ca" id="r_a3477bb876be28981f7ca165f697cc2ca"><td class="memItemLeft" align="right" valign="top"><a id="a3477bb876be28981f7ca165f697cc2ca" name="a3477bb876be28981f7ca165f697cc2ca"></a>
+class&#160;</td><td class="memItemRight" valign="bottom"><b>GrowthScaffold3d</b></td></tr>
+<tr class="separator:a3477bb876be28981f7ca165f697cc2ca"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a122c2fec34350cebb72337a671d40964" id="r_a122c2fec34350cebb72337a671d40964"><td class="memItemLeft" align="right" valign="top"><a id="a122c2fec34350cebb72337a671d40964" name="a122c2fec34350cebb72337a671d40964"></a>
+class&#160;</td><td class="memItemRight" valign="bottom"><b>GrowthOperation3d</b></td></tr>
+<tr class="separator:a122c2fec34350cebb72337a671d40964"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader">m_face_extra through the optimization's operations</h2></td></tr>
 <tr><td class="ititle" colspan="2"><p>Carried exactly as the base carries m_face_attribute (TetOptimizerMeshSplit.cpp, TetOptimizerMeshCollapse.cpp, TetOptimizerMeshSwaps.cpp), at the canonical face id, which is where every reader looks:</p><ul>
@@ -10374,18 +10380,18 @@ cell_energy(vids, A^3, band) = MAX_ENERGY                          if A^3 &gt;= 
 
 </div>
 </div>
-<a id="a234f5e88e4ebd838c200156fd9514f13" name="a234f5e88e4ebd838c200156fd9514f13"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a234f5e88e4ebd838c200156fd9514f13">&#9670;&#160;</a></span>m_growth</h2>
+<a id="ade8a0d3d2d49a735daeffec40fb0bf8f" name="ade8a0d3d2d49a735daeffec40fb0bf8f"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ade8a0d3d2d49a735daeffec40fb0bf8f">&#9670;&#160;</a></span>m_growth</h2>
 
 <div class="memitem">
 <div class="memproto">
       <table class="memname">
         <tr>
-          <td class="memname"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html">Growth3d</a>* wmtk::components::topological_offset::TopoOffsetTetMesh::m_growth = nullptr</td>
+          <td class="memname"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d.html">GrowthOperation3d</a>* wmtk::components::topological_offset::TopoOffsetTetMesh::m_growth = nullptr</td>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>Set around the smoothing of Growth's remeshing, which asks it about the level set (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aa7ebeb2933df59f5f81f5d5f4ae9ebb8">Growth3d::move_allowed()</a>); null elsewhere. </p>
+<p>Set around the smoothing of Growth's remeshing, which asks it about the level set (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d.html#a5967ed81e99cccc07bd0587f385d827b">GrowthOperation3d::move_allowed()</a>); null elsewhere. </p>
 
 </div>
 </div>

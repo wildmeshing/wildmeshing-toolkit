@@ -78,7 +78,6 @@ $(function() {
 <a href="#pub-methods">Public Member Functions</a> &#124;
 <a href="#pri-types">Private Types</a> &#124;
 <a href="#pri-methods">Private Member Functions</a> &#124;
-<a href="#pri-static-methods">Static Private Member Functions</a> &#124;
 <a href="#pri-attribs">Private Attributes</a> &#124;
 <a href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d-members.html">List of all members</a>  </div>
   <div class="headertitle"><div class="title">wmtk::components::topological_offset::Growth3d Class Reference</div></div>
@@ -89,21 +88,10 @@ $(function() {
 <table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="nested-classes" name="nested-classes"></a>
 Classes</h2></td></tr>
-<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_edge_memo.html">EdgeMemo</a></td></tr>
-<tr class="memdesc:"><td class="mdescLeft">&#160;</td><td class="mdescRight">What the cut rules say of an edge, from its first vertex, each read when first asked.  <a href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_edge_memo.html#details">More...</a><br /></td></tr>
-<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_mesh_copy.html">MeshCopy</a></td></tr>
 <tr class="memdesc:"><td class="mdescLeft">&#160;</td><td class="mdescRight">The mesh and O before the trial under way.  <a href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_mesh_copy.html#details">More...</a><br /></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_position_hash.html">PositionHash</a></td></tr>
-<tr class="memdesc:"><td class="mdescLeft">&#160;</td><td class="mdescRight">A hash of a position; zero and negative zero have the same.  <a href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_position_hash.html#details">More...</a><br /></td></tr>
-<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_stall.html">Stall</a></td></tr>
-<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_taken.html">Taken</a></td></tr>
-<tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:"><td class="memItemLeft" align="right" valign="top">struct &#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_vertex_f.html">VertexF</a></td></tr>
-<tr class="memdesc:"><td class="mdescLeft">&#160;</td><td class="mdescRight">What is kept of a vertex, read at the position p.  <a href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_vertex_f.html#details">More...</a><br /></td></tr>
 <tr class="separator:"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-methods" name="pub-methods"></a>
@@ -114,8 +102,6 @@ Public Member Functions</h2></td></tr>
 <tr class="memitem:a27ee8932738b311fdd7da3cdb34cccd2" id="r_a27ee8932738b311fdd7da3cdb34cccd2"><td class="memItemLeft" align="right" valign="top"><a id="a27ee8932738b311fdd7da3cdb34cccd2" name="a27ee8932738b311fdd7da3cdb34cccd2"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>run</b> ()</td></tr>
 <tr class="separator:a27ee8932738b311fdd7da3cdb34cccd2"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aa7ebeb2933df59f5f81f5d5f4ae9ebb8" id="r_aa7ebeb2933df59f5f81f5d5f4ae9ebb8"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aa7ebeb2933df59f5f81f5d5f4ae9ebb8">move_allowed</a> (size_t v, const Vector3d &amp;from, const Vector3d &amp;to)</td></tr>
-<tr class="separator:aa7ebeb2933df59f5f81f5d5f4ae9ebb8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-types" name="pri-types"></a>
 Private Types</h2></td></tr>
@@ -141,45 +127,19 @@ using&#160;</td><td class="memItemRight" valign="bottom"><b>F3</b> = std::array&
 <tr class="memitem:a0deb33b9b576bf0469741b320afedf67" id="r_a0deb33b9b576bf0469741b320afedf67"><td class="memItemLeft" align="right" valign="top"><a id="a0deb33b9b576bf0469741b320afedf67" name="a0deb33b9b576bf0469741b320afedf67"></a>
 using&#160;</td><td class="memItemRight" valign="bottom"><b>T4</b> = std::array&lt; size_t, 4 &gt;</td></tr>
 <tr class="separator:a0deb33b9b576bf0469741b320afedf67"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a00b2f0162c21473f924c292ae8ff014a" id="r_a00b2f0162c21473f924c292ae8ff014a"><td class="memItemLeft" align="right" valign="top">using&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a00b2f0162c21473f924c292ae8ff014a">OptionalPoint</a> = std::optional&lt; Vector3r &gt;</td></tr>
-<tr class="separator:a00b2f0162c21473f924c292ae8ff014a"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a38ec1564cba20e2319f584a4bafbd033" id="r_a38ec1564cba20e2319f584a4bafbd033"><td class="memItemLeft" align="right" valign="top"><a id="a38ec1564cba20e2319f584a4bafbd033" name="a38ec1564cba20e2319f584a4bafbd033"></a>
-using&#160;</td><td class="memItemRight" valign="bottom"><b>TriangleCuts</b> = std::array&lt; std::optional&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a00b2f0162c21473f924c292ae8ff014a">OptionalPoint</a> &gt;, 2 &gt;</td></tr>
-<tr class="separator:a38ec1564cba20e2319f584a4bafbd033"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-methods" name="pri-methods"></a>
 Private Member Functions</h2></td></tr>
-<tr class="memitem:a7e885cec206c67d459ff6134481428d1" id="r_a7e885cec206c67d459ff6134481428d1"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a7e885cec206c67d459ff6134481428d1">add_forbidden_level_set</a> ()</td></tr>
-<tr class="separator:a7e885cec206c67d459ff6134481428d1"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aaedb22743cd01a42900c5c91488f26b1" id="r_aaedb22743cd01a42900c5c91488f26b1"><td class="memItemLeft" align="right" valign="top"><a id="aaedb22743cd01a42900c5c91488f26b1" name="aaedb22743cd01a42900c5c91488f26b1"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>label_input</b> ()</td></tr>
-<tr class="memdesc:aaedb22743cd01a42900c5c91488f26b1"><td class="mdescLeft">&#160;</td><td class="mdescRight">O = I: label 1 on every labelled simplex, and on each vertex its group (m_group). <br /></td></tr>
-<tr class="separator:aaedb22743cd01a42900c5c91488f26b1"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aad5eefb2228fe0451aa07f1f140ee307" id="r_aad5eefb2228fe0451aa07f1f140ee307"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aad5eefb2228fe0451aa07f1f140ee307">add_input_envelope</a> ()</td></tr>
-<tr class="separator:aad5eefb2228fe0451aa07f1f140ee307"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1a0ee5e986d20502dacdbeb657aee4f1" id="r_a1a0ee5e986d20502dacdbeb657aee4f1"><td class="memItemLeft" align="right" valign="top"><a id="a1a0ee5e986d20502dacdbeb657aee4f1" name="a1a0ee5e986d20502dacdbeb657aee4f1"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>check_input</b> ()</td></tr>
-<tr class="memdesc:a1a0ee5e986d20502dacdbeb657aee4f1"><td class="mdescLeft">&#160;</td><td class="mdescRight">Throws where the rules are not stated: a vertex of I_{&lt;k} on the boundary of the domain. <br /></td></tr>
-<tr class="separator:a1a0ee5e986d20502dacdbeb657aee4f1"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a52702c696cadacbaa7df1777b19e6583" id="r_a52702c696cadacbaa7df1777b19e6583"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a52702c696cadacbaa7df1777b19e6583">init_sizing</a> ()</td></tr>
 <tr class="separator:a52702c696cadacbaa7df1777b19e6583"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac05ae5ab5800644e0e88a3456c35bc03" id="r_ac05ae5ab5800644e0e88a3456c35bc03"><td class="memItemLeft" align="right" valign="top"><a id="ac05ae5ab5800644e0e88a3456c35bc03" name="ac05ae5ab5800644e0e88a3456c35bc03"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>grow</b> ()</td></tr>
 <tr class="memdesc:ac05ae5ab5800644e0e88a3456c35bc03"><td class="mdescLeft">&#160;</td><td class="mdescRight">The round's growth. <br /></td></tr>
 <tr class="separator:ac05ae5ab5800644e0e88a3456c35bc03"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8c45aad6a412e3b3f61f4874eaf0d015" id="r_a8c45aad6a412e3b3f61f4874eaf0d015"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a8c45aad6a412e3b3f61f4874eaf0d015">forget_gone</a> ()</td></tr>
-<tr class="separator:a8c45aad6a412e3b3f61f4874eaf0d015"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ad8c490ab45043523014414585a3fb386" id="r_ad8c490ab45043523014414585a3fb386"><td class="memItemLeft" align="right" valign="top"><a id="ad8c490ab45043523014414585a3fb386" name="ad8c490ab45043523014414585a3fb386"></a>
-Key&#160;</td><td class="memItemRight" valign="bottom"><b>key</b> (size_t v)</td></tr>
-<tr class="separator:ad8c490ab45043523014414585a3fb386"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a29487f12f403d9459cb7d4d218b0e2c6" id="r_a29487f12f403d9459cb7d4d218b0e2c6"><td class="memItemLeft" align="right" valign="top"><a id="a29487f12f403d9459cb7d4d218b0e2c6" name="a29487f12f403d9459cb7d4d218b0e2c6"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>keep_star</b> (size_t s)</td></tr>
 <tr class="memdesc:a29487f12f403d9459cb7d4d218b0e2c6"><td class="mdescLeft">&#160;</td><td class="mdescRight">Keeps s and Lk(s) for <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaacfac231ae41fa42eefab93a0427c3d">after_operation()</a>. <br /></td></tr>
 <tr class="separator:a29487f12f403d9459cb7d4d218b0e2c6"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a90ffc3a0f2e2691ef596d285ddc7f558" id="r_a90ffc3a0f2e2691ef596d285ddc7f558"><td class="memItemLeft" align="right" valign="top"><a id="a90ffc3a0f2e2691ef596d285ddc7f558" name="a90ffc3a0f2e2691ef596d285ddc7f558"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>changed_at</b> (const std::vector&lt; size_t &gt; &amp;vs)</td></tr>
-<tr class="memdesc:a90ffc3a0f2e2691ef596d285ddc7f558"><td class="mdescLeft">&#160;</td><td class="mdescRight">Notes in m_taken that the tets at each of the vertices vs may have changed. <br /></td></tr>
-<tr class="separator:a90ffc3a0f2e2691ef596d285ddc7f558"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aaacfac231ae41fa42eefab93a0427c3d" id="r_aaacfac231ae41fa42eefab93a0427c3d"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaacfac231ae41fa42eefab93a0427c3d">after_operation</a> (bool relabelled)</td></tr>
 <tr class="separator:aaacfac231ae41fa42eefab93a0427c3d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:afc7a50084b40f9491b54cee18af92860" id="r_afc7a50084b40f9491b54cee18af92860"><td class="memItemLeft" align="right" valign="top"><a id="afc7a50084b40f9491b54cee18af92860" name="afc7a50084b40f9491b54cee18af92860"></a>
@@ -199,8 +159,6 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>empty_queue1</b> ()</
 void&#160;</td><td class="memItemRight" valign="bottom"><b>first_pass</b> ()</td></tr>
 <tr class="memdesc:a0b5d4e65f38d3c202cc421100c744801"><td class="mdescLeft">&#160;</td><td class="mdescRight">The pass from I: kept, or undone if it left an old vertex off the level set or made a fold. <br /></td></tr>
 <tr class="separator:a0b5d4e65f38d3c202cc421100c744801"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aecac933438f23d9a308ed1a12cd1f677" id="r_aecac933438f23d9a308ed1a12cd1f677"><td class="memItemLeft" align="right" valign="top">T4&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aecac933438f23d9a308ed1a12cd1f677">tet_at</a> (const Vector3d &amp;x)</td></tr>
-<tr class="separator:aecac933438f23d9a308ed1a12cd1f677"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a31574abadac205a7e1341036df636660" id="r_a31574abadac205a7e1341036df636660"><td class="memItemLeft" align="right" valign="top"><a id="a31574abadac205a7e1341036df636660" name="a31574abadac205a7e1341036df636660"></a>
 <a class="el" href="classwmtk_1_1_slot_pool.html">SlotPool</a>&lt; <a class="el" href="classwmtk_1_1_tet_mesh_1_1_vertex_connectivity.html">TetMesh::VertexConnectivity</a> &gt; &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>vertex_connectivity</b> ()</td></tr>
 <tr class="memdesc:a31574abadac205a7e1341036df636660"><td class="mdescLeft">&#160;</td><td class="mdescRight">The mesh's connectivity, private to <a class="el" href="classwmtk_1_1_tet_mesh.html">TetMesh</a>. <br /></td></tr>
@@ -257,11 +215,6 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>was_undone</b> (const
 <tr class="memitem:a0b75507c8c3aa79df7aa10d04071f1dc" id="r_a0b75507c8c3aa79df7aa10d04071f1dc"><td class="memItemLeft" align="right" valign="top"><a id="a0b75507c8c3aa79df7aa10d04071f1dc" name="a0b75507c8c3aa79df7aa10d04071f1dc"></a>
 std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>cells_around</b> (const std::vector&lt; size_t &gt; &amp;x)</td></tr>
 <tr class="separator:a0b75507c8c3aa79df7aa10d04071f1dc"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:adbfb667ff3227644889b85f12548bff2" id="r_adbfb667ff3227644889b85f12548bff2"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#adbfb667ff3227644889b85f12548bff2">distance_off_e</a> (const E2 &amp;e)</td></tr>
-<tr class="separator:adbfb667ff3227644889b85f12548bff2"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8c5cfe21ce84d8e459f0dc779bc69497" id="r_a8c5cfe21ce84d8e459f0dc779bc69497"><td class="memItemLeft" align="right" valign="top"><a id="a8c5cfe21ce84d8e459f0dc779bc69497" name="a8c5cfe21ce84d8e459f0dc779bc69497"></a>
-double&#160;</td><td class="memItemRight" valign="bottom"><b>distance_off_f</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:a8c5cfe21ce84d8e459f0dc779bc69497"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad1f6ea59fef1dc99b9465fea33b114f9" id="r_ad1f6ea59fef1dc99b9465fea33b114f9"><td class="memItemLeft" align="right" valign="top"><a id="ad1f6ea59fef1dc99b9465fea33b114f9" name="ad1f6ea59fef1dc99b9465fea33b114f9"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>grows_at</b> (const std::vector&lt; size_t &gt; &amp;ts)</td></tr>
 <tr class="memdesc:ad1f6ea59fef1dc99b9465fea33b114f9"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether one of the tets ts has a front vertex that growth takes. <br /></td></tr>
@@ -294,7 +247,7 @@ double&#160;</td><td class="memItemRight" valign="bottom"><b>worst_energy</b> ()
 <tr class="separator:aee47e817ceadf9495a909e9d3c868110"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ababcdcbadb74cc6daa8b2a376fb456e0" id="r_ababcdcbadb74cc6daa8b2a376fb456e0"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#ababcdcbadb74cc6daa8b2a376fb456e0">exit_test</a> ()</td></tr>
 <tr class="separator:ababcdcbadb74cc6daa8b2a376fb456e0"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1a2db1bf872ae0179cd3e3dd14424f24" id="r_a1a2db1bf872ae0179cd3e3dd14424f24"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a1a2db1bf872ae0179cd3e3dd14424f24">stall_test</a> (<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_stall.html">Stall</a> &amp;s, double worst)</td></tr>
+<tr class="memitem:a1a2db1bf872ae0179cd3e3dd14424f24" id="r_a1a2db1bf872ae0179cd3e3dd14424f24"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a1a2db1bf872ae0179cd3e3dd14424f24">stall_test</a> (<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_stall.html">Stall</a> &amp;s, double worst)</td></tr>
 <tr class="separator:a1a2db1bf872ae0179cd3e3dd14424f24"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa0055e3b34b2b336e27e135ba2d40e55" id="r_aa0055e3b34b2b336e27e135ba2d40e55"><td class="memItemLeft" align="right" valign="top"><a id="aa0055e3b34b2b336e27e135ba2d40e55" name="aa0055e3b34b2b336e27e135ba2d40e55"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>stall_test_remeshed</b> ()</td></tr>
@@ -314,307 +267,20 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>grade_sizing</b> (con
 <tr class="separator:a81b69ab21e63571276a552aee4bb5b37"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af6c2daa107e7619c7f91d1313e53e9f1" id="r_af6c2daa107e7619c7f91d1313e53e9f1"><td class="memItemLeft" align="right" valign="top">size_t&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#af6c2daa107e7619c7f91d1313e53e9f1">tag_output</a> ()</td></tr>
 <tr class="separator:af6c2daa107e7619c7f91d1313e53e9f1"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a05b1ca4eb439ee4e0e5868474778d4b9" id="r_a05b1ca4eb439ee4e0e5868474778d4b9"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a05b1ca4eb439ee4e0e5868474778d4b9">write_frame</a> (const std::string &amp;path)</td></tr>
+<tr class="memitem:a05b1ca4eb439ee4e0e5868474778d4b9" id="r_a05b1ca4eb439ee4e0e5868474778d4b9"><td class="memItemLeft" align="right" valign="top"><a id="a05b1ca4eb439ee4e0e5868474778d4b9" name="a05b1ca4eb439ee4e0e5868474778d4b9"></a>
+void&#160;</td><td class="memItemRight" valign="bottom"><b>write_frame</b> (const std::string &amp;path)</td></tr>
+<tr class="memdesc:a05b1ca4eb439ee4e0e5868474778d4b9"><td class="mdescLeft">&#160;</td><td class="mdescRight">The debug frame (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_scaffold3d.html#a84d835e820190a49260064307d42fd19">GrowthScaffold3d::write_frame()</a>), with f. <br /></td></tr>
 <tr class="separator:a05b1ca4eb439ee4e0e5868474778d4b9"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a61e4b3906e9622a2b68325c0ed4ac9ab" id="r_a61e4b3906e9622a2b68325c0ed4ac9ab"><td class="memItemLeft" align="right" valign="top"><a id="a61e4b3906e9622a2b68325c0ed4ac9ab" name="a61e4b3906e9622a2b68325c0ed4ac9ab"></a>
-std::vector&lt; std::array&lt; size_t, 4 &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>feature_counts</b> ()</td></tr>
-<tr class="memdesc:a61e4b3906e9622a2b68325c0ed4ac9ab"><td class="mdescLeft">&#160;</td><td class="mdescRight">Per tracked feature its numbers of vertices, edges, faces and tets. <br /></td></tr>
-<tr class="separator:a61e4b3906e9622a2b68325c0ed4ac9ab"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ad131926a29c56f0b30faab644deb9726" id="r_ad131926a29c56f0b30faab644deb9726"><td class="memItemLeft" align="right" valign="top"><a id="ad131926a29c56f0b30faab644deb9726" name="ad131926a29c56f0b30faab644deb9726"></a>
-const Vector3d &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>position</b> (size_t v)</td></tr>
-<tr class="separator:ad131926a29c56f0b30faab644deb9726"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a5ee10e1d88353750845aa51f55ad304a" id="r_a5ee10e1d88353750845aa51f55ad304a"><td class="memItemLeft" align="right" valign="top">double&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a5ee10e1d88353750845aa51f55ad304a">dist</a> (size_t v)</td></tr>
-<tr class="separator:a5ee10e1d88353750845aa51f55ad304a"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aa9c611c8a453cab193ce6f1b5be150d6" id="r_aa9c611c8a453cab193ce6f1b5be150d6"><td class="memItemLeft" align="right" valign="top"><a id="aa9c611c8a453cab193ce6f1b5be150d6" name="aa9c611c8a453cab193ce6f1b5be150d6"></a>
-double&#160;</td><td class="memItemRight" valign="bottom"><b>dist_at</b> (const Vector3d &amp;x)</td></tr>
-<tr class="separator:aa9c611c8a453cab193ce6f1b5be150d6"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ae51a719d197876b2dd0447b88884d9ae" id="r_ae51a719d197876b2dd0447b88884d9ae"><td class="memItemLeft" align="right" valign="top"><a id="ae51a719d197876b2dd0447b88884d9ae" name="ae51a719d197876b2dd0447b88884d9ae"></a>
-<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1grow__exact_1_1_input_complex.html">grow_exact::InputComplex</a>&#160;</td><td class="memItemRight" valign="bottom"><b>input_complex</b> ()</td></tr>
-<tr class="memdesc:ae51a719d197876b2dd0447b88884d9ae"><td class="mdescLeft">&#160;</td><td class="mdescRight">I at the start: the simplices of label 1 at their exact positions. <br /></td></tr>
-<tr class="separator:ae51a719d197876b2dd0447b88884d9ae"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:af765688af705cae56827f132aec943fa" id="r_af765688af705cae56827f132aec943fa"><td class="memItemLeft" align="right" valign="top">const <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_vertex_f.html">VertexF</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#af765688af705cae56827f132aec943fa">f_at</a> (size_t v, const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> *f2=nullptr)</td></tr>
-<tr class="separator:af765688af705cae56827f132aec943fa"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a05f072037dd33956c54b3c3cb7f5b6e7" id="r_a05f072037dd33956c54b3c3cb7f5b6e7"><td class="memItemLeft" align="right" valign="top"><a id="a05f072037dd33956c54b3c3cb7f5b6e7" name="a05f072037dd33956c54b3c3cb7f5b6e7"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>f_is_read</b> (size_t v)</td></tr>
-<tr class="separator:a05f072037dd33956c54b3c3cb7f5b6e7"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1a8e2538faa05f362b8d9f6b3fec08a7" id="r_a1a8e2538faa05f362b8d9f6b3fec08a7"><td class="memItemLeft" align="right" valign="top"><a id="a1a8e2538faa05f362b8d9f6b3fec08a7" name="a1a8e2538faa05f362b8d9f6b3fec08a7"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>read_f</b> (const std::vector&lt; size_t &gt; &amp;vs)</td></tr>
-<tr class="memdesc:a1a8e2538faa05f362b8d9f6b3fec08a7"><td class="mdescLeft">&#160;</td><td class="mdescRight"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#af765688af705cae56827f132aec943fa">f_at()</a> at the vertices vs, the distances on the mesh's threads. <br /></td></tr>
-<tr class="separator:a1a8e2538faa05f362b8d9f6b3fec08a7"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8e902bcdd135460e37461f2c1ae457f4" id="r_a8e902bcdd135460e37461f2c1ae457f4"><td class="memItemLeft" align="right" valign="top"><a id="a8e902bcdd135460e37461f2c1ae457f4" name="a8e902bcdd135460e37461f2c1ae457f4"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>beyond</b> (size_t v)</td></tr>
-<tr class="separator:a8e902bcdd135460e37461f2c1ae457f4"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a13addd3cc8d0c1362d98843d96b50685" id="r_a13addd3cc8d0c1362d98843d96b50685"><td class="memItemLeft" align="right" valign="top"><a id="a13addd3cc8d0c1362d98843d96b50685" name="a13addd3cc8d0c1362d98843d96b50685"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>fixed_input_vertex</b> (size_t v)</td></tr>
-<tr class="memdesc:a13addd3cc8d0c1362d98843d96b50685"><td class="mdescLeft">&#160;</td><td class="mdescRight">A vertex of I nearer than l to the forbidden set: beyond, but it stays, as O holds I. <br /></td></tr>
-<tr class="separator:a13addd3cc8d0c1362d98843d96b50685"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a30008082c4ef18836e54abdb6affa521" id="r_a30008082c4ef18836e54abdb6affa521"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a30008082c4ef18836e54abdb6affa521">off_level_set</a> (size_t v)</td></tr>
-<tr class="separator:a30008082c4ef18836e54abdb6affa521"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a6ee4340d80d1a5f678cc7e39d3de6c90" id="r_a6ee4340d80d1a5f678cc7e39d3de6c90"><td class="memItemLeft" align="right" valign="top"><a id="a6ee4340d80d1a5f678cc7e39d3de6c90" name="a6ee4340d80d1a5f678cc7e39d3de6c90"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>eid_of</b> (size_t a, size_t b)</td></tr>
-<tr class="separator:a6ee4340d80d1a5f678cc7e39d3de6c90"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a2cc6ce67cf19bbd5a08c612f1b97d827" id="r_a2cc6ce67cf19bbd5a08c612f1b97d827"><td class="memItemLeft" align="right" valign="top"><a id="a2cc6ce67cf19bbd5a08c612f1b97d827" name="a2cc6ce67cf19bbd5a08c612f1b97d827"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>fid_of</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:a2cc6ce67cf19bbd5a08c612f1b97d827"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aceb74a7dc66c86b902a7b06acc3b485a" id="r_aceb74a7dc66c86b902a7b06acc3b485a"><td class="memItemLeft" align="right" valign="top"><a id="aceb74a7dc66c86b902a7b06acc3b485a" name="aceb74a7dc66c86b902a7b06acc3b485a"></a>
-T4&#160;</td><td class="memItemRight" valign="bottom"><b>sorted_tet</b> (size_t tid)</td></tr>
-<tr class="separator:aceb74a7dc66c86b902a7b06acc3b485a"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a7dbadee6ddbd87647a0ccf85c258eaa8" id="r_a7dbadee6ddbd87647a0ccf85c258eaa8"><td class="memItemLeft" align="right" valign="top"><a id="a7dbadee6ddbd87647a0ccf85c258eaa8" name="a7dbadee6ddbd87647a0ccf85c258eaa8"></a>
-T4&#160;</td><td class="memItemRight" valign="bottom"><b>ids_of</b> (const T4 &amp;t)</td></tr>
-<tr class="memdesc:a7dbadee6ddbd87647a0ccf85c258eaa8"><td class="mdescLeft">&#160;</td><td class="mdescRight"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#af765688af705cae56827f132aec943fa">f_at()</a>'s ids of its vertices. <br /></td></tr>
-<tr class="separator:a7dbadee6ddbd87647a0ccf85c258eaa8"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aea9e9f6e266918c87c9b41f836ce6420" id="r_aea9e9f6e266918c87c9b41f836ce6420"><td class="memItemLeft" align="right" valign="top"><a id="aea9e9f6e266918c87c9b41f836ce6420" name="aea9e9f6e266918c87c9b41f836ce6420"></a>
-<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a>&#160;</td><td class="memItemRight" valign="bottom"><b>face_opposite</b> (size_t v, size_t t)</td></tr>
-<tr class="separator:aea9e9f6e266918c87c9b41f836ce6420"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a811e3423b9ba7cfd02d1aedecc7ba93d" id="r_a811e3423b9ba7cfd02d1aedecc7ba93d"><td class="memItemLeft" align="right" valign="top"><a id="a811e3423b9ba7cfd02d1aedecc7ba93d" name="a811e3423b9ba7cfd02d1aedecc7ba93d"></a>
-std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>tids_at</b> (size_t v)</td></tr>
-<tr class="memdesc:a811e3423b9ba7cfd02d1aedecc7ba93d"><td class="mdescLeft">&#160;</td><td class="mdescRight">A copy: the splits change the mesh's own. <br /></td></tr>
-<tr class="separator:a811e3423b9ba7cfd02d1aedecc7ba93d"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a74d78370eb7a480b4b9f08346d7395dd" id="r_a74d78370eb7a480b4b9f08346d7395dd"><td class="memItemLeft" align="right" valign="top"><a id="a74d78370eb7a480b4b9f08346d7395dd" name="a74d78370eb7a480b4b9f08346d7395dd"></a>
-std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>tids_at_edge</b> (size_t a, size_t b)</td></tr>
-<tr class="separator:a74d78370eb7a480b4b9f08346d7395dd"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a3be1cad60abac64ebbc752f85f695de2" id="r_a3be1cad60abac64ebbc752f85f695de2"><td class="memItemLeft" align="right" valign="top"><a id="a3be1cad60abac64ebbc752f85f695de2" name="a3be1cad60abac64ebbc752f85f695de2"></a>
-std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>tids_at_face</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:a3be1cad60abac64ebbc752f85f695de2"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:af645b65c8680cd8fafc86f791428bb05" id="r_af645b65c8680cd8fafc86f791428bb05"><td class="memItemLeft" align="right" valign="top"><a id="af645b65c8680cd8fafc86f791428bb05" name="af645b65c8680cd8fafc86f791428bb05"></a>
-std::vector&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>faces_at_edge</b> (size_t a, size_t b)</td></tr>
-<tr class="separator:af645b65c8680cd8fafc86f791428bb05"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a19c1d76fbc287bd7da777eb7048c790e" id="r_a19c1d76fbc287bd7da777eb7048c790e"><td class="memItemLeft" align="right" valign="top"><a id="a19c1d76fbc287bd7da777eb7048c790e" name="a19c1d76fbc287bd7da777eb7048c790e"></a>
-std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>link</b> (size_t v)</td></tr>
-<tr class="separator:a19c1d76fbc287bd7da777eb7048c790e"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a839584a9da44903917de6c9fbbc12c2a" id="r_a839584a9da44903917de6c9fbbc12c2a"><td class="memItemLeft" align="right" valign="top"><a id="a839584a9da44903917de6c9fbbc12c2a" name="a839584a9da44903917de6c9fbbc12c2a"></a>
-std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>all_vids</b> ()</td></tr>
-<tr class="separator:a839584a9da44903917de6c9fbbc12c2a"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ac023c9c42ead7c6cbba1b37de505b77b" id="r_ac023c9c42ead7c6cbba1b37de505b77b"><td class="memItemLeft" align="right" valign="top"><a id="ac023c9c42ead7c6cbba1b37de505b77b" name="ac023c9c42ead7c6cbba1b37de505b77b"></a>
-std::vector&lt; E2 &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>all_edges</b> ()</td></tr>
-<tr class="separator:ac023c9c42ead7c6cbba1b37de505b77b"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a265fbc4083bd07b022dfabee4b9ec502" id="r_a265fbc4083bd07b022dfabee4b9ec502"><td class="memItemLeft" align="right" valign="top"><a id="a265fbc4083bd07b022dfabee4b9ec502" name="a265fbc4083bd07b022dfabee4b9ec502"></a>
-std::vector&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>all_faces</b> ()</td></tr>
-<tr class="separator:a265fbc4083bd07b022dfabee4b9ec502"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:af6fcdc0f616dc90af0bf75eb88667e30" id="r_af6fcdc0f616dc90af0bf75eb88667e30"><td class="memItemLeft" align="right" valign="top"><a id="af6fcdc0f616dc90af0bf75eb88667e30" name="af6fcdc0f616dc90af0bf75eb88667e30"></a>
-std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>all_tids</b> ()</td></tr>
-<tr class="separator:af6fcdc0f616dc90af0bf75eb88667e30"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a9d7fb28c068cdf950ae0005e51414c96" id="r_a9d7fb28c068cdf950ae0005e51414c96"><td class="memItemLeft" align="right" valign="top"><a id="a9d7fb28c068cdf950ae0005e51414c96" name="a9d7fb28c068cdf950ae0005e51414c96"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>is_live</b> (size_t v)</td></tr>
-<tr class="separator:a9d7fb28c068cdf950ae0005e51414c96"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a3306f84426fdb233792a42ff8020c4a2" id="r_a3306f84426fdb233792a42ff8020c4a2"><td class="memItemLeft" align="right" valign="top"><a id="a3306f84426fdb233792a42ff8020c4a2" name="a3306f84426fdb233792a42ff8020c4a2"></a>
-int &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>label_t</b> (size_t t)</td></tr>
-<tr class="separator:a3306f84426fdb233792a42ff8020c4a2"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aaa070aa8e077a83d64df7093d0bcd28a" id="r_aaa070aa8e077a83d64df7093d0bcd28a"><td class="memItemLeft" align="right" valign="top"><a id="aaa070aa8e077a83d64df7093d0bcd28a" name="aaa070aa8e077a83d64df7093d0bcd28a"></a>
-int &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>label_f</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:aaa070aa8e077a83d64df7093d0bcd28a"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1739d8e2348aec6b7988ad26104e295a" id="r_a1739d8e2348aec6b7988ad26104e295a"><td class="memItemLeft" align="right" valign="top"><a id="a1739d8e2348aec6b7988ad26104e295a" name="a1739d8e2348aec6b7988ad26104e295a"></a>
-int &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>label_e</b> (const E2 &amp;e)</td></tr>
-<tr class="separator:a1739d8e2348aec6b7988ad26104e295a"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:abf43775f929c4d0048e44adba923f775" id="r_abf43775f929c4d0048e44adba923f775"><td class="memItemLeft" align="right" valign="top"><a id="abf43775f929c4d0048e44adba923f775" name="abf43775f929c4d0048e44adba923f775"></a>
-int &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>label_v</b> (size_t v)</td></tr>
-<tr class="separator:abf43775f929c4d0048e44adba923f775"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8c400ef09d5207589f79b8686b3eb6f3" id="r_a8c400ef09d5207589f79b8686b3eb6f3"><td class="memItemLeft" align="right" valign="top"><a id="a8c400ef09d5207589f79b8686b3eb6f3" name="a8c400ef09d5207589f79b8686b3eb6f3"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>inO_t</b> (size_t t)</td></tr>
-<tr class="separator:a8c400ef09d5207589f79b8686b3eb6f3"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ae9274c017d9d85632111ec258401cf98" id="r_ae9274c017d9d85632111ec258401cf98"><td class="memItemLeft" align="right" valign="top"><a id="ae9274c017d9d85632111ec258401cf98" name="ae9274c017d9d85632111ec258401cf98"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>inO_f</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:ae9274c017d9d85632111ec258401cf98"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a9551590a2d31ff3ffeb5998879395344" id="r_a9551590a2d31ff3ffeb5998879395344"><td class="memItemLeft" align="right" valign="top"><a id="a9551590a2d31ff3ffeb5998879395344" name="a9551590a2d31ff3ffeb5998879395344"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>inO_e</b> (size_t a, size_t b)</td></tr>
-<tr class="separator:a9551590a2d31ff3ffeb5998879395344"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a4c92225242eb369a04e2c67e73ca8f7f" id="r_a4c92225242eb369a04e2c67e73ca8f7f"><td class="memItemLeft" align="right" valign="top"><a id="a4c92225242eb369a04e2c67e73ca8f7f" name="a4c92225242eb369a04e2c67e73ca8f7f"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>inO_v</b> (size_t v)</td></tr>
-<tr class="separator:a4c92225242eb369a04e2c67e73ca8f7f"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a786911bf7b4b7ed46296cb3febf82343" id="r_a786911bf7b4b7ed46296cb3febf82343"><td class="memItemLeft" align="right" valign="top"><a id="a786911bf7b4b7ed46296cb3febf82343" name="a786911bf7b4b7ed46296cb3febf82343"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>on_front</b> (size_t v)</td></tr>
-<tr class="separator:a786911bf7b4b7ed46296cb3febf82343"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aca357b05749466856e3fe1c995f54e7f" id="r_aca357b05749466856e3fe1c995f54e7f"><td class="memItemLeft" align="right" valign="top"><a id="aca357b05749466856e3fe1c995f54e7f" name="aca357b05749466856e3fe1c995f54e7f"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>front_face</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="memdesc:aca357b05749466856e3fe1c995f54e7f"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether f is a face of exactly one tet of O. <br /></td></tr>
-<tr class="separator:aca357b05749466856e3fe1c995f54e7f"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aae245af4089992556afa7a01fd2716d4" id="r_aae245af4089992556afa7a01fd2716d4"><td class="memItemLeft" align="right" valign="top"><a id="aae245af4089992556afa7a01fd2716d4" name="aae245af4089992556afa7a01fd2716d4"></a>
-std::vector&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>front_faces_at</b> (size_t v)</td></tr>
-<tr class="separator:aae245af4089992556afa7a01fd2716d4"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a206a4080d1f8aa06d91e544475593322" id="r_a206a4080d1f8aa06d91e544475593322"><td class="memItemLeft" align="right" valign="top"><a id="a206a4080d1f8aa06d91e544475593322" name="a206a4080d1f8aa06d91e544475593322"></a>
-std::pair&lt; std::vector&lt; E2 &gt;, std::vector&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>front_simplices</b> (const std::vector&lt; size_t &gt; &amp;vs)</td></tr>
-<tr class="memdesc:a206a4080d1f8aa06d91e544475593322"><td class="mdescLeft">&#160;</td><td class="mdescRight">The front faces at the vertices vs (sorted) and their edges, sorted. <br /></td></tr>
-<tr class="separator:a206a4080d1f8aa06d91e544475593322"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a02f1dd89e780b3bff1961ac28ea8c18c" id="r_a02f1dd89e780b3bff1961ac28ea8c18c"><td class="memItemLeft" align="right" valign="top"><a id="a02f1dd89e780b3bff1961ac28ea8c18c" name="a02f1dd89e780b3bff1961ac28ea8c18c"></a>
 std::pair&lt; std::vector&lt; E2 &gt;, std::vector&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>front</b> ()</td></tr>
 <tr class="memdesc:a02f1dd89e780b3bff1961ac28ea8c18c"><td class="mdescLeft">&#160;</td><td class="mdescRight">Those of the whole front, with what the cut rules say of them read ahead. <br /></td></tr>
 <tr class="separator:a02f1dd89e780b3bff1961ac28ea8c18c"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a451deab3a1127f9ba2d56a24e4a7b1ee" id="r_a451deab3a1127f9ba2d56a24e4a7b1ee"><td class="memItemLeft" align="right" valign="top"><a id="a451deab3a1127f9ba2d56a24e4a7b1ee" name="a451deab3a1127f9ba2d56a24e4a7b1ee"></a>
-std::set&lt; E2 &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>folds_among</b> (const std::vector&lt; E2 &gt; &amp;es)</td></tr>
-<tr class="memdesc:a451deab3a1127f9ba2d56a24e4a7b1ee"><td class="mdescLeft">&#160;</td><td class="mdescRight">The fold edges among es, read as TopoOffsetTetMesh::count_folds() reads the whole front. <br /></td></tr>
-<tr class="separator:a451deab3a1127f9ba2d56a24e4a7b1ee"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a283350487185d9a24508898c3334cfc2" id="r_a283350487185d9a24508898c3334cfc2"><td class="memItemLeft" align="right" valign="top">std::set&lt; E2 &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a283350487185d9a24508898c3334cfc2">reachable_folds</a> (const std::vector&lt; E2 &gt; &amp;es)</td></tr>
 <tr class="separator:a283350487185d9a24508898c3334cfc2"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af57d4c04a488010d50a96e708c65244d" id="r_af57d4c04a488010d50a96e708c65244d"><td class="memItemLeft" align="right" valign="top"><a id="af57d4c04a488010d50a96e708c65244d" name="af57d4c04a488010d50a96e708c65244d"></a>
 <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_fold_counts.html">FoldCounts</a>&#160;</td><td class="memItemRight" valign="bottom"><b>folds_left</b> ()</td></tr>
 <tr class="memdesc:af57d4c04a488010d50a96e708c65244d"><td class="mdescLeft">&#160;</td><td class="mdescRight">The folds of the whole front; right after <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a59e13a33627eb331e5db5f5ab4280f71">places_off()</a>, as it reads the kinds of the gaps. <br /></td></tr>
 <tr class="separator:af57d4c04a488010d50a96e708c65244d"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a74aede8ce2c443fc954f8f84c03559a9" id="r_a74aede8ce2c443fc954f8f84c03559a9"><td class="memItemLeft" align="right" valign="top"><a id="a74aede8ce2c443fc954f8f84c03559a9" name="a74aede8ce2c443fc954f8f84c03559a9"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>allowed</b> (int feature)</td></tr>
-<tr class="memdesc:a74aede8ce2c443fc954f8f84c03559a9"><td class="mdescLeft">&#160;</td><td class="mdescRight">The permission of a simplex: that of its tracked feature. <br /></td></tr>
-<tr class="separator:a74aede8ce2c443fc954f8f84c03559a9"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:afcd904315a43222caa3854ee97dba9ac" id="r_afcd904315a43222caa3854ee97dba9ac"><td class="memItemLeft" align="right" valign="top"><a id="afcd904315a43222caa3854ee97dba9ac" name="afcd904315a43222caa3854ee97dba9ac"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>allowed_t</b> (size_t t)</td></tr>
-<tr class="separator:afcd904315a43222caa3854ee97dba9ac"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab06b7f5c6f6569d63da4dd9820fa3a41" id="r_ab06b7f5c6f6569d63da4dd9820fa3a41"><td class="memItemLeft" align="right" valign="top"><a id="ab06b7f5c6f6569d63da4dd9820fa3a41" name="ab06b7f5c6f6569d63da4dd9820fa3a41"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>allowed_f</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:ab06b7f5c6f6569d63da4dd9820fa3a41"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a9cdb3379f5656bf99c558c2999d55f91" id="r_a9cdb3379f5656bf99c558c2999d55f91"><td class="memItemLeft" align="right" valign="top"><a id="a9cdb3379f5656bf99c558c2999d55f91" name="a9cdb3379f5656bf99c558c2999d55f91"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>allowed_e</b> (const E2 &amp;e)</td></tr>
-<tr class="separator:a9cdb3379f5656bf99c558c2999d55f91"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a32ae7094d32084f79acc40dade0591c9" id="r_a32ae7094d32084f79acc40dade0591c9"><td class="memItemLeft" align="right" valign="top"><a id="a32ae7094d32084f79acc40dade0591c9" name="a32ae7094d32084f79acc40dade0591c9"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>allowed_v</b> (size_t v)</td></tr>
-<tr class="separator:a32ae7094d32084f79acc40dade0591c9"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ae356facf6b53fc3e14c96123053b10d3" id="r_ae356facf6b53fc3e14c96123053b10d3"><td class="memItemLeft" align="right" valign="top"><a id="ae356facf6b53fc3e14c96123053b10d3" name="ae356facf6b53fc3e14c96123053b10d3"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>has_forbidden_face</b> (size_t t)</td></tr>
-<tr class="separator:ae356facf6b53fc3e14c96123053b10d3"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a7923e80f589a61f5e89ebdd72f731670" id="r_a7923e80f589a61f5e89ebdd72f731670"><td class="memItemLeft" align="right" valign="top"><a id="a7923e80f589a61f5e89ebdd72f731670" name="a7923e80f589a61f5e89ebdd72f731670"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>in_lower_input_f</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="memdesc:a7923e80f589a61f5e89ebdd72f731670"><td class="mdescLeft">&#160;</td><td class="mdescRight">I_{&lt;k}: whether the simplex is an edge or a triangle of I in no tet of I, or a face of one. <br /></td></tr>
-<tr class="separator:a7923e80f589a61f5e89ebdd72f731670"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:add673cd0ae4785d96e00558690dc4d86" id="r_add673cd0ae4785d96e00558690dc4d86"><td class="memItemLeft" align="right" valign="top"><a id="add673cd0ae4785d96e00558690dc4d86" name="add673cd0ae4785d96e00558690dc4d86"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>in_lower_input_e</b> (const E2 &amp;e)</td></tr>
-<tr class="separator:add673cd0ae4785d96e00558690dc4d86"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a53010f304cab935b4a86722dde02217c" id="r_a53010f304cab935b4a86722dde02217c"><td class="memItemLeft" align="right" valign="top"><a id="a53010f304cab935b4a86722dde02217c" name="a53010f304cab935b4a86722dde02217c"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>in_lower_input_v</b> (size_t v)</td></tr>
-<tr class="separator:a53010f304cab935b4a86722dde02217c"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a6bdd0880ac0ff8955c107ba590d0accc" id="r_a6bdd0880ac0ff8955c107ba590d0accc"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a6bdd0880ac0ff8955c107ba590d0accc">links_ok</a> (const std::vector&lt; size_t &gt; &amp;T)</td></tr>
-<tr class="separator:a6bdd0880ac0ff8955c107ba590d0accc"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1cb0a285329b6873e7bcfe3d02ed1ce7" id="r_a1cb0a285329b6873e7bcfe3d02ed1ce7"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a1cb0a285329b6873e7bcfe3d02ed1ce7">acyclic</a> (const std::map&lt; size_t, size_t &gt; &amp;nv, const std::map&lt; E2, size_t &gt; &amp;ne, const std::map&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a>, size_t &gt; &amp;nf, const std::vector&lt; size_t &gt; &amp;tets)</td></tr>
-<tr class="separator:a1cb0a285329b6873e7bcfe3d02ed1ce7"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a25c564c52b6d87fdb54e5d88f6c814d9" id="r_a25c564c52b6d87fdb54e5d88f6c814d9"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a25c564c52b6d87fdb54e5d88f6c814d9">meeting_set_ok</a> (const std::vector&lt; size_t &gt; &amp;T)</td></tr>
-<tr class="separator:a25c564c52b6d87fdb54e5d88f6c814d9"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1bd7d4b79144e55be4f55cb320450819" id="r_a1bd7d4b79144e55be4f55cb320450819"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a1bd7d4b79144e55be4f55cb320450819">relabel</a> (const std::vector&lt; size_t &gt; &amp;T, bool claim)</td></tr>
-<tr class="separator:a1bd7d4b79144e55be4f55cb320450819"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a6c5c4e2a6c03f0cef7c4a261174c927e" id="r_a6c5c4e2a6c03f0cef7c4a261174c927e"><td class="memItemLeft" align="right" valign="top"><a id="a6c5c4e2a6c03f0cef7c4a261174c927e" name="a6c5c4e2a6c03f0cef7c4a261174c927e"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>split_edge</b> (const E2 &amp;e, const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &amp;t)</td></tr>
-<tr class="memdesc:a6c5c4e2a6c03f0cef7c4a261174c927e"><td class="mdescLeft">&#160;</td><td class="mdescRight">Splits edge e at e[0] + t (e[1] - e[0]), rounded unless that inverts a tet; the new vertex. <br /></td></tr>
-<tr class="separator:a6c5c4e2a6c03f0cef7c4a261174c927e"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a7c4ade2ba1c3f4844e21dfa5f8a983af" id="r_a7c4ade2ba1c3f4844e21dfa5f8a983af"><td class="memItemLeft" align="right" valign="top"><a id="a7c4ade2ba1c3f4844e21dfa5f8a983af" name="a7c4ade2ba1c3f4844e21dfa5f8a983af"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>split_face</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f, const Vector3r &amp;x)</td></tr>
-<tr class="memdesc:a7c4ade2ba1c3f4844e21dfa5f8a983af"><td class="mdescLeft">&#160;</td><td class="mdescRight">Splits face f at the point x, rounded unless that inverts a tet; the new vertex. <br /></td></tr>
-<tr class="separator:a7c4ade2ba1c3f4844e21dfa5f8a983af"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a6a42fd23d611aa0d5b67c30cc27e4218" id="r_a6a42fd23d611aa0d5b67c30cc27e4218"><td class="memItemLeft" align="right" valign="top"><a id="a6a42fd23d611aa0d5b67c30cc27e4218" name="a6a42fd23d611aa0d5b67c30cc27e4218"></a>
-<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_edge_memo.html">EdgeMemo</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>cuts_of</b> (const E2 &amp;e)</td></tr>
-<tr class="memdesc:a6a42fd23d611aa0d5b67c30cc27e4218"><td class="mdescLeft">&#160;</td><td class="mdescRight">The kept answers of the cut rules at an edge or a triangle. <br /></td></tr>
-<tr class="separator:a6a42fd23d611aa0d5b67c30cc27e4218"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ae7591058ce192a55676d6e61cccf61a6" id="r_ae7591058ce192a55676d6e61cccf61a6"><td class="memItemLeft" align="right" valign="top"><a id="ae7591058ce192a55676d6e61cccf61a6" name="ae7591058ce192a55676d6e61cccf61a6"></a>
-TriangleCuts &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>cuts_of</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:ae7591058ce192a55676d6e61cccf61a6"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aded471e1454b17f9460781589ef5850d" id="r_aded471e1454b17f9460781589ef5850d"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aded471e1454b17f9460781589ef5850d">read_ahead</a> (std::vector&lt; E2 &gt; es, std::vector&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &gt; fs, bool dip)</td></tr>
-<tr class="separator:aded471e1454b17f9460781589ef5850d"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:acb8a3ed747cb1814c80171e814b947b2" id="r_acb8a3ed747cb1814c80171e814b947b2"><td class="memItemLeft" align="right" valign="top"><a id="acb8a3ed747cb1814c80171e814b947b2" name="acb8a3ed747cb1814c80171e814b947b2"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>read_ahead</b> (const std::vector&lt; size_t &gt; &amp;ts)</td></tr>
-<tr class="separator:acb8a3ed747cb1814c80171e814b947b2"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a29c0c53d9059f2dfa79165db03dcbfde" id="r_a29c0c53d9059f2dfa79165db03dcbfde"><td class="memItemLeft" align="right" valign="top"><a id="a29c0c53d9059f2dfa79165db03dcbfde" name="a29c0c53d9059f2dfa79165db03dcbfde"></a>
-const OptionalCut &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>rise_or_dip</b> (const E2 &amp;e, bool rise)</td></tr>
-<tr class="separator:a29c0c53d9059f2dfa79165db03dcbfde"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a24934d8e7fb22f0b80e9a39a11d33595" id="r_a24934d8e7fb22f0b80e9a39a11d33595"><td class="memItemLeft" align="right" valign="top"><a id="a24934d8e7fb22f0b80e9a39a11d33595" name="a24934d8e7fb22f0b80e9a39a11d33595"></a>
-const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a00b2f0162c21473f924c292ae8ff014a">OptionalPoint</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>rise_or_dip</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f, bool rise)</td></tr>
-<tr class="separator:a24934d8e7fb22f0b80e9a39a11d33595"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:adf445c8f6e2c1fee1cd494208ed0a9e4" id="r_adf445c8f6e2c1fee1cd494208ed0a9e4"><td class="memItemLeft" align="right" valign="top"><a id="adf445c8f6e2c1fee1cd494208ed0a9e4" name="adf445c8f6e2c1fee1cd494208ed0a9e4"></a>
-const OptionalCut &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>root_cut_at_contact</b> (const E2 &amp;e)</td></tr>
-<tr class="memdesc:adf445c8f6e2c1fee1cd494208ed0a9e4"><td class="mdescLeft">&#160;</td><td class="mdescRight">The root cut of an edge from a vertex of I on the forbidden set to a beyond vertex. <br /></td></tr>
-<tr class="separator:adf445c8f6e2c1fee1cd494208ed0a9e4"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a5261fcf926a1eb188ff1bc45213cea17" id="r_a5261fcf926a1eb188ff1bc45213cea17"><td class="memItemLeft" align="right" valign="top"><a id="a5261fcf926a1eb188ff1bc45213cea17" name="a5261fcf926a1eb188ff1bc45213cea17"></a>
-CutRule&#160;</td><td class="memItemRight" valign="bottom"><b>edge_rule</b> (const E2 &amp;e, bool dip=true)</td></tr>
-<tr class="memdesc:a5261fcf926a1eb188ff1bc45213cea17"><td class="mdescLeft">&#160;</td><td class="mdescRight">The rule that applies to edge e; the dip rule only if <code>dip</code>. <br /></td></tr>
-<tr class="separator:a5261fcf926a1eb188ff1bc45213cea17"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:afb1347ffd5be42e3ee0ea3c7e7a9a438" id="r_afb1347ffd5be42e3ee0ea3c7e7a9a438"><td class="memItemLeft" align="right" valign="top"><a id="afb1347ffd5be42e3ee0ea3c7e7a9a438" name="afb1347ffd5be42e3ee0ea3c7e7a9a438"></a>
-const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a00b2f0162c21473f924c292ae8ff014a">OptionalPoint</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>triangle_cut</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="memdesc:afb1347ffd5be42e3ee0ea3c7e7a9a438"><td class="mdescLeft">&#160;</td><td class="mdescRight">The rise's point of triangle f if there is one, else the dip's. <br /></td></tr>
-<tr class="separator:afb1347ffd5be42e3ee0ea3c7e7a9a438"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ac05cd50a06f596d1a86e7bf2a5466e3b" id="r_ac05cd50a06f596d1a86e7bf2a5466e3b"><td class="memItemLeft" align="right" valign="top"><a id="ac05cd50a06f596d1a86e7bf2a5466e3b" name="ac05cd50a06f596d1a86e7bf2a5466e3b"></a>
-std::pair&lt; double, double &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>farthest_point</b> (const E2 &amp;e)</td></tr>
-<tr class="memdesc:ac05cd50a06f596d1a86e7bf2a5466e3b"><td class="mdescLeft">&#160;</td><td class="mdescRight">The largest f - delta on edge e, up to farthest_point_accuracy, and where. <br /></td></tr>
-<tr class="separator:ac05cd50a06f596d1a86e7bf2a5466e3b"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a69a3713b883dcb65e2f6d25565e7f0bb" id="r_a69a3713b883dcb65e2f6d25565e7f0bb"><td class="memItemLeft" align="right" valign="top"><a id="a69a3713b883dcb65e2f6d25565e7f0bb" name="a69a3713b883dcb65e2f6d25565e7f0bb"></a>
-std::pair&lt; double, double &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>find_farthest_point</b> (const E2 &amp;e)</td></tr>
-<tr class="separator:a69a3713b883dcb65e2f6d25565e7f0bb"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8ecf29c2d3d61dbcc305c03b159ae76e" id="r_a8ecf29c2d3d61dbcc305c03b159ae76e"><td class="memItemLeft" align="right" valign="top"><a id="a8ecf29c2d3d61dbcc305c03b159ae76e" name="a8ecf29c2d3d61dbcc305c03b159ae76e"></a>
-<a class="el" href="classwmtk_1_1_rational.html">Rational</a>&#160;</td><td class="memItemRight" valign="bottom"><b>cut_at</b> (const E2 &amp;e)</td></tr>
-<tr class="memdesc:a8ecf29c2d3d61dbcc305c03b159ae76e"><td class="mdescLeft">&#160;</td><td class="mdescRight">Where cut_edge() cuts edge e, to which a rule applies. <br /></td></tr>
-<tr class="separator:a8ecf29c2d3d61dbcc305c03b159ae76e"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:abc320d32866e95c9faf4dab871874ddd" id="r_abc320d32866e95c9faf4dab871874ddd"><td class="memItemLeft" align="right" valign="top"><a id="abc320d32866e95c9faf4dab871874ddd" name="abc320d32866e95c9faf4dab871874ddd"></a>
-<a class="el" href="classwmtk_1_1_rational.html">Rational</a>&#160;</td><td class="memItemRight" valign="bottom"><b>find_cut_at</b> (const E2 &amp;e)</td></tr>
-<tr class="separator:abc320d32866e95c9faf4dab871874ddd"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a83502e498b1392c69d159ca097afcf31" id="r_a83502e498b1392c69d159ca097afcf31"><td class="memItemLeft" align="right" valign="top"><a id="a83502e498b1392c69d159ca097afcf31" name="a83502e498b1392c69d159ca097afcf31"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>cut_edge</b> (const E2 &amp;e)</td></tr>
-<tr class="separator:a83502e498b1392c69d159ca097afcf31"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ade6439dc505898f10f5ed53c32f90300" id="r_ade6439dc505898f10f5ed53c32f90300"><td class="memItemLeft" align="right" valign="top"><a id="ade6439dc505898f10f5ed53c32f90300" name="ade6439dc505898f10f5ed53c32f90300"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>cut_triangle</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:ade6439dc505898f10f5ed53c32f90300"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a4e11020d6346618a8b130ef6673d74bd" id="r_a4e11020d6346618a8b130ef6673d74bd"><td class="memItemLeft" align="right" valign="top"><a id="a4e11020d6346618a8b130ef6673d74bd" name="a4e11020d6346618a8b130ef6673d74bd"></a>
-std::optional&lt; <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>cut_beyond</b> (const E2 &amp;e, const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &amp;tol)</td></tr>
-<tr class="memdesc:a4e11020d6346618a8b130ef6673d74bd"><td class="mdescLeft">&#160;</td><td class="mdescRight">The farthest point of edge e from I, as a fraction, if f &gt; delta + tol at a point of it. <br /></td></tr>
-<tr class="separator:a4e11020d6346618a8b130ef6673d74bd"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a6350ba461bdd36a89d076548940ffe2b" id="r_a6350ba461bdd36a89d076548940ffe2b"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::pair&lt; E2, <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a6350ba461bdd36a89d076548940ffe2b">give_up_cuts</a> (const std::vector&lt; size_t &gt; &amp;vs)</td></tr>
-<tr class="separator:a6350ba461bdd36a89d076548940ffe2b"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:accc5b32b68bdd9028b3abdd3d1dbabaf" id="r_accc5b32b68bdd9028b3abdd3d1dbabaf"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#accc5b32b68bdd9028b3abdd3d1dbabaf">near_cut</a> (const E2 &amp;e, const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &amp;t)</td></tr>
-<tr class="separator:accc5b32b68bdd9028b3abdd3d1dbabaf"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a7ff6c00e63e428a6cac5436f914127b9" id="r_a7ff6c00e63e428a6cac5436f914127b9"><td class="memItemLeft" align="right" valign="top"><a id="a7ff6c00e63e428a6cac5436f914127b9" name="a7ff6c00e63e428a6cac5436f914127b9"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>near_cut</b> (const E2 &amp;e)</td></tr>
-<tr class="separator:a7ff6c00e63e428a6cac5436f914127b9"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1d7c7f21a748ca4dfc98a5071c383d5d" id="r_a1d7c7f21a748ca4dfc98a5071c383d5d"><td class="memItemLeft" align="right" valign="top"><a id="a1d7c7f21a748ca4dfc98a5071c383d5d" name="a1d7c7f21a748ca4dfc98a5071c383d5d"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>near_cut</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:a1d7c7f21a748ca4dfc98a5071c383d5d"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a460f462fd1f0367ea0a3defc8fab5447" id="r_a460f462fd1f0367ea0a3defc8fab5447"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a460f462fd1f0367ea0a3defc8fab5447">cut_star</a> (size_t s)</td></tr>
-<tr class="separator:a460f462fd1f0367ea0a3defc8fab5447"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab6804b738d282d780cc2cab57d73aff1" id="r_ab6804b738d282d780cc2cab57d73aff1"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#ab6804b738d282d780cc2cab57d73aff1">start_cut</a> ()</td></tr>
-<tr class="separator:ab6804b738d282d780cc2cab57d73aff1"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a156b167d7babe9de2cfe11e4947f7b9c" id="r_a156b167d7babe9de2cfe11e4947f7b9c"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a156b167d7babe9de2cfe11e4947f7b9c">start_cut_beside_forbidden</a> ()</td></tr>
-<tr class="separator:a156b167d7babe9de2cfe11e4947f7b9c"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ad317902fc6be90a6b34a245765519c56" id="r_ad317902fc6be90a6b34a245765519c56"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#ad317902fc6be90a6b34a245765519c56">cut_level_set_crossings</a> ()</td></tr>
-<tr class="separator:ad317902fc6be90a6b34a245765519c56"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a0faeaba2cb599ea1dc8f1c0a94c1c07e" id="r_a0faeaba2cb599ea1dc8f1c0a94c1c07e"><td class="memItemLeft" align="right" valign="top"><a id="a0faeaba2cb599ea1dc8f1c0a94c1c07e" name="a0faeaba2cb599ea1dc8f1c0a94c1c07e"></a>
-std::optional&lt; <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>start_cut_at</b> (const E2 &amp;e)</td></tr>
-<tr class="memdesc:a0faeaba2cb599ea1dc8f1c0a94c1c07e"><td class="mdescLeft">&#160;</td><td class="mdescRight">Where the first two cut edge e, if they do. <br /></td></tr>
-<tr class="separator:a0faeaba2cb599ea1dc8f1c0a94c1c07e"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a141fa1913481f870ef8a7cecaf8ccd15" id="r_a141fa1913481f870ef8a7cecaf8ccd15"><td class="memItemLeft" align="right" valign="top"><a id="a141fa1913481f870ef8a7cecaf8ccd15" name="a141fa1913481f870ef8a7cecaf8ccd15"></a>
-std::optional&lt; <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>forbidden_start_cut_at</b> (const E2 &amp;e)</td></tr>
-<tr class="separator:a141fa1913481f870ef8a7cecaf8ccd15"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a46e3015294cf650ef316176e6d638487" id="r_a46e3015294cf650ef316176e6d638487"><td class="memItemLeft" align="right" valign="top"><a id="a46e3015294cf650ef316176e6d638487" name="a46e3015294cf650ef316176e6d638487"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>start_cuts</b> (std::vector&lt; E2 &gt; es, std::optional&lt; <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &gt;(Growth3d::*at)(const E2 &amp;))</td></tr>
-<tr class="memdesc:a46e3015294cf650ef316176e6d638487"><td class="mdescLeft">&#160;</td><td class="mdescRight">Cuts the edges es where <code>at</code> says, which it asks on the mesh's threads. <br /></td></tr>
-<tr class="separator:a46e3015294cf650ef316176e6d638487"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aaecafa81019ed72be1be2b30bd63b376" id="r_aaecafa81019ed72be1be2b30bd63b376"><td class="memItemLeft" align="right" valign="top"><a id="aaecafa81019ed72be1be2b30bd63b376" name="aaecafa81019ed72be1be2b30bd63b376"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>touched_v</b> (size_t s, size_t v)</td></tr>
-<tr class="memdesc:aaecafa81019ed72be1be2b30bd63b376"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the simplex is in O and s does not reach it, where O may not touch itself. <br /></td></tr>
-<tr class="separator:aaecafa81019ed72be1be2b30bd63b376"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a36227a5924365d9c7ff8fc1bf33d0df7" id="r_a36227a5924365d9c7ff8fc1bf33d0df7"><td class="memItemLeft" align="right" valign="top"><a id="a36227a5924365d9c7ff8fc1bf33d0df7" name="a36227a5924365d9c7ff8fc1bf33d0df7"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>touched_e</b> (size_t s, const E2 &amp;e)</td></tr>
-<tr class="separator:a36227a5924365d9c7ff8fc1bf33d0df7"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8b18672f047a10b228c57d469c0a763a" id="r_a8b18672f047a10b228c57d469c0a763a"><td class="memItemLeft" align="right" valign="top"><a id="a8b18672f047a10b228c57d469c0a763a" name="a8b18672f047a10b228c57d469c0a763a"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>touched_f</b> (size_t t, const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:a8b18672f047a10b228c57d469c0a763a"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aae5843701747e0aebf5da15c10c00002" id="r_aae5843701747e0aebf5da15c10c00002"><td class="memItemLeft" align="right" valign="top"><a id="aae5843701747e0aebf5da15c10c00002" name="aae5843701747e0aebf5da15c10c00002"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>touched</b> (size_t s, size_t t)</td></tr>
-<tr class="memdesc:aae5843701747e0aebf5da15c10c00002"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether that holds for a face of tet t at s. <br /></td></tr>
-<tr class="separator:aae5843701747e0aebf5da15c10c00002"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a5cc9632900a0177f57c55091e838a036" id="r_a5cc9632900a0177f57c55091e838a036"><td class="memItemLeft" align="right" valign="top"><a id="a5cc9632900a0177f57c55091e838a036" name="a5cc9632900a0177f57c55091e838a036"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>claimable</b> (size_t s, size_t t)</td></tr>
-<tr class="memdesc:a5cc9632900a0177f57c55091e838a036"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether tet t at s is allowed with all its faces. <br /></td></tr>
-<tr class="separator:a5cc9632900a0177f57c55091e838a036"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a20d1690a764bdc285b0ffe36f7abd539" id="r_a20d1690a764bdc285b0ffe36f7abd539"><td class="memTemplParams" colspan="2"><a id="a20d1690a764bdc285b0ffe36f7abd539" name="a20d1690a764bdc285b0ffe36f7abd539"></a>
-template&lt;size_t N&gt; </td></tr>
-<tr class="memitem:a20d1690a764bdc285b0ffe36f7abd539"><td class="memTemplItemLeft" align="right" valign="top">bool&#160;</td><td class="memTemplItemRight" valign="bottom"><b>on_allowed_tet</b> (const std::array&lt; size_t, N &gt; &amp;x)</td></tr>
-<tr class="memdesc:a20d1690a764bdc285b0ffe36f7abd539"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether the simplex with the vertices x is on a tet that O may claim. <br /></td></tr>
-<tr class="separator:a20d1690a764bdc285b0ffe36f7abd539"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a2c0b2c19efbfefd91b67e5d224bd9260" id="r_a2c0b2c19efbfefd91b67e5d224bd9260"><td class="memTemplParams" colspan="2">template&lt;size_t N&gt; </td></tr>
-<tr class="memitem:a2c0b2c19efbfefd91b67e5d224bd9260"><td class="memTemplItemLeft" align="right" valign="top">bool&#160;</td><td class="memTemplItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a2c0b2c19efbfefd91b67e5d224bd9260">permission_counts</a> (const std::array&lt; size_t, N &gt; &amp;x)</td></tr>
-<tr class="separator:a2c0b2c19efbfefd91b67e5d224bd9260"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a63984c2fc23837018d80058d6a92dfb1" id="r_a63984c2fc23837018d80058d6a92dfb1"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a63984c2fc23837018d80058d6a92dfb1">forbidden_v</a> (size_t s, size_t v)</td></tr>
-<tr class="separator:a63984c2fc23837018d80058d6a92dfb1"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a63ae57838b246d6b7156dda7322a7edf" id="r_a63ae57838b246d6b7156dda7322a7edf"><td class="memItemLeft" align="right" valign="top"><a id="a63ae57838b246d6b7156dda7322a7edf" name="a63ae57838b246d6b7156dda7322a7edf"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>forbidden_e</b> (size_t s, const E2 &amp;e)</td></tr>
-<tr class="separator:a63ae57838b246d6b7156dda7322a7edf"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a860e7b67460de846b85eab49c9cc3fca" id="r_a860e7b67460de846b85eab49c9cc3fca"><td class="memItemLeft" align="right" valign="top"><a id="a860e7b67460de846b85eab49c9cc3fca" name="a860e7b67460de846b85eab49c9cc3fca"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>forbidden_f</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:a860e7b67460de846b85eab49c9cc3fca"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ae457ae6bc26ade72244e57cf96bcd114" id="r_ae457ae6bc26ade72244e57cf96bcd114"><td class="memItemLeft" align="right" valign="top"><a id="ae457ae6bc26ade72244e57cf96bcd114" name="ae457ae6bc26ade72244e57cf96bcd114"></a>
-bool&#160;</td><td class="memItemRight" valign="bottom"><b>large</b> (size_t t)</td></tr>
-<tr class="memdesc:ae457ae6bc26ade72244e57cf96bcd114"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether tet t is at least l large, by the diameter of its inscribed ball, exactly. <br /></td></tr>
-<tr class="separator:ae457ae6bc26ade72244e57cf96bcd114"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af072c08a3e53a1b079d4558219d495ea" id="r_af072c08a3e53a1b079d4558219d495ea"><td class="memItemLeft" align="right" valign="top"><a id="af072c08a3e53a1b079d4558219d495ea" name="af072c08a3e53a1b079d4558219d495ea"></a>
 <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_gap_cut.html">GapCut</a>&#160;</td><td class="memItemRight" valign="bottom"><b>gap_cut_due</b> (size_t s)</td></tr>
 <tr class="memdesc:af072c08a3e53a1b079d4558219d495ea"><td class="mdescLeft">&#160;</td><td class="mdescRight">The gap cut due at s: n = 0 if the pre-condition holds there. <br /></td></tr>
@@ -635,7 +301,7 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>positively_oriented</
 <tr class="separator:a3dbfbd023992794b55ad9b945ea23f5a"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac8617e68f1e0e08b82258ce63b44037f" id="r_ac8617e68f1e0e08b82258ce63b44037f"><td class="memItemLeft" align="right" valign="top"><a id="ac8617e68f1e0e08b82258ce63b44037f" name="ac8617e68f1e0e08b82258ce63b44037f"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>smooth</b> ()</td></tr>
-<tr class="memdesc:ac8617e68f1e0e08b82258ce63b44037f"><td class="mdescLeft">&#160;</td><td class="mdescRight">One smoothing pass, each vertex by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aa7ebeb2933df59f5f81f5d5f4ae9ebb8">move_allowed()</a>. <br /></td></tr>
+<tr class="memdesc:ac8617e68f1e0e08b82258ce63b44037f"><td class="mdescLeft">&#160;</td><td class="mdescRight">One smoothing pass, each vertex by move_allowed(). <br /></td></tr>
 <tr class="separator:ac8617e68f1e0e08b82258ce63b44037f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a7d3662ad5f49909e2f9e7e99e00e78de" id="r_a7d3662ad5f49909e2f9e7e99e00e78de"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a7d3662ad5f49909e2f9e7e99e00e78de">set_remeshing</a> (bool all)</td></tr>
 <tr class="separator:a7d3662ad5f49909e2f9e7e99e00e78de"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -647,76 +313,25 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>release_front</b> ()<
 <tr class="separator:a9d0cd95d3c62af549cccfa21f7534689"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ad232da657a82084b3c390d635d4d8c8b" id="r_ad232da657a82084b3c390d635d4d8c8b"><td class="memItemLeft" align="right" valign="top">void&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#ad232da657a82084b3c390d635d4d8c8b">place_split_vertices</a> (size_t first)</td></tr>
 <tr class="separator:ad232da657a82084b3c390d635d4d8c8b"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a051ebfb6fb1ddf11d5804837a3aea7e9" id="r_a051ebfb6fb1ddf11d5804837a3aea7e9"><td class="memItemLeft" align="right" valign="top">bool&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a051ebfb6fb1ddf11d5804837a3aea7e9">place_on_level_set</a> (size_t v)</td></tr>
-<tr class="separator:a051ebfb6fb1ddf11d5804837a3aea7e9"><td class="memSeparator" colspan="2">&#160;</td></tr>
-</table><table class="memberdecls">
-<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-static-methods" name="pri-static-methods"></a>
-Static Private Member Functions</h2></td></tr>
-<tr class="memitem:ae070fa1c1b0ff2d621a9ae26daf04e96" id="r_ae070fa1c1b0ff2d621a9ae26daf04e96"><td class="memItemLeft" align="right" valign="top"><a id="ae070fa1c1b0ff2d621a9ae26daf04e96" name="ae070fa1c1b0ff2d621a9ae26daf04e96"></a>
-static std::array&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a>, 4 &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>faces_of</b> (const T4 &amp;t)</td></tr>
-<tr class="separator:ae070fa1c1b0ff2d621a9ae26daf04e96"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:aa57488df7b6d5b6be615529cda9508c6" id="r_aa57488df7b6d5b6be615529cda9508c6"><td class="memItemLeft" align="right" valign="top"><a id="aa57488df7b6d5b6be615529cda9508c6" name="aa57488df7b6d5b6be615529cda9508c6"></a>
-static std::array&lt; E2, 6 &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>edges_of_tet</b> (const T4 &amp;t)</td></tr>
-<tr class="separator:aa57488df7b6d5b6be615529cda9508c6"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ac5d39aec8fce1f6c310b273cb1ec7a61" id="r_ac5d39aec8fce1f6c310b273cb1ec7a61"><td class="memItemLeft" align="right" valign="top"><a id="ac5d39aec8fce1f6c310b273cb1ec7a61" name="ac5d39aec8fce1f6c310b273cb1ec7a61"></a>
-static std::array&lt; E2, 3 &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>edges_of_face</b> (const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &amp;f)</td></tr>
-<tr class="separator:ac5d39aec8fce1f6c310b273cb1ec7a61"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab9d045d0037445f1b69c084b59ee16df" id="r_ab9d045d0037445f1b69c084b59ee16df"><td class="memItemLeft" align="right" valign="top"><a id="ab9d045d0037445f1b69c084b59ee16df" name="ab9d045d0037445f1b69c084b59ee16df"></a>
+<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_taken.html">Taken</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>taken</b> (size_t v)</td></tr>
+<tr class="memdesc:ab9d045d0037445f1b69c084b59ee16df"><td class="mdescLeft">&#160;</td><td class="mdescRight">m_taken[v], grown to the vertex capacity. <br /></td></tr>
+<tr class="separator:ab9d045d0037445f1b69c084b59ee16df"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pri-attribs" name="pri-attribs"></a>
 Private Attributes</h2></td></tr>
 <tr class="memitem:a117711ecdb21e793d1e16272c0697d7d" id="r_a117711ecdb21e793d1e16272c0697d7d"><td class="memItemLeft" align="right" valign="top"><a id="a117711ecdb21e793d1e16272c0697d7d" name="a117711ecdb21e793d1e16272c0697d7d"></a>
 <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html">TopoOffsetTetMesh</a> &amp;&#160;</td><td class="memItemRight" valign="bottom"><b>m_mesh</b></td></tr>
 <tr class="separator:a117711ecdb21e793d1e16272c0697d7d"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a61cc6d8961118fe408a316cbbaacc7b8" id="r_a61cc6d8961118fe408a316cbbaacc7b8"><td class="memItemLeft" align="right" valign="top"><a id="a61cc6d8961118fe408a316cbbaacc7b8" name="a61cc6d8961118fe408a316cbbaacc7b8"></a>
-const double&#160;</td><td class="memItemRight" valign="bottom"><b>m_delta</b></td></tr>
-<tr class="separator:a61cc6d8961118fe408a316cbbaacc7b8"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab976b074284bda24778b2d1b78af986b" id="r_ab976b074284bda24778b2d1b78af986b"><td class="memItemLeft" align="right" valign="top"><a id="ab976b074284bda24778b2d1b78af986b" name="ab976b074284bda24778b2d1b78af986b"></a>
-const double&#160;</td><td class="memItemRight" valign="bottom"><b>m_tau</b></td></tr>
-<tr class="separator:ab976b074284bda24778b2d1b78af986b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a0617ef7e729bc67e2b5877bf1b26a96b" id="r_a0617ef7e729bc67e2b5877bf1b26a96b"><td class="memItemLeft" align="right" valign="top"><a id="a0617ef7e729bc67e2b5877bf1b26a96b" name="a0617ef7e729bc67e2b5877bf1b26a96b"></a>
+<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_scaffold3d.html">GrowthScaffold3d</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_scaffold</b></td></tr>
+<tr class="separator:a0617ef7e729bc67e2b5877bf1b26a96b"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7dae5a6c57daf27e0f09a74831f722ec" id="r_a7dae5a6c57daf27e0f09a74831f722ec"><td class="memItemLeft" align="right" valign="top"><a id="a7dae5a6c57daf27e0f09a74831f722ec" name="a7dae5a6c57daf27e0f09a74831f722ec"></a>
+<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d.html">GrowthOperation3d</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_operation</b></td></tr>
+<tr class="separator:a7dae5a6c57daf27e0f09a74831f722ec"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac2223ff42520c73c8315ff07f8576caa" id="r_ac2223ff42520c73c8315ff07f8576caa"><td class="memItemLeft" align="right" valign="top"><a id="ac2223ff42520c73c8315ff07f8576caa" name="ac2223ff42520c73c8315ff07f8576caa"></a>
 const double&#160;</td><td class="memItemRight" valign="bottom"><b>m_l</b></td></tr>
 <tr class="separator:ac2223ff42520c73c8315ff07f8576caa"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1203e86d180dc70aa6971d07c7ae74fb" id="r_a1203e86d180dc70aa6971d07c7ae74fb"><td class="memItemLeft" align="right" valign="top"><a id="a1203e86d180dc70aa6971d07c7ae74fb" name="a1203e86d180dc70aa6971d07c7ae74fb"></a>
-const <a class="el" href="classwmtk_1_1_rational.html">Rational</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_l_exact</b></td></tr>
-<tr class="separator:a1203e86d180dc70aa6971d07c7ae74fb"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a5611d2cf0d2a94a8d72bcd974e05b545" id="r_a5611d2cf0d2a94a8d72bcd974e05b545"><td class="memItemLeft" align="right" valign="top"><a id="a5611d2cf0d2a94a8d72bcd974e05b545" name="a5611d2cf0d2a94a8d72bcd974e05b545"></a>
-const <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1grow__exact_1_1_cut_params.html">grow_exact::CutParams</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_cp</b></td></tr>
-<tr class="separator:a5611d2cf0d2a94a8d72bcd974e05b545"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:afa2c687069664a3db2e6db42d6ee728a" id="r_afa2c687069664a3db2e6db42d6ee728a"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::shared_ptr&lt; const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral.html">ExactBandIntegral</a> &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#afa2c687069664a3db2e6db42d6ee728a">m_exact_distances</a></td></tr>
-<tr class="separator:afa2c687069664a3db2e6db42d6ee728a"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a373cf5bfb43032d327653520da75f1c3" id="r_a373cf5bfb43032d327653520da75f1c3"><td class="memItemLeft" align="right" valign="top"><a id="a373cf5bfb43032d327653520da75f1c3" name="a373cf5bfb43032d327653520da75f1c3"></a>
-<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1grow__exact_1_1_input_complex.html">grow_exact::InputComplex</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_I0</b></td></tr>
-<tr class="memdesc:a373cf5bfb43032d327653520da75f1c3"><td class="mdescLeft">&#160;</td><td class="mdescRight">I at the start, with the forbidden set's level set once that is added: f, exact without one. <br /></td></tr>
-<tr class="separator:a373cf5bfb43032d327653520da75f1c3"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a980f3bf1998d31ffcfd43e5e5c1abfd5" id="r_a980f3bf1998d31ffcfd43e5e5c1abfd5"><td class="memItemLeft" align="right" valign="top">const std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a980f3bf1998d31ffcfd43e5e5c1abfd5">m_group</a></td></tr>
-<tr class="separator:a980f3bf1998d31ffcfd43e5e5c1abfd5"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab1a165187f500330bed5adb9ad5cdb00" id="r_ab1a165187f500330bed5adb9ad5cdb00"><td class="memItemLeft" align="right" valign="top"><a id="ab1a165187f500330bed5adb9ad5cdb00" name="ab1a165187f500330bed5adb9ad5cdb00"></a>
-std::deque&lt; <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_vertex_f.html">VertexF</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_f_memo</b></td></tr>
-<tr class="memdesc:ab1a165187f500330bed5adb9ad5cdb00"><td class="mdescLeft">&#160;</td><td class="mdescRight"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#af765688af705cae56827f132aec943fa">f_at()</a>'s answers, an exact distance each; a deque: growing it keeps references valid. <br /></td></tr>
-<tr class="separator:ab1a165187f500330bed5adb9ad5cdb00"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a7c6bfda41dc3792c08991ce88a3c37e1" id="r_a7c6bfda41dc3792c08991ce88a3c37e1"><td class="memItemLeft" align="right" valign="top"><a id="a7c6bfda41dc3792c08991ce88a3c37e1" name="a7c6bfda41dc3792c08991ce88a3c37e1"></a>
-std::unordered_map&lt; std::array&lt; double, 3 &gt;, <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_vertex_f.html">VertexF</a>, <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_position_hash.html">PositionHash</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_position_memo</b></td></tr>
-<tr class="memdesc:a7c6bfda41dc3792c08991ce88a3c37e1"><td class="mdescLeft">&#160;</td><td class="mdescRight">The same by position, for the positions stored as doubles. <br /></td></tr>
-<tr class="separator:a7c6bfda41dc3792c08991ce88a3c37e1"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a79b64be5bf06446551954b6e8377a8c0" id="r_a79b64be5bf06446551954b6e8377a8c0"><td class="memItemLeft" align="right" valign="top"><a id="a79b64be5bf06446551954b6e8377a8c0" name="a79b64be5bf06446551954b6e8377a8c0"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_f_ids</b> = 0</td></tr>
-<tr class="separator:a79b64be5bf06446551954b6e8377a8c0"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:add4c8f745446309ca7dfdc4b376c2db3" id="r_add4c8f745446309ca7dfdc4b376c2db3"><td class="memItemLeft" align="right" valign="top"><a id="add4c8f745446309ca7dfdc4b376c2db3" name="add4c8f745446309ca7dfdc4b376c2db3"></a>
-const bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_self_touch</b></td></tr>
-<tr class="separator:add4c8f745446309ca7dfdc4b376c2db3"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1f9527aeb07a881b4d92a31705c1e039" id="r_a1f9527aeb07a881b4d92a31705c1e039"><td class="memItemLeft" align="right" valign="top"><a id="a1f9527aeb07a881b4d92a31705c1e039" name="a1f9527aeb07a881b4d92a31705c1e039"></a>
-const std::set&lt; std::string &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_forbid_names</b></td></tr>
-<tr class="separator:a1f9527aeb07a881b4d92a31705c1e039"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a217b54f30e1b25b3a5e482870e81fa79" id="r_a217b54f30e1b25b3a5e482870e81fa79"><td class="memItemLeft" align="right" valign="top"><a id="a217b54f30e1b25b3a5e482870e81fa79" name="a217b54f30e1b25b3a5e482870e81fa79"></a>
-<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_tracked_features.html">TrackedFeatures</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_tfs</b></td></tr>
-<tr class="separator:a217b54f30e1b25b3a5e482870e81fa79"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a4454236a10b47d273d80dafe4121e940" id="r_a4454236a10b47d273d80dafe4121e940"><td class="memItemLeft" align="right" valign="top"><a id="a4454236a10b47d273d80dafe4121e940" name="a4454236a10b47d273d80dafe4121e940"></a>
-std::vector&lt; char &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_forbidden</b></td></tr>
-<tr class="separator:a4454236a10b47d273d80dafe4121e940"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:acd4b7867f698ff7673955b048f71588d" id="r_acd4b7867f698ff7673955b048f71588d"><td class="memItemLeft" align="right" valign="top"><a id="acd4b7867f698ff7673955b048f71588d" name="acd4b7867f698ff7673955b048f71588d"></a>
-std::unordered_map&lt; T4, bool, <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_simplex_hash.html">SimplexHash</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_forbidden_face_memo</b></td></tr>
-<tr class="memdesc:acd4b7867f698ff7673955b048f71588d"><td class="mdescLeft">&#160;</td><td class="mdescRight">has_forbidden_face()'s answers, by the tet's sorted vertices, as long as those of m_tfs. <br /></td></tr>
-<tr class="separator:acd4b7867f698ff7673955b048f71588d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a5ec4ba0648894f8504f7b9d9e2722d6b" id="r_a5ec4ba0648894f8504f7b9d9e2722d6b"><td class="memItemLeft" align="right" valign="top"><a id="a5ec4ba0648894f8504f7b9d9e2722d6b" name="a5ec4ba0648894f8504f7b9d9e2722d6b"></a>
 int&#160;</td><td class="memItemRight" valign="bottom"><b>m_round</b> = 0</td></tr>
 <tr class="separator:a5ec4ba0648894f8504f7b9d9e2722d6b"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -731,10 +346,10 @@ size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_oriented_from</b>
 <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_front_counts.html">FrontCounts</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_front</b></td></tr>
 <tr class="separator:a117878e19cb0bba9be8f72cbc12eec7e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a95e8f2b7b6791f16f1f870be506016fa" id="r_a95e8f2b7b6791f16f1f870be506016fa"><td class="memItemLeft" align="right" valign="top"><a id="a95e8f2b7b6791f16f1f870be506016fa" name="a95e8f2b7b6791f16f1f870be506016fa"></a>
-<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_stall.html">Stall</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_stall_remeshed</b></td></tr>
+<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_stall.html">Stall</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_stall_remeshed</b></td></tr>
 <tr class="separator:a95e8f2b7b6791f16f1f870be506016fa"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a66df0101680656b1c26109e1dd8b49c8" id="r_a66df0101680656b1c26109e1dd8b49c8"><td class="memItemLeft" align="right" valign="top"><a id="a66df0101680656b1c26109e1dd8b49c8" name="a66df0101680656b1c26109e1dd8b49c8"></a>
-<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_stall.html">Stall</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_stall_grown</b></td></tr>
+<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_stall.html">Stall</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_stall_grown</b></td></tr>
 <tr class="separator:a66df0101680656b1c26109e1dd8b49c8"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:aa22a4a604b93a455340d2b8f98ca5e14" id="r_aa22a4a604b93a455340d2b8f98ca5e14"><td class="memItemLeft" align="right" valign="top"><a id="aa22a4a604b93a455340d2b8f98ca5e14" name="aa22a4a604b93a455340d2b8f98ca5e14"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_remeshed_good</b> = false</td></tr>
@@ -759,8 +374,6 @@ std::string&#160;</td><td class="memItemRight" valign="bottom"><b>m_redo_why</b>
 <tr class="memitem:a936081cc58369c9a73de821a6c30dd81" id="r_a936081cc58369c9a73de821a6c30dd81"><td class="memItemLeft" align="right" valign="top"><a id="a936081cc58369c9a73de821a6c30dd81" name="a936081cc58369c9a73de821a6c30dd81"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>m_from_input</b> = false</td></tr>
 <tr class="separator:a936081cc58369c9a73de821a6c30dd81"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ad112a1ee562d15067b98d3dddd953431" id="r_ad112a1ee562d15067b98d3dddd953431"><td class="memItemLeft" align="right" valign="top">std::set&lt; std::vector&lt; size_t &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#ad112a1ee562d15067b98d3dddd953431">m_no_start_cut</a></td></tr>
-<tr class="separator:ad112a1ee562d15067b98d3dddd953431"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a329af12ddba7b173607a54f8b7216b82" id="r_a329af12ddba7b173607a54f8b7216b82"><td class="memItemLeft" align="right" valign="top"><a id="a329af12ddba7b173607a54f8b7216b82" name="a329af12ddba7b173607a54f8b7216b82"></a>
 Queue&#160;</td><td class="memItemRight" valign="bottom"><b>m_queue1</b></td></tr>
 <tr class="separator:a329af12ddba7b173607a54f8b7216b82"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -782,30 +395,12 @@ std::vector&lt; size_t &gt;&#160;</td><td class="memItemRight" valign="bottom"><
 <tr class="memitem:a5851d09018a0540237dfed5c89e19743" id="r_a5851d09018a0540237dfed5c89e19743"><td class="memItemLeft" align="right" valign="top"><a id="a5851d09018a0540237dfed5c89e19743" name="a5851d09018a0540237dfed5c89e19743"></a>
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_star_vcap</b> = 0</td></tr>
 <tr class="separator:a5851d09018a0540237dfed5c89e19743"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a1928eb922d7edab6e70cbb93c658a6d3" id="r_a1928eb922d7edab6e70cbb93c658a6d3"><td class="memItemLeft" align="right" valign="top">std::unordered_map&lt; E2, <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_edge_memo.html">EdgeMemo</a>, <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_simplex_hash.html">SimplexHash</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a1928eb922d7edab6e70cbb93c658a6d3">m_edge_cut_memo</a></td></tr>
-<tr class="separator:a1928eb922d7edab6e70cbb93c658a6d3"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab1ff7cf57a4db53ee88dcd2ff8cd41ae" id="r_ab1ff7cf57a4db53ee88dcd2ff8cd41ae"><td class="memItemLeft" align="right" valign="top"><a id="ab1ff7cf57a4db53ee88dcd2ff8cd41ae" name="ab1ff7cf57a4db53ee88dcd2ff8cd41ae"></a>
-std::unordered_map&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a>, TriangleCuts, <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_simplex_hash.html">SimplexHash</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_triangle_cut_memo</b></td></tr>
-<tr class="separator:ab1ff7cf57a4db53ee88dcd2ff8cd41ae"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a2e2c72a497993bc55d1942eb58ca40da" id="r_a2e2c72a497993bc55d1942eb58ca40da"><td class="memItemLeft" align="right" valign="top"><a id="a2e2c72a497993bc55d1942eb58ca40da" name="a2e2c72a497993bc55d1942eb58ca40da"></a>
-std::unordered_set&lt; T4, <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_simplex_hash.html">SimplexHash</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_not_cut_memo</b></td></tr>
-<tr class="memdesc:a2e2c72a497993bc55d1942eb58ca40da"><td class="mdescLeft">&#160;</td><td class="mdescRight">The tets, by the same ids, where <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a460f462fd1f0367ea0a3defc8fab5447">cut_star()</a> found nothing to cut. <br /></td></tr>
-<tr class="separator:a2e2c72a497993bc55d1942eb58ca40da"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a748e0cc0ca4215bf34e65e3982c11cae" id="r_a748e0cc0ca4215bf34e65e3982c11cae"><td class="memItemLeft" align="right" valign="top"><a id="a748e0cc0ca4215bf34e65e3982c11cae" name="a748e0cc0ca4215bf34e65e3982c11cae"></a>
-std::unordered_map&lt; T4, bool, <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_simplex_hash.html">SimplexHash</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_large_memo</b></td></tr>
-<tr class="memdesc:a748e0cc0ca4215bf34e65e3982c11cae"><td class="mdescLeft">&#160;</td><td class="mdescRight"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#ae457ae6bc26ade72244e57cf96bcd114" title="Whether tet t is at least l large, by the diameter of its inscribed ball, exactly.">large()</a>'s answers, by the same ids. <br /></td></tr>
-<tr class="separator:a748e0cc0ca4215bf34e65e3982c11cae"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a2c9043243dd01b710ddd49c774523239" id="r_a2c9043243dd01b710ddd49c774523239"><td class="memItemLeft" align="right" valign="top"><a id="a2c9043243dd01b710ddd49c774523239" name="a2c9043243dd01b710ddd49c774523239"></a>
 std::vector&lt; <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_taken.html">Taken</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_taken</b></td></tr>
 <tr class="separator:a2c9043243dd01b710ddd49c774523239"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a609cbeb0dcce4cf1b2f984236bc878ee" id="r_a609cbeb0dcce4cf1b2f984236bc878ee"><td class="memItemLeft" align="right" valign="top"><a id="a609cbeb0dcce4cf1b2f984236bc878ee" name="a609cbeb0dcce4cf1b2f984236bc878ee"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>m_changes</b> = 1</td></tr>
-<tr class="separator:a609cbeb0dcce4cf1b2f984236bc878ee"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a2ec0152a9b41661eb0edd19a50297f60" id="r_a2ec0152a9b41661eb0edd19a50297f60"><td class="memItemLeft" align="right" valign="top"><a id="a2ec0152a9b41661eb0edd19a50297f60" name="a2ec0152a9b41661eb0edd19a50297f60"></a>
 <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_trial.html">Trial</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_trial</b></td></tr>
 <tr class="separator:a2ec0152a9b41661eb0edd19a50297f60"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a3159d40194175cefb9774863230bb3e3" id="r_a3159d40194175cefb9774863230bb3e3"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_cut_points.html">CutPoints</a>&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a3159d40194175cefb9774863230bb3e3">m_cut_points</a> {m_l}</td></tr>
-<tr class="separator:a3159d40194175cefb9774863230bb3e3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:af602cba0ecba195bfb87b8317e52a24f" id="r_af602cba0ecba195bfb87b8317e52a24f"><td class="memItemLeft" align="right" valign="top"><a id="af602cba0ecba195bfb87b8317e52a24f" name="af602cba0ecba195bfb87b8317e52a24f"></a>
 <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_mesh_copy.html">MeshCopy</a>&#160;</td><td class="memItemRight" valign="bottom"><b>m_before</b></td></tr>
 <tr class="separator:af602cba0ecba195bfb87b8317e52a24f"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -833,140 +428,15 @@ std::map&lt; std::vector&lt; size_t &gt;, std::vector&lt; size_t &gt; &gt;&#160;
 </ol>
 <p>The offset growth operation at a front vertex s:</p><ul>
 <li>The pre-condition: no allowed simplex of St(s) on an allowed tet, smaller than l excepted, has a face forbidden relative to s, that is, no gap cut is due. Where one is, it splits the edges between s and that face, and s waits (queue 2).</li>
-<li>The cuts: a root cut where an edge crosses the level set, a rise cut where an edge or a triangle without a beyond vertex has a point farther than delta + max_tol. A dip cut (nearer than delta - max_tol) is made by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a6969ed96d074909b96ec1b1d76228703" title="Sweeps while they lower the number of front simplices past max_tol; some can be left.">max_tol_cuts()</a> only: beside an advancing front it folds it. Only the allowed tets at s ask for cuts: the claim reads no other tet, and a split changes only the tets at its edge or triangle. If s is beyond, also cut are the edges of the tets of O at s, and at the vertices of this operation's root cuts, that run beyond the level set from an inside vertex to one that is not beyond (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a6350ba461bdd36a89d076548940ffe2b">give_up_cuts()</a>): O could not give such a tet up.</li>
-<li>The claim: every allowed tet at s without a beyond vertex joins O. If s is beyond, O gives up the tets at s instead. Either is made in full, and only if O keeps its topology (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a1bd7d4b79144e55be4f55cb320450819">relabel()</a>).</li>
+<li>The cuts: a root cut where an edge crosses the level set, a rise cut where an edge or a triangle without a beyond vertex has a point farther than delta + max_tol. A dip cut (nearer than delta - max_tol) is made by <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a6969ed96d074909b96ec1b1d76228703" title="Sweeps while they lower the number of front simplices past max_tol; some can be left.">max_tol_cuts()</a> only: beside an advancing front it folds it. Only the allowed tets at s ask for cuts: the claim reads no other tet, and a split changes only the tets at its edge or triangle. If s is beyond, also cut are the edges of the tets of O at s, and at the vertices of this operation's root cuts, that run beyond the level set from an inside vertex to one that is not beyond (give_up_cuts()): O could not give such a tet up.</li>
+<li>The claim: every allowed tet at s without a beyond vertex joins O. If s is beyond, O gives up the tets at s instead. Either is made in full, and only if O keeps its topology (relabel()).</li>
 <li>The partial takes, when no vertex is left to take and no gap cut is due: at a front vertex that is still inside, the tets of a gap that O can fill (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aa6ea8f4481e05bdb2d2e4cda78296db6">gap_kind()</a>) are claimed one at a time, by any vertex of O at which the pre-condition holds, the nearest to I first (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a9b81cc31a7d01b4c75bfda7dfbf586bc">partial_takes()</a>).</li>
 </ul>
-<p>Forbidden relative to s are the tracked features the config names and, unless O may touch itself, the simplices of O that s does not reach. Left out of the tests are a front vertex that cannot reach the level set (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a869413ad9c3633e88138b58f6a056c60">unreachable()</a>) and a fold beside a forbidden gap (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a283350487185d9a24508898c3334cfc2">reachable_folds()</a>). With a forbidden set the front near it keeps the distance l from it (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a7e885cec206c67d459ff6134481428d1">add_forbidden_level_set()</a>), and its tolerance between vertices there is min(max_tol, max(tau,
+<p>Forbidden relative to s are the tracked features the config names and, unless O may touch itself, the simplices of O that s does not reach. Left out of the tests are a front vertex that cannot reach the level set (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a869413ad9c3633e88138b58f6a056c60">unreachable()</a>) and a fold beside a forbidden gap (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a283350487185d9a24508898c3334cfc2">reachable_folds()</a>). With a forbidden set the front near it keeps the distance l from it (add_forbidden_level_set()), and its tolerance between vertices there is min(max_tol, max(tau,
 l)), also where max_tol is switched off.</p>
 <p>Several entries of offsets grow at once, from the union of their inputs, with one distance and one forbidden set. A part of O takes the output tags of the entry whose input it holds (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#af6c2daa107e7619c7f91d1313e53e9f1">tag_output()</a>).</p>
 <p>Whether a cut rule applies, on which side of the level set a vertex lies and whether O keeps its topology is decided exactly. In doubles are: folds, the distances and lengths that <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a9b45bf3a6e899a0eef4bb3a9dd42d9be">trial_ok()</a> compares, where in an edge or a triangle a cut goes, and, with a forbidden set, f itself: its term for that set has square roots. </p>
-</div><h2 class="groupheader">Member Typedef Documentation</h2>
-<a id="a00b2f0162c21473f924c292ae8ff014a" name="a00b2f0162c21473f924c292ae8ff014a"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a00b2f0162c21473f924c292ae8ff014a">&#9670;&#160;</a></span>OptionalPoint</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">using <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a00b2f0162c21473f924c292ae8ff014a">wmtk::components::topological_offset::Growth3d::OptionalPoint</a> =  std::optional&lt;Vector3r&gt;</td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The points of the rise and of the dip of a triangle, none where the rule does not apply or applies to an edge of it; each read when first asked. </p>
-
-</div>
-</div>
-<h2 class="groupheader">Member Function Documentation</h2>
-<a id="a1cb0a285329b6873e7bcfe3d02ed1ce7" name="a1cb0a285329b6873e7bcfe3d02ed1ce7"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a1cb0a285329b6873e7bcfe3d02ed1ce7">&#9670;&#160;</a></span>acyclic()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::acyclic </td>
-          <td>(</td>
-          <td class="paramtype">const std::map&lt; size_t, size_t &gt; &amp;&#160;</td>
-          <td class="paramname"><em>nv</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">const std::map&lt; E2, size_t &gt; &amp;&#160;</td>
-          <td class="paramname"><em>ne</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">const std::map&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a>, size_t &gt; &amp;&#160;</td>
-          <td class="paramname"><em>nf</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
-          <td class="paramname"><em>tets</em>&#160;</td>
-        </tr>
-        <tr>
-          <td></td>
-          <td>)</td>
-          <td></td><td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Whether the numbered simplices and the tets have homology 0 over Z2, relative to their faces that are not numbered. </p>
-
-</div>
-</div>
-<a id="a7e885cec206c67d459ff6134481428d1" name="a7e885cec206c67d459ff6134481428d1"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a7e885cec206c67d459ff6134481428d1">&#9670;&#160;</a></span>add_forbidden_level_set()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">void wmtk::components::topological_offset::Growth3d::add_forbidden_level_set </td>
-          <td>(</td>
-          <td class="paramname"></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Adds the level set of the forbidden set W, at distance l from it, to f. W: the forbidden simplices of the allowed tets, the only place where O can meet it. </p>
-
-</div>
-</div>
-<a id="aad5eefb2228fe0451aa07f1f140ee307" name="aad5eefb2228fe0451aa07f1f140ee307"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#aad5eefb2228fe0451aa07f1f140ee307">&#9670;&#160;</a></span>add_input_envelope()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">void wmtk::components::topological_offset::Growth3d::add_input_envelope </td>
-          <td>(</td>
-          <td class="paramname"></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Gives the faces of I that no envelope of the engine keeps near I one more label, whose envelope is around them. </p>
-
-</div>
-</div>
+</div><h2 class="groupheader">Member Function Documentation</h2>
 <a id="aaacfac231ae41fa42eefab93a0427c3d" name="aaacfac231ae41fa42eefab93a0427c3d"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#aaacfac231ae41fa42eefab93a0427c3d">&#9670;&#160;</a></span>after_operation()</h2>
 
@@ -1020,113 +490,6 @@ l)), also where max_tol is switched off.</p>
 
 </div>
 </div>
-<a id="ad317902fc6be90a6b34a245765519c56" name="ad317902fc6be90a6b34a245765519c56"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#ad317902fc6be90a6b34a245765519c56">&#9670;&#160;</a></span>cut_level_set_crossings()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">void wmtk::components::topological_offset::Growth3d::cut_level_set_crossings </td>
-          <td>(</td>
-          <td class="paramname"></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>a triangle through which the level sets of I and of the forbidden set cross is split at the crossing, as the front ends there. </p>
-
-</div>
-</div>
-<a id="a460f462fd1f0367ea0a3defc8fab5447" name="a460f462fd1f0367ea0a3defc8fab5447"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a460f462fd1f0367ea0a3defc8fab5447">&#9670;&#160;</a></span>cut_star()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::cut_star </td>
-          <td>(</td>
-          <td class="paramtype">size_t&#160;</td>
-          <td class="paramname"><em>s</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Cuts the edges and triangles of the allowed tets at s by the root and rise rules and, if s is beyond, those of <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a6350ba461bdd36a89d076548940ffe2b">give_up_cuts()</a>, until none applies; whether it cut any. No rise or give-up cut is made nearer than l to an earlier one of the same pass from I or trial. </p>
-
-</div>
-</div>
-<a id="a5ee10e1d88353750845aa51f55ad304a" name="a5ee10e1d88353750845aa51f55ad304a"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a5ee10e1d88353750845aa51f55ad304a">&#9670;&#160;</a></span>dist()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">double wmtk::components::topological_offset::Growth3d::dist </td>
-          <td>(</td>
-          <td class="paramtype">size_t&#160;</td>
-          <td class="paramname"><em>v</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>f in doubles: for the log and the frames, the order of the cuts, the start cuts and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a9b45bf3a6e899a0eef4bb3a9dd42d9be">trial_ok()</a>. </p>
-
-</div>
-</div>
-<a id="adbfb667ff3227644889b85f12548bff2" name="adbfb667ff3227644889b85f12548bff2"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#adbfb667ff3227644889b85f12548bff2">&#9670;&#160;</a></span>distance_off_e()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">double wmtk::components::topological_offset::Growth3d::distance_off_e </td>
-          <td>(</td>
-          <td class="paramtype">const E2 &amp;&#160;</td>
-          <td class="paramname"><em>e</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The largest |f - delta| of a front simplex past max_tol, 0 if no rise or dip rule applies to it. In doubles: it orders the cuts, and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a9b45bf3a6e899a0eef4bb3a9dd42d9be">trial_ok()</a> compares it. </p>
-
-</div>
-</div>
 <a id="ababcdcbadb74cc6daa8b2a376fb456e0" name="ababcdcbadb74cc6daa8b2a376fb456e0"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ababcdcbadb74cc6daa8b2a376fb456e0">&#9670;&#160;</a></span>exit_test()</h2>
 
@@ -1150,43 +513,6 @@ l)), also where max_tol is switched off.</p>
 </table>
 </div><div class="memdoc">
 <p>Whether no tet is above stop_energy (asked with remeshing_during_optim only) and no gap cut is due at a vertex off the level set. Makes the stall test too, see <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aa0055e3b34b2b336e27e135ba2d40e55" title="The stall test after a remeshing with all passes.">stall_test_remeshed()</a>. </p>
-
-</div>
-</div>
-<a id="af765688af705cae56827f132aec943fa" name="af765688af705cae56827f132aec943fa"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#af765688af705cae56827f132aec943fa">&#9670;&#160;</a></span>f_at()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">const <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_vertex_f.html">Growth3d::VertexF</a> &amp; wmtk::components::topological_offset::Growth3d::f_at </td>
-          <td>(</td>
-          <td class="paramtype">size_t&#160;</td>
-          <td class="paramname"><em>v</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> *&#160;</td>
-          <td class="paramname"><em>f2</em> = <code>nullptr</code>&#160;</td>
-        </tr>
-        <tr>
-          <td></td>
-          <td>)</td>
-          <td></td><td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>f and the side of v. Two vertices at one position, stored as doubles, get the same id: the vertices of an undone pass or trial are made again at the same places by the next one. </p>
 
 </div>
 </div>
@@ -1214,69 +540,6 @@ l)), also where max_tol is switched off.</p>
 </table>
 </div><div class="memdoc">
 <p>Whether tet t, not in O, is forbidden or has a forbidden face; with a forbidden set, one with a beyond vertex only if it is forbidden itself. </p>
-
-</div>
-</div>
-<a id="a63984c2fc23837018d80058d6a92dfb1" name="a63984c2fc23837018d80058d6a92dfb1"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a63984c2fc23837018d80058d6a92dfb1">&#9670;&#160;</a></span>forbidden_v()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::forbidden_v </td>
-          <td>(</td>
-          <td class="paramtype">size_t&#160;</td>
-          <td class="paramname"><em>s</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">size_t&#160;</td>
-          <td class="paramname"><em>v</em>&#160;</td>
-        </tr>
-        <tr>
-          <td></td>
-          <td>)</td>
-          <td></td><td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Whether the simplex is forbidden relative to s: touched, or its feature is forbidden and its permission counts. </p>
-
-</div>
-</div>
-<a id="a8c45aad6a412e3b3f61f4874eaf0d015" name="a8c45aad6a412e3b3f61f4874eaf0d015"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a8c45aad6a412e3b3f61f4874eaf0d015">&#9670;&#160;</a></span>forget_gone()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">void wmtk::components::topological_offset::Growth3d::forget_gone </td>
-          <td>(</td>
-          <td class="paramname"></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Drops the kept answers about positions with no vertex left: the remeshing leaves most front vertices in place. Not while the next pass starts from I, as it makes the same ones again. </p>
 
 </div>
 </div>
@@ -1320,33 +583,6 @@ l)), also where max_tol is switched off.</p>
 </table>
 </div><div class="memdoc">
 <p>The gap of the open tet t0: the open tets joined to it through simplices not in O; with only_allowed the allowed ones only. gap: gets them if O can fill it. </p>
-
-</div>
-</div>
-<a id="a6350ba461bdd36a89d076548940ffe2b" name="a6350ba461bdd36a89d076548940ffe2b"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a6350ba461bdd36a89d076548940ffe2b">&#9670;&#160;</a></span>give_up_cuts()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">std::vector&lt; std::pair&lt; E2, <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &gt; &gt; wmtk::components::topological_offset::Growth3d::give_up_cuts </td>
-          <td>(</td>
-          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
-          <td class="paramname"><em>vs</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The edges of the tets of O at the vertices vs, those of I left out, that run beyond the level set by more than tau from an inside vertex to one that is not beyond, and where to cut them. </p>
 
 </div>
 </div>
@@ -1465,33 +701,6 @@ l)), also where max_tol is switched off.</p>
 
 </div>
 </div>
-<a id="a6bdd0880ac0ff8955c107ba590d0accc" name="a6bdd0880ac0ff8955c107ba590d0accc"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a6bdd0880ac0ff8955c107ba590d0accc">&#9670;&#160;</a></span>links_ok()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::links_ok </td>
-          <td>(</td>
-          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
-          <td class="paramname"><em>T</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The manifold rule at the vertices of the tets T: O's link there is a disk, a sphere or empty. Not asked in I_{&lt;k}, but at an edge off it between two of its vertices. </p>
-
-</div>
-</div>
 <a id="aae300a1f3f656dcaa62c3ba81033b28f" name="aae300a1f3f656dcaa62c3ba81033b28f"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#aae300a1f3f656dcaa62c3ba81033b28f">&#9670;&#160;</a></span>may_take()</h2>
 
@@ -1515,133 +724,7 @@ l)), also where max_tol is switched off.</p>
   </tr>
 </table>
 </div><div class="memdoc">
-<p>Whether growth takes the front vertex s: if it is off the level set or, but not in the pass from I, a front simplex at it is past max_tol; always if it is a contact (<a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_vertex_f.html" title="What is kept of a vertex, read at the position p.">VertexF</a>), never if it is a fixed input vertex. In a trial only one of the trial's own vertices or, with takes_all, one off the level set, which it adds to m_trial.taken. </p>
-
-</div>
-</div>
-<a id="a25c564c52b6d87fdb54e5d88f6c814d9" name="a25c564c52b6d87fdb54e5d88f6c814d9"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a25c564c52b6d87fdb54e5d88f6c814d9">&#9670;&#160;</a></span>meeting_set_ok()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::meeting_set_ok </td>
-          <td>(</td>
-          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
-          <td class="paramname"><em>T</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Whether the tets T, none of them in O, meet O in a contractible set; not asked if O may touch itself. </p>
-
-</div>
-</div>
-<a id="aa7ebeb2933df59f5f81f5d5f4ae9ebb8" name="aa7ebeb2933df59f5f81f5d5f4ae9ebb8"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#aa7ebeb2933df59f5f81f5d5f4ae9ebb8">&#9670;&#160;</a></span>move_allowed()</h2>
-
-<div class="memitem">
-<div class="memproto">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::move_allowed </td>
-          <td>(</td>
-          <td class="paramtype">size_t&#160;</td>
-          <td class="paramname"><em>v</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">const Vector3d &amp;&#160;</td>
-          <td class="paramname"><em>from</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">const Vector3d &amp;&#160;</td>
-          <td class="paramname"><em>to</em>&#160;</td>
-        </tr>
-        <tr>
-          <td></td>
-          <td>)</td>
-          <td></td><td></td>
-        </tr>
-      </table>
-</div><div class="memdoc">
-<p>Whether the remeshing's smoothing may move v so: a vertex of O to beyond the level set, or a front vertex off I to inside it, only if no farther from it than before. </p>
-
-</div>
-</div>
-<a id="accc5b32b68bdd9028b3abdd3d1dbabaf" name="accc5b32b68bdd9028b3abdd3d1dbabaf"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#accc5b32b68bdd9028b3abdd3d1dbabaf">&#9670;&#160;</a></span>near_cut()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::near_cut </td>
-          <td>(</td>
-          <td class="paramtype">const E2 &amp;&#160;</td>
-          <td class="paramname"><em>e</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">const <a class="el" href="classwmtk_1_1_rational.html">Rational</a> &amp;&#160;</td>
-          <td class="paramname"><em>t</em>&#160;</td>
-        </tr>
-        <tr>
-          <td></td>
-          <td>)</td>
-          <td></td><td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Whether one of m_cut_points is nearer than l to the point of edge e at the fraction t, or to where cut_edge() cuts e, or cut_triangle() f. </p>
-
-</div>
-</div>
-<a id="a30008082c4ef18836e54abdb6affa521" name="a30008082c4ef18836e54abdb6affa521"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a30008082c4ef18836e54abdb6affa521">&#9670;&#160;</a></span>off_level_set()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::off_level_set </td>
-          <td>(</td>
-          <td class="paramtype">size_t&#160;</td>
-          <td class="paramname"><em>v</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>A vertex of O off the level set, not fixed, with a tet off O at it. One with all its tets in O is none, also on the boundary of the domain, where it can grow no farther. </p>
+<p>Whether growth takes the front vertex s: if it is off the level set or, but not in the pass from I, a front simplex at it is past max_tol; always if it is a contact (VertexF), never if it is a fixed input vertex. In a trial only one of the trial's own vertices or, with takes_all, one off the level set, which it adds to m_trial.taken. </p>
 
 </div>
 </div>
@@ -1699,68 +782,6 @@ l)), also where max_tol is switched off.</p>
 
 </div>
 </div>
-<a id="a2c0b2c19efbfefd91b67e5d224bd9260" name="a2c0b2c19efbfefd91b67e5d224bd9260"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a2c0b2c19efbfefd91b67e5d224bd9260">&#9670;&#160;</a></span>permission_counts()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<div class="memtemplate">
-template&lt;size_t N&gt; </div>
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::permission_counts </td>
-          <td>(</td>
-          <td class="paramtype">const std::array&lt; size_t, N &gt; &amp;&#160;</td>
-          <td class="paramname"><em>x</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Whether the permission of a simplex with the vertices x counts: always without a forbidden set; with one, only if it has no beyond vertex and is on an allowed tet, as O claims no other. </p>
-
-</div>
-</div>
-<a id="a051ebfb6fb1ddf11d5804837a3aea7e9" name="a051ebfb6fb1ddf11d5804837a3aea7e9"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a051ebfb6fb1ddf11d5804837a3aea7e9">&#9670;&#160;</a></span>place_on_level_set()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::place_on_level_set </td>
-          <td>(</td>
-          <td class="paramtype">size_t&#160;</td>
-          <td class="paramname"><em>v</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Moves v, off the level set, onto it: by delta - f along the gradient of f. It stays, and Growth cuts there in the next round, if</p><ul>
-<li>v is on I, on the boundary of a region or on the boundary of the domain,</li>
-<li>the point is not on the level set: another part of I is nearer there, or f is not the distance to I, beside the forbidden set,</li>
-<li>a tet at v is inverted there,</li>
-<li>the front gets a fold edge at v or at its neighbours, or</li>
-<li>an edge or a triangle of the front at v is past max_tol there. Returns whether v moved. </li>
-</ul>
-
-</div>
-</div>
 <a id="ad232da657a82084b3c390d635d4d8c8b" name="ad232da657a82084b3c390d635d4d8c8b"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ad232da657a82084b3c390d635d4d8c8b">&#9670;&#160;</a></span>place_split_vertices()</h2>
 
@@ -1784,7 +805,7 @@ template&lt;size_t N&gt; </div>
   </tr>
 </table>
 </div><div class="memdoc">
-<p><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a051ebfb6fb1ddf11d5804837a3aea7e9">place_on_level_set()</a> for the front vertices made by the splits, whose ids start at <code>first</code>, in the order of their ids; then the envelope of the front is built around where they are. </p>
+<p>place_on_level_set() for the front vertices made by the splits, whose ids start at <code>first</code>, in the order of their ids; then the envelope of the front is built around where they are. </p>
 
 </div>
 </div>
@@ -1841,49 +862,6 @@ template&lt;size_t N&gt; </div>
 
 </div>
 </div>
-<a id="aded471e1454b17f9460781589ef5850d" name="aded471e1454b17f9460781589ef5850d"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#aded471e1454b17f9460781589ef5850d">&#9670;&#160;</a></span>read_ahead()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">void wmtk::components::topological_offset::Growth3d::read_ahead </td>
-          <td>(</td>
-          <td class="paramtype">std::vector&lt; E2 &gt;&#160;</td>
-          <td class="paramname"><em>es</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">std::vector&lt; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aaf2336dfdbcda6afc77d7e20146ed2b4">F3</a> &gt;&#160;</td>
-          <td class="paramname"><em>fs</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">bool&#160;</td>
-          <td class="paramname"><em>dip</em>&#160;</td>
-        </tr>
-        <tr>
-          <td></td>
-          <td>)</td>
-          <td></td><td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Reads on the mesh's threads what the cut rules will say of the edges es and the triangles fs, es with the edges of fs, or of the tets ts; the dip rule only if <code>dip</code>. The answers are kept and are the same whenever they are read, so this decides nothing. Does nothing on one thread. </p>
-
-</div>
-</div>
 <a id="a87561f6dfe53da8bb953ebf8c7eebb31" name="a87561f6dfe53da8bb953ebf8c7eebb31"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a87561f6dfe53da8bb953ebf8c7eebb31">&#9670;&#160;</a></span>refine_sizing()</h2>
 
@@ -1910,43 +888,6 @@ template&lt;size_t N&gt; </div>
 
 </div>
 </div>
-<a id="a1bd7d4b79144e55be4f55cb320450819" name="a1bd7d4b79144e55be4f55cb320450819"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a1bd7d4b79144e55be4f55cb320450819">&#9670;&#160;</a></span>relabel()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">bool wmtk::components::topological_offset::Growth3d::relabel </td>
-          <td>(</td>
-          <td class="paramtype">const std::vector&lt; size_t &gt; &amp;&#160;</td>
-          <td class="paramname"><em>T</em>, </td>
-        </tr>
-        <tr>
-          <td class="paramkey"></td>
-          <td></td>
-          <td class="paramtype">bool&#160;</td>
-          <td class="paramname"><em>claim</em>&#160;</td>
-        </tr>
-        <tr>
-          <td></td>
-          <td>)</td>
-          <td></td><td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>O claims the tets T, or gives them up, with their faces; whether it did. It does not if that changes O's topology: O stays a manifold (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a6bdd0880ac0ff8955c107ba590d0accc">links_ok()</a>) and T meets the rest of O in a contractible set (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a25c564c52b6d87fdb54e5d88f6c814d9">meeting_set_ok()</a>). A refusal is not logged. </p>
-
-</div>
-</div>
 <a id="a3dbfbd023992794b55ad9b945ea23f5a" name="a3dbfbd023992794b55ad9b945ea23f5a"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#a3dbfbd023992794b55ad9b945ea23f5a">&#9670;&#160;</a></span>remesh()</h2>
 
@@ -1969,7 +910,7 @@ template&lt;size_t N&gt; </div>
   </tr>
 </table>
 </div><div class="memdoc">
-<p>The engine's passes, on num_threads threads. After a kept pass from I: splits, collapses and swaps, one smoothing pass after each; the first time, collapses of edges of any length and swaps before them. After an undone pass: splits and swaps only. After the splits <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#ad232da657a82084b3c390d635d4d8c8b">place_split_vertices()</a> moves the vertices they made on the front. This is mesh_improvement()'s order with interleaved_smoothing on; that key and the two numbers of smoothing passes are not read. The rest of Growth uses those threads only to read (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aded471e1454b17f9460781589ef5850d">read_ahead()</a>, <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a1a8e2538faa05f362b8d9f6b3fec08a7" title="f_at() at the vertices vs, the distances on the mesh&#39;s threads.">read_f()</a>), and what it does is the same on any number of them. The rules are TetWild's and three of ours: no operation folds the front (TopoOffsetTetMesh::tracked_surface_after()), no swap changes it (swap_before_surface()), and <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#aa7ebeb2933df59f5f81f5d5f4ae9ebb8">move_allowed()</a>. The boundary of the domain counts for the topology (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a5153c8b977a1eac6998ea68af8fd5e92" title="Is a face part of the substructure.">TopoOffsetTetMesh::face_is_on_surface()</a>). </p>
+<p>The engine's passes, on num_threads threads. After a kept pass from I: splits, collapses and swaps, one smoothing pass after each; the first time, collapses of edges of any length and swaps before them. After an undone pass: splits and swaps only. After the splits <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#ad232da657a82084b3c390d635d4d8c8b">place_split_vertices()</a> moves the vertices they made on the front. This is mesh_improvement()'s order with interleaved_smoothing on; that key and the two numbers of smoothing passes are not read. The rest of Growth uses those threads only to read (read_ahead(), read_f()), and what it does is the same on any number of them. The rules are TetWild's and three of ours: no operation folds the front (TopoOffsetTetMesh::tracked_surface_after()), no swap changes it (swap_before_surface()), and move_allowed(). The boundary of the domain counts for the topology (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tet_mesh.html#a5153c8b977a1eac6998ea68af8fd5e92" title="Is a face part of the substructure.">TopoOffsetTetMesh::face_is_on_surface()</a>). </p>
 
 </div>
 </div>
@@ -2012,7 +953,7 @@ template&lt;size_t N&gt; </div>
         <tr>
           <td class="memname">void wmtk::components::topological_offset::Growth3d::stall_test </td>
           <td>(</td>
-          <td class="paramtype"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_stall.html">Stall</a> &amp;&#160;</td>
+          <td class="paramtype"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_stall.html">Stall</a> &amp;&#160;</td>
           <td class="paramname"><em>s</em>, </td>
         </tr>
         <tr>
@@ -2034,58 +975,6 @@ template&lt;size_t N&gt; </div>
 </table>
 </div><div class="memdoc">
 <p>The engine's stall refinement: a finer sizing around the worst tets if the largest energy, <code>worst</code> now, has stalled since the last reading in s. </p>
-
-</div>
-</div>
-<a id="ab6804b738d282d780cc2cab57d73aff1" name="ab6804b738d282d780cc2cab57d73aff1"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#ab6804b738d282d780cc2cab57d73aff1">&#9670;&#160;</a></span>start_cut()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">void wmtk::components::topological_offset::Growth3d::start_cut </td>
-          <td>(</td>
-          <td class="paramname"></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The start cuts, before a pass from I; they stay if it is undone. An edge with a point beyond the level set and no beyond vertex is cut there, or claims go through between two sheets of the front; </p>
-
-</div>
-</div>
-<a id="a156b167d7babe9de2cfe11e4947f7b9c" name="a156b167d7babe9de2cfe11e4947f7b9c"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a156b167d7babe9de2cfe11e4947f7b9c">&#9670;&#160;</a></span>start_cut_beside_forbidden()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">void wmtk::components::topological_offset::Growth3d::start_cut_beside_forbidden </td>
-          <td>(</td>
-          <td class="paramname"></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>an edge with both ends beyond, one for the forbidden set, and a point inside is cut there, or the front has no vertex to grow to; </p>
 
 </div>
 </div>
@@ -2112,33 +1001,6 @@ template&lt;size_t N&gt; </div>
 </table>
 </div><div class="memdoc">
 <p>Gives the tets of O that are not in I the output tags of their entry of offsets, that of the input in their piece of O; their number. </p>
-
-</div>
-</div>
-<a id="aecac933438f23d9a308ed1a12cd1f677" name="aecac933438f23d9a308ed1a12cd1f677"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#aecac933438f23d9a308ed1a12cd1f677">&#9670;&#160;</a></span>tet_at()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">Growth3d::T4 wmtk::components::topological_offset::Growth3d::tet_at </td>
-          <td>(</td>
-          <td class="paramtype">const Vector3d &amp;&#160;</td>
-          <td class="paramname"><em>x</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The tet that holds x: the one where its smallest barycentric coordinate, in doubles, is largest. </p>
 
 </div>
 </div>
@@ -2221,103 +1083,7 @@ template&lt;size_t N&gt; </div>
 
 </div>
 </div>
-<a id="a05b1ca4eb439ee4e0e5868474778d4b9" name="a05b1ca4eb439ee4e0e5868474778d4b9"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a05b1ca4eb439ee4e0e5868474778d4b9">&#9670;&#160;</a></span>write_frame()</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">void wmtk::components::topological_offset::Growth3d::write_frame </td>
-          <td>(</td>
-          <td class="paramtype">const std::string &amp;&#160;</td>
-          <td class="paramname"><em>path</em></td><td>)</td>
-          <td></td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The debug frame: every tet, and the faces, edges and vertices that are forbidden, or of O and on no tet of O, with their labels, permissions and features. </p>
-
-</div>
-</div>
 <h2 class="groupheader">Member Data Documentation</h2>
-<a id="a3159d40194175cefb9774863230bb3e3" name="a3159d40194175cefb9774863230bb3e3"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a3159d40194175cefb9774863230bb3e3">&#9670;&#160;</a></span>m_cut_points</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_cut_points.html">CutPoints</a> wmtk::components::topological_offset::Growth3d::m_cut_points {m_l}</td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The points of the rise and give-up cuts that <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a460f462fd1f0367ea0a3defc8fab5447">cut_star()</a> made in the pass from I or the trial under way; <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#abc60fde55506b61eeff84e36d69ac1d3" title="Starts a trial at the tets ts; distance_off: of the edge or triangle it cuts, or infinite.">trial_begin()</a> empties them. </p>
-
-</div>
-</div>
-<a id="a1928eb922d7edab6e70cbb93c658a6d3" name="a1928eb922d7edab6e70cbb93c658a6d3"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a1928eb922d7edab6e70cbb93c658a6d3">&#9670;&#160;</a></span>m_edge_cut_memo</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">std::unordered_map&lt;E2, <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_edge_memo.html">EdgeMemo</a>, <a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_simplex_hash.html">SimplexHash</a>&gt; wmtk::components::topological_offset::Growth3d::m_edge_cut_memo</td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The cut rules' answers, by the ids of <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#af765688af705cae56827f132aec943fa">f_at()</a> of the sorted vertices: the rules read positions only, so an answer holds for every simplex at the same ones. An exact root search each. </p>
-
-</div>
-</div>
-<a id="afa2c687069664a3db2e6db42d6ee728a" name="afa2c687069664a3db2e6db42d6ee728a"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#afa2c687069664a3db2e6db42d6ee728a">&#9670;&#160;</a></span>m_exact_distances</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">std::vector&lt;std::shared_ptr&lt;const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral.html">ExactBandIntegral</a>&gt; &gt; wmtk::components::topological_offset::Growth3d::m_exact_distances</td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The exact distance to I, in doubles: the least of these. With several entries of offsets one per connected part of I: the one over all of I leaves out segments if it has triangles. </p>
-
-</div>
-</div>
 <a id="abeb972371793231e7a2738efc4f3ee59" name="abeb972371793231e7a2738efc4f3ee59"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#abeb972371793231e7a2738efc4f3ee59">&#9670;&#160;</a></span>m_gap_memo</h2>
 
@@ -2341,58 +1107,10 @@ template&lt;size_t N&gt; </div>
 
 </div>
 </div>
-<a id="a980f3bf1998d31ffcfd43e5e5c1abfd5" name="a980f3bf1998d31ffcfd43e5e5c1abfd5"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a980f3bf1998d31ffcfd43e5e5c1abfd5">&#9670;&#160;</a></span>m_group</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">const std::vector&lt;size_t&gt; wmtk::components::topological_offset::Growth3d::m_group</td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>Per entry of offsets its group (entry_groups()); a vertex of I has its group in <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_vertex_extra.html#ab37230f34910f554db301fe1a9561bae">VertexExtra::offset</a>. </p>
-
-</div>
-</div>
-<a id="ad112a1ee562d15067b98d3dddd953431" name="ad112a1ee562d15067b98d3dddd953431"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#ad112a1ee562d15067b98d3dddd953431">&#9670;&#160;</a></span>m_no_start_cut</h2>
-
-<div class="memitem">
-<div class="memproto">
-<table class="mlabels">
-  <tr>
-  <td class="mlabels-left">
-      <table class="memname">
-        <tr>
-          <td class="memname">std::set&lt;std::vector&lt;size_t&gt; &gt; wmtk::components::topological_offset::Growth3d::m_no_start_cut</td>
-        </tr>
-      </table>
-  </td>
-  <td class="mlabels-right">
-<span class="mlabels"><span class="mlabel">private</span></span>  </td>
-  </tr>
-</table>
-</div><div class="memdoc">
-<p>The edges and triangles, by their vertices, where a start cut was looked for and none is due. Kept until a pass from I is kept: until then <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a3dbfbd023992794b55ad9b945ea23f5a">remesh()</a> moves no vertex and uses no id twice. </p>
-
-</div>
-</div>
 <hr/>The documentation for this class was generated from the following files:<ul>
 <li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_growth3d_8hpp_source.html">Growth3d.hpp</a></li>
 <li>components/topological_offset/wmtk/components/topological_offset/<b>Growth3d.cpp</b></li>
-<li>components/topological_offset/wmtk/components/topological_offset/<b>GrowthOperation3d.cpp</b></li>
 <li>components/topological_offset/wmtk/components/topological_offset/<b>GrowthRemesh3d.cpp</b></li>
-<li>components/topological_offset/wmtk/components/topological_offset/<b>GrowthScaffold3d.cpp</b></li>
 </ul>
 </div><!-- contents -->
 <!-- start footer part -->

@@ -5,7 +5,7 @@
 <meta http-equiv="X-UA-Compatible" content="IE=11"/>
 <meta name="generator" content="Doxygen 1.9.8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Wildmeshing Toolkit: wmtk::components::topological_offset::Growth3d::Stall Struct Reference</title>
+<title>Wildmeshing Toolkit: wmtk::components::topological_offset::GrowthScaffold3d::Changed Struct Reference</title>
 <link href="tabs.css" rel="stylesheet" type="text/css"/>
 <script type="text/javascript" src="jquery.js"></script>
 <script type="text/javascript" src="dynsections.js"></script>
@@ -69,30 +69,36 @@ $(function() {
 
 <div id="nav-path" class="navpath">
   <ul>
-<li class="navelem"><b>wmtk</b></li><li class="navelem"><b>components</b></li><li class="navelem"><b>topological_offset</b></li><li class="navelem"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html">Growth3d</a></li><li class="navelem"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_stall.html">Stall</a></li>  </ul>
+<li class="navelem"><b>wmtk</b></li><li class="navelem"><b>components</b></li><li class="navelem"><b>topological_offset</b></li><li class="navelem"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_scaffold3d.html">GrowthScaffold3d</a></li><li class="navelem"><a class="el" href="structwmtk_1_1components_1_1topological__offset_1_1_growth_scaffold3d_1_1_changed.html">Changed</a></li>  </ul>
 </div>
 </div><!-- top -->
 <div class="header">
   <div class="summary">
 <a href="#pub-attribs">Public Attributes</a> &#124;
-<a href="structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_stall-members.html">List of all members</a>  </div>
-  <div class="headertitle"><div class="title">wmtk::components::topological_offset::Growth3d::Stall Struct Reference</div></div>
+<a href="structwmtk_1_1components_1_1topological__offset_1_1_growth_scaffold3d_1_1_changed-members.html">List of all members</a>  </div>
+  <div class="headertitle"><div class="title">wmtk::components::topological_offset::GrowthScaffold3d::Changed Struct Reference</div></div>
 </div><!--header-->
 <div class="contents">
+
+<p>Per vertex, by the count m_changes.  
+ <a href="structwmtk_1_1components_1_1topological__offset_1_1_growth_scaffold3d_1_1_changed.html#details">More...</a></p>
 <table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
 Public Attributes</h2></td></tr>
-<tr class="memitem:a8ec7d2ad7d9c65e95810d4aced407a75" id="r_a8ec7d2ad7d9c65e95810d4aced407a75"><td class="memItemLeft" align="right" valign="top"><a id="a8ec7d2ad7d9c65e95810d4aced407a75" name="a8ec7d2ad7d9c65e95810d4aced407a75"></a>
-double&#160;</td><td class="memItemRight" valign="bottom"><b>worst</b> = 0.</td></tr>
-<tr class="separator:a8ec7d2ad7d9c65e95810d4aced407a75"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ac3f8719334ca06ae6f153e1b89edf9ac" id="r_ac3f8719334ca06ae6f153e1b89edf9ac"><td class="memItemLeft" align="right" valign="top"><a id="ac3f8719334ca06ae6f153e1b89edf9ac" name="ac3f8719334ca06ae6f153e1b89edf9ac"></a>
-int&#160;</td><td class="memItemRight" valign="bottom"><b>cooldown</b> = 0</td></tr>
-<tr class="separator:ac3f8719334ca06ae6f153e1b89edf9ac"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af465d87dfed36bb14e2dddc223988ce6" id="r_af465d87dfed36bb14e2dddc223988ce6"><td class="memItemLeft" align="right" valign="top"><a id="af465d87dfed36bb14e2dddc223988ce6" name="af465d87dfed36bb14e2dddc223988ce6"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>tets_changed</b> = 0</td></tr>
+<tr class="separator:af465d87dfed36bb14e2dddc223988ce6"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ac20f384b8d11022b403f533662f3e46c" id="r_ac20f384b8d11022b403f533662f3e46c"><td class="memItemLeft" align="right" valign="top"><a id="ac20f384b8d11022b403f533662f3e46c" name="ac20f384b8d11022b403f533662f3e46c"></a>
+size_t&#160;</td><td class="memItemRight" valign="bottom"><b>star_changed</b> = 0</td></tr>
+<tr class="separator:ac20f384b8d11022b403f533662f3e46c"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a2266ffdf968aeeb70ef9d46542a24ba9" id="r_a2266ffdf968aeeb70ef9d46542a24ba9"><td class="memItemLeft" align="right" valign="top"><a id="a2266ffdf968aeeb70ef9d46542a24ba9" name="a2266ffdf968aeeb70ef9d46542a24ba9"></a>
+std::optional&lt; bool &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>lower</b></td></tr>
+<tr class="separator:a2266ffdf968aeeb70ef9d46542a24ba9"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
-<div class="textblock"><p>The largest energy above stop_energy when it was last read, and the readings that the refinement still waits. </p>
+<div class="textblock"><p>Per vertex, by the count m_changes. </p>
 </div><hr/>The documentation for this struct was generated from the following file:<ul>
-<li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_growth3d_8hpp_source.html">Growth3d.hpp</a></li>
+<li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_growth_scaffold3d_8hpp_source.html">GrowthScaffold3d.hpp</a></li>
 </ul>
 </div><!-- contents -->
 <!-- start footer part -->

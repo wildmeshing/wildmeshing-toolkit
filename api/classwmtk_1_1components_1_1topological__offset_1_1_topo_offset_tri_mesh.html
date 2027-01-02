@@ -1971,8 +1971,8 @@ std::shared_ptr&lt; const <a class="el" href="classwmtk_1_1components_1_1topolog
 <tr class="separator:a0c2d6aa830c8b6c57a2c9d7a269d5ae3"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a27f5d4e7cef5f6107a68adcc75bf5cf4" id="r_a27f5d4e7cef5f6107a68adcc75bf5cf4"><td class="memItemLeft" align="right" valign="top">std::vector&lt; std::shared_ptr&lt; const <a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_exact_band_integral2_d.html">ExactBandIntegral2D</a> &gt; &gt;&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a27f5d4e7cef5f6107a68adcc75bf5cf4">m_region_band_exact</a></td></tr>
 <tr class="separator:a27f5d4e7cef5f6107a68adcc75bf5cf4"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a8d3802dff59d6f03351558a20a1b5d97" id="r_a8d3802dff59d6f03351558a20a1b5d97"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth2d.html">Growth2d</a> *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a8d3802dff59d6f03351558a20a1b5d97">m_growth</a> = nullptr</td></tr>
-<tr class="separator:a8d3802dff59d6f03351558a20a1b5d97"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aae4a202a187e79eb778853505e77c40d" id="r_aae4a202a187e79eb778853505e77c40d"><td class="memItemLeft" align="right" valign="top"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_operation2d.html">GrowthOperation2d</a> *&#160;</td><td class="memItemRight" valign="bottom"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#aae4a202a187e79eb778853505e77c40d">m_growth</a> = nullptr</td></tr>
+<tr class="separator:aae4a202a187e79eb778853505e77c40d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a61e4ae1d49baae782b7a1b5a30a7411e" id="r_a61e4ae1d49baae782b7a1b5a30a7411e"><td class="memItemLeft" align="right" valign="top"><a id="a61e4ae1d49baae782b7a1b5a30a7411e" name="a61e4ae1d49baae782b7a1b5a30a7411e"></a>
 std::function&lt; void(const Vector2d &amp;, Vector2d &amp;)&gt;&#160;</td><td class="memItemRight" valign="bottom"><b>m_t_ops_grow_toward_forbidden</b></td></tr>
 <tr class="memdesc:a61e4ae1d49baae782b7a1b5a30a7411e"><td class="mdescLeft">&#160;</td><td class="mdescRight">Turns g, the direction toward the input at x, toward the forbidden set where that is nearer. <br /></td></tr>
@@ -2192,6 +2192,12 @@ Friends</h2></td></tr>
 <tr class="memitem:a46c1cab15929877b5b392053240a95dc" id="r_a46c1cab15929877b5b392053240a95dc"><td class="memItemLeft" align="right" valign="top"><a id="a46c1cab15929877b5b392053240a95dc" name="a46c1cab15929877b5b392053240a95dc"></a>
 class&#160;</td><td class="memItemRight" valign="bottom"><b>Growth2d</b></td></tr>
 <tr class="separator:a46c1cab15929877b5b392053240a95dc"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7337e98a947f386adf304b02ee153276" id="r_a7337e98a947f386adf304b02ee153276"><td class="memItemLeft" align="right" valign="top"><a id="a7337e98a947f386adf304b02ee153276" name="a7337e98a947f386adf304b02ee153276"></a>
+class&#160;</td><td class="memItemRight" valign="bottom"><b>GrowthScaffold2d</b></td></tr>
+<tr class="separator:a7337e98a947f386adf304b02ee153276"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6adadcb8de0a23be20af8b04510bad89" id="r_a6adadcb8de0a23be20af8b04510bad89"><td class="memItemLeft" align="right" valign="top"><a id="a6adadcb8de0a23be20af8b04510bad89" name="a6adadcb8de0a23be20af8b04510bad89"></a>
+class&#160;</td><td class="memItemRight" valign="bottom"><b>GrowthOperation2d</b></td></tr>
+<tr class="separator:a6adadcb8de0a23be20af8b04510bad89"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader">The level set out of reach</h2></td></tr>
 <tr><td class="ititle" colspan="2"><p>The last clean-up's non-band triangles wholly inside the level set (the one-sided side test) that the held objects' test kept out of the band, or else a held object the band does not touch with a point more than front_conv inside the level set (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh.html#a941d798822cf9544c1eb51f21660c6e5" title="TopoOffsetTetMesh::held_object_inside_level_set()&#39;s twin (see it), one dimension down.">held_object_inside_level_set()</a>). At a settled turn and at the loop's end check_level_set_reachable() throws on either (warns under throw_on_unreachable_level_set false), as in 3D. </p>
@@ -8123,18 +8129,18 @@ false) - amips_before) plus <a class="el" href="classwmtk_1_1components_1_1topol
 
 </div>
 </div>
-<a id="a8d3802dff59d6f03351558a20a1b5d97" name="a8d3802dff59d6f03351558a20a1b5d97"></a>
-<h2 class="memtitle"><span class="permalink"><a href="#a8d3802dff59d6f03351558a20a1b5d97">&#9670;&#160;</a></span>m_growth</h2>
+<a id="aae4a202a187e79eb778853505e77c40d" name="aae4a202a187e79eb778853505e77c40d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aae4a202a187e79eb778853505e77c40d">&#9670;&#160;</a></span>m_growth</h2>
 
 <div class="memitem">
 <div class="memproto">
       <table class="memname">
         <tr>
-          <td class="memname"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth2d.html">Growth2d</a>* wmtk::components::topological_offset::TopoOffsetTriMesh::m_growth = nullptr</td>
+          <td class="memname"><a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_operation2d.html">GrowthOperation2d</a>* wmtk::components::topological_offset::TopoOffsetTriMesh::m_growth = nullptr</td>
         </tr>
       </table>
 </div><div class="memdoc">
-<p>Set around the smoothing of Growth's remeshing, which asks it about the level set (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth2d.html#a649c8eff297b622c0cc82cff1e9708ac" title="Whether the remeshing&#39;s smoothing may move v so. As 3D&#39;s.">Growth2d::move_allowed()</a>); null elsewhere. As 3D's. </p>
+<p>Set around the smoothing of Growth's remeshing, which asks it about the level set (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth_operation2d.html#a911a4d9cd85f1f3bb9cd384b4660b61c" title="Whether the remeshing&#39;s smoothing may move v so. As 3D&#39;s.">GrowthOperation2d::move_allowed()</a>); null elsewhere. As 3D's. </p>
 
 </div>
 </div>

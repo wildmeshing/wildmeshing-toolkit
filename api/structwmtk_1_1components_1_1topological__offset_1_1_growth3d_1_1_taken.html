@@ -82,12 +82,6 @@ $(function() {
 <table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
 Public Attributes</h2></td></tr>
-<tr class="memitem:abadae35f7755c1fecbe9f33000f15def" id="r_abadae35f7755c1fecbe9f33000f15def"><td class="memItemLeft" align="right" valign="top"><a id="abadae35f7755c1fecbe9f33000f15def" name="abadae35f7755c1fecbe9f33000f15def"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>tets_changed</b> = 0</td></tr>
-<tr class="separator:abadae35f7755c1fecbe9f33000f15def"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab8d488ca4fdfdcde4800f217e409b03e" id="r_ab8d488ca4fdfdcde4800f217e409b03e"><td class="memItemLeft" align="right" valign="top"><a id="ab8d488ca4fdfdcde4800f217e409b03e" name="ab8d488ca4fdfdcde4800f217e409b03e"></a>
-size_t&#160;</td><td class="memItemRight" valign="bottom"><b>star_changed</b> = 0</td></tr>
-<tr class="separator:ab8d488ca4fdfdcde4800f217e409b03e"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:abd6743440015f3daadf5cc8dc40bb750" id="r_abd6743440015f3daadf5cc8dc40bb750"><td class="memItemLeft" align="right" valign="top"><a id="abd6743440015f3daadf5cc8dc40bb750" name="abd6743440015f3daadf5cc8dc40bb750"></a>
 size_t&#160;</td><td class="memItemRight" valign="bottom"><b>at</b> = 0</td></tr>
 <tr class="separator:abd6743440015f3daadf5cc8dc40bb750"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -100,12 +94,9 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>claims</b> = false</t
 <tr class="memitem:aa4c68b2f63f7a1583ac9a127255186f9" id="r_aa4c68b2f63f7a1583ac9a127255186f9"><td class="memItemLeft" align="right" valign="top"><a id="aa4c68b2f63f7a1583ac9a127255186f9" name="aa4c68b2f63f7a1583ac9a127255186f9"></a>
 bool&#160;</td><td class="memItemRight" valign="bottom"><b>queued</b> = false</td></tr>
 <tr class="separator:aa4c68b2f63f7a1583ac9a127255186f9"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ab96ec0ec9d6df2462736e65e4510618f" id="r_ab96ec0ec9d6df2462736e65e4510618f"><td class="memItemLeft" align="right" valign="top"><a id="ab96ec0ec9d6df2462736e65e4510618f" name="ab96ec0ec9d6df2462736e65e4510618f"></a>
-std::optional&lt; bool &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>lower</b></td></tr>
-<tr class="separator:ab96ec0ec9d6df2462736e65e4510618f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <a name="details" id="details"></a><h2 class="groupheader">Detailed Description</h2>
-<div class="textblock"><p>What is known of a vertex s, by the count m_changes, so that it is not asked again: an operation queues every front vertex near it, and most have nothing new to do. Whether a gap cut is due at s, and the tets to claim, are read from Cl St(s) alone; whether O may claim them (<a class="el" href="classwmtk_1_1components_1_1topological__offset_1_1_growth3d.html#a1bd7d4b79144e55be4f55cb320450819">relabel()</a>) from the tets at the vertices of St(s). In a round whose trials cut a long gap down to l it left 154840 of 1.6 million operations and 242407 of as many gap cut tests. </p>
+<div class="textblock"><p>What is known of a vertex s, by the count GrowthScaffold3d::changes(), so that it is not asked again: an operation queues every front vertex near it, and most have nothing new to do. Whether a gap cut is due at s, and the tets to claim, are read from Cl St(s) alone; whether O may claim them (relabel()) from the tets at the vertices of St(s). In a round whose trials cut a long gap down to l it left 154840 of 1.6 million operations and 242407 of as many gap cut tests. </p>
 </div><hr/>The documentation for this struct was generated from the following file:<ul>
 <li>components/topological_offset/wmtk/components/topological_offset/<a class="el" href="_growth3d_8hpp_source.html">Growth3d.hpp</a></li>
 </ul>

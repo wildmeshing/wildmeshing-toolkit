@@ -2,9 +2,9 @@ var searchData=
 [
   ['edge_0',['Edge',['../classwmtk_1_1simplex_1_1_edge.html',1,'wmtk::simplex']]],
   ['edgeattributes_1',['edgeattributes',['../structwmtk_1_1components_1_1qslim_1_1_edge_attributes.html',1,'wmtk::components::qslim::EdgeAttributes'],['../classwmtk_1_1components_1_1topological__offset_1_1_edge_attributes.html',1,'wmtk::components::topological_offset::EdgeAttributes']]],
-  ['edgecuts_2',['EdgeCuts',['../structwmtk_1_1components_1_1topological__offset_1_1_edge_cuts.html',1,'wmtk::components::topological_offset']]],
+  ['edgecuts_2',['EdgeCuts',['../structwmtk_1_1components_1_1topological__offset_1_1_growth_operation2d_1_1_edge_cuts.html',1,'wmtk::components::topological_offset::GrowthOperation2d']]],
   ['edgeextra2d_3',['EdgeExtra2d',['../classwmtk_1_1components_1_1topological__offset_1_1_edge_extra2d.html',1,'wmtk::components::topological_offset']]],
-  ['edgememo_4',['EdgeMemo',['../structwmtk_1_1components_1_1topological__offset_1_1_growth3d_1_1_edge_memo.html',1,'wmtk::components::topological_offset::Growth3d']]],
+  ['edgememo_4',['EdgeMemo',['../structwmtk_1_1components_1_1topological__offset_1_1_growth_operation3d_1_1_edge_memo.html',1,'wmtk::components::topological_offset::GrowthOperation3d']]],
   ['edgesamples_5',['EdgeSamples',['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh_1_1_edge_samples.html',1,'wmtk::components::topological_offset::TopoOffsetTriMesh']]],
   ['edgesnapshot2d_6',['EdgeSnapshot2d',['../structwmtk_1_1components_1_1topological__offset_1_1_topo_offset_tri_mesh_1_1_edge_snapshot2d.html',1,'wmtk::components::topological_offset::TopoOffsetTriMesh']]],
   ['edgesplit_7',['EdgeSplit',['../structwmtk_1_1components_1_1tracking_1_1_surface_map_1_1_cell_1_1_edge_split.html',1,'wmtk::components::tracking::SurfaceMap::Cell']]],
