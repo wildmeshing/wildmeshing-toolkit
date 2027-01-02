@@ -57,6 +57,12 @@ struct CurveMapOptions
     /// flatten keeps it where it was along the curve, by arc length between the vertices that
     /// stay, as every other operation is mapped.
     Smoothing smoothing = Smoothing::flatten;
+    /// How the map follows an operation that moves a junction, an end or a feature point, welds
+    /// two places on the curves into one, or leaves a chain folded back on itself (a turn of
+    /// more than 120 degrees between consecutive segments): see CurveAnchors. A smoothing step
+    /// only with Smoothing::flatten: barycentric keeps every point's coordinates, and a point
+    /// then rides along with a junction that slides.
+    CurveAnchors anchors = CurveAnchors::arc_length;
 };
 
 /**
@@ -113,6 +119,8 @@ public:
 
     /// How many operations needed a local map, by kind (index: history::EditKind).
     const std::array<size_t, 16>& steps_by_kind() const { return m_steps_by_kind; }
+    /// How many local maps went by nearest point (Step::near_before).
+    size_t nearest_steps() const { return m_nearest_steps; }
 
 private:
     /// A polyline: segments end to end, each run from its first corner to its second or back.
@@ -162,9 +170,22 @@ private:
         /// Their low parts (history::VertexMove::lo); empty when all zero.
         std::vector<std::array<Eigen::Vector3d, 2>> before_lo, after_lo;
         std::vector<std::vector<uint64_t>> to_after, to_before;
+        /// CurveAnchors::nearest, where an operation moves a junction, an end or a feature point,
+        /// welds two places on the curves or folds a chain back: the changed segments before and
+        /// after, by segment, with their corners' positions. A point on one goes to the nearest
+        /// point of the other side, instead of along the chains. near_after also holds the
+        /// segments the operation left as they were that a changed one merged into: they are part
+        /// of what it became; and, where the last segment of a curve goes, those of the other
+        /// curves near it. Points on those stay where they are.
+        std::vector<std::pair<uint64_t, std::array<Eigen::Vector3d, 2>>> near_before, near_after;
     };
 
-    void build_local(history::CurveReplay& r, const history::Edit& e, Step& step, bool flatten);
+    void build_local(
+        history::CurveReplay& r,
+        const history::Edit& e,
+        Step& step,
+        bool flatten,
+        bool nearest);
     void build_renumbering(history::CurveReplay& r, const history::Edit& e, Step& step);
     void build_embed(history::CurveReplay& r, const history::Edit& e, Step& step);
     void build_replace(history::CurveReplay& r, const history::Edit& e, Step& step);
@@ -193,6 +214,7 @@ private:
     std::vector<std::array<uint64_t, 2>> m_features;
     std::vector<uint64_t> m_out_features;
     std::array<size_t, 16> m_steps_by_kind = {};
+    size_t m_nearest_steps = 0;
 };
 
 } // namespace wmtk::components::tracking
