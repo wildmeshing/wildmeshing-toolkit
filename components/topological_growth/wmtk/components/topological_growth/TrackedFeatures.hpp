@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace wmtk::components::topological_offset {
+namespace wmtk::components::topological_growth {
 
 /// A hash of a simplex's sorted vertices, for maps that are only looked up, never walked in order.
 struct SimplexHash
@@ -35,26 +35,21 @@ struct SimplexHash
     size_t operator()(const size_t v) const { return size_t(mix(uint64_t(v))); }
 };
 
-/// The tracked features of EXPERIMENTAL_t_ops_grow, numbered in the order met and named as the grow
-/// log prints them: the struct both meshes fill (TopoOffsetTriMesh::tracked_feature_*,
-/// Growth2d; TopoOffsetTetMesh::tracked_feature_*, Growth3d), read from the input's tags: Growth
-/// writes the output tags when it ends.
+/// The tracked features, numbered in the order met, read from the input's tags.
 struct TrackedFeatures
 {
     std::map<std::vector<int64_t>, int> ids;
     std::vector<std::string> names;
     std::vector<int> dims;
-    /// Each simplex's feature, kept by its sorted vertices. A feature reads only the tags in the
-    /// simplex's closed star, which a split carries to the pieces, so an entry stays true while
-    /// only splits change the mesh; after the remeshing the caller empties the maps.
+    /// Each simplex's feature by its sorted vertices. It reads only the tags of the closed star,
+    /// which splits carry over: entries hold until the remeshing; then the caller empties the maps.
     std::unordered_map<size_t, int, SimplexHash> of_v;
     std::unordered_map<std::array<size_t, 2>, int, SimplexHash> of_e;
     std::unordered_map<std::array<size_t, 3>, int, SimplexHash> of_f;
     std::unordered_map<std::array<size_t, 4>, int, SimplexHash> of_t;
 };
 
-// A feature's key is made of tag-id sets (a set is written as its size, then the ids; the outside
-// of the mesh is the set {-1}).
+// A feature's key: tag-id sets, each as its size then the ids; the outside is {-1}.
 using FKey = std::vector<int64_t>;
 inline void put_set(FKey& key, const std::vector<int64_t>& s)
 {
@@ -101,10 +96,9 @@ tf_id(TrackedFeatures& tf, const FKey& key, const int dim, const std::function<s
     return id;
 }
 
-/// A top cell's tag set (a triangle's in 2D, a tet's in 3D), sorted.
 inline std::vector<int64_t> tf_cell_set(const std::set<int64_t>& tags)
 {
     return {tags.begin(), tags.end()};
 }
 
-} // namespace wmtk::components::topological_offset
+} // namespace wmtk::components::topological_growth

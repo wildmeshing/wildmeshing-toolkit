@@ -21,7 +21,7 @@ debug-info merging: add `-DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld"`.
 
 **An option has no effect.** Check its spelling: most components ignore an option they do not
 know and keep its default, after a warning (`qslim has no option ...`). `topological_offset`
-refuses unknown options instead. `wmtk_app --options <component>` and
+and `topological_growth` refuse unknown options instead. `wmtk_app --options <component>` and
 `help(wildmeshing.<component>)` list the options; the [JSON Schemas](../json-schemas.md) let an
 editor check a file before it runs.
 

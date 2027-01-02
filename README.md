@@ -34,6 +34,7 @@ checks the invariants, and rolls back any operation that breaks them.
 | [`triwild`](https://wildmeshing.github.io/wildmeshing-toolkit/tutorials/triwild/) | curve networks → triangle mesh | Robust 2D triangulation of curves ([TriWild](https://cims.nyu.edu/gcl/papers/2019-TriWild.pdf)) |
 | [`simwild`](https://wildmeshing.github.io/wildmeshing-toolkit/reference/simwild/) | surfaces or curves → multi-region mesh | Multi-region meshing, and region editing: remeshing, hole filling, sealing, overlap resolution, tag replacement |
 | [`topological_offset`](https://wildmeshing.github.io/wildmeshing-toolkit/tutorials/topological_offset/) | tagged tet mesh → tagged tet mesh | A region at a target distance around a selection ([Topological Offsets](https://dl.acm.org/doi/10.1145/3731157)); 2D input is refused for now |
+| [`topological_growth`](https://wildmeshing.github.io/wildmeshing-toolkit/reference/topological_growth/) | tagged mesh → tagged mesh | A region at a target distance around a selection, grown from the selection with its topology |
 | [`manifold_extraction`](https://wildmeshing.github.io/wildmeshing-toolkit/tutorials/manifold_extraction/) | tagged mesh → tagged mesh | A manifold boundary for a selected region |
 | [`tracking`](https://wildmeshing.github.io/wildmeshing-toolkit/tutorials/tracking/) | operation history → map | Maps points and fields between a remeshing's input and output |
 | `prismatic_mesh` | offset tet mesh → prism/tet mesh | *Work in progress.* Thins the offset band around a solid to a target thickness and rebuilds it as prisms |

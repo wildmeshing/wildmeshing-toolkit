@@ -347,9 +347,9 @@ VolumeTracking::VolumeTracking(
     : VolumeTracking(surface, std::move(volume), options)
 {
     // Exact positions are not read: the map works on V. Warned, not refused as by the components
-    // outside simwild, topological_offset and manifold_extraction (io::takes_exact_positions()):
-    // input_mesh is typically simwild's history_input, the embedding before optimization, whose
-    // vertices where the input surfaces cross are exact.
+    // outside simwild, topological_offset, topological_growth and manifold_extraction
+    // (io::takes_exact_positions()): input_mesh is typically simwild's history_input, the embedding
+    // before optimization, whose vertices where the input surfaces cross are exact.
     for (const auto& [mesh, what] :
          {std::pair{&input_mesh, "input_mesh"}, std::pair{&output_mesh, "output_mesh"}}) {
         if (mesh->V_exact.empty()) continue;

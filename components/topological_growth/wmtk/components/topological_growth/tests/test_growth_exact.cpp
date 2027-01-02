@@ -1,15 +1,15 @@
 // GrowthExact on cases worked out by hand.
 #include <catch2/catch_test_macros.hpp>
 
-#include <wmtk/components/topological_offset/GrowthExact.hpp>
-#include <wmtk/components/topological_offset/GrowthShared.hpp>
+#include <wmtk/components/topological_growth/GrowthExact.hpp>
+#include <wmtk/components/topological_growth/GrowthShared.hpp>
 
 #include <array>
 #include <cmath>
 #include <stdexcept>
 
 using namespace wmtk;
-using namespace wmtk::components::topological_offset::grow_exact;
+using namespace wmtk::components::topological_growth::grow_exact;
 
 namespace {
 Rational Q(long n, long d = 1)
@@ -76,8 +76,7 @@ TEST_CASE("grow-exact-tetrahedron-of-the-input", "[grow_exact]")
     CHECK(J.sq_dist(P3(Q(10, 3), Q(10, 3), Q(10, 3))) == Q(0)); // on the shared triangle
     CHECK(J.sq_dist(P3(Q(2), Q(2), Q(-3))) == Q(9));
 
-    // From below the tetrahedron to a point above its slanted face, through the inside: the
-    // distance to its faces reaches 2 there, f stays below delta + max_tol = 3/2.
+    // Through the inside: the distance to the faces reaches 2, f stays below delta + max_tol = 3/2.
     const CutParams p = params(Q(1), Q(1, 4), Q(1, 2));
     const Vector3r a = P3(Q(2), Q(2), Q(-1)), b = P3(Q(2), Q(2), Q(7));
     CHECK(I.sq_dist(a) == Q(1));
@@ -130,7 +129,6 @@ TEST_CASE("grow-exact-root-on-edge", "[grow_exact]")
     const auto root = root_on_edge(I, a, c, I.sq_dist(a), I.sq_dist(c), p);
     REQUIRE(root);
     CHECK(std::abs(root->point[0].to_double() - 2) < 1e-12);
-    // Both ends inside: the rule does not apply.
     CHECK(!root_on_edge(I, a, P3(Q(3, 2), Q(0)), Q(1), Q(9, 4), p));
 }
 
@@ -147,15 +145,14 @@ TEST_CASE("grow-exact-rise-on-edge", "[grow_exact]")
     const auto p94 = params(Q(1), Q(1, 4), Q(5, 4)); // bound 9/4 > sqrt 5
     CHECK(!rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), p94));
     CHECK_FALSE(edge_reaches(I, a, b, Q(9, 4)).has_value());
-    // A beyond end: the rule does not apply.
     const auto pb = params(Q(1, 2), Q(1, 4), Q(3, 2));
     CHECK(!rise_on_edge(I, a, b, I.sq_dist(a), I.sq_dist(b), pb));
 }
 
 TEST_CASE("grow-exact-rise-on-edge-irrational", "[grow_exact]")
 {
-    // I = the point (0,0) and the segment x = 4; the edge (0,1)-(4,3). The two pieces are equal at
-    // t* = (-9 + 4 sqrt 6) / 2, where f = 4 - 4 t* = 22 - 8 sqrt 6 (about 2.404).
+    // I = the point (0,0) and the line x = 4, the edge (0,1)-(4,3): max f = 22 - 8 sqrt 6 ~ 2.404,
+    // where the two pieces are equal.
     const InputComplex I(
         std::vector<Vector2r>{P2(Q(0), Q(0)), P2(Q(4), Q(-10)), P2(Q(4), Q(10))},
         {{0}, {1, 2}});
@@ -172,8 +169,7 @@ TEST_CASE("grow-exact-rise-on-edge-irrational", "[grow_exact]")
 
 TEST_CASE("grow-exact-dip-on-edge", "[grow_exact]")
 {
-    // I = {(0,0)}, the edge (-3,1)-(3,1): ends at f = sqrt 10, on the level set; min f = 1 at
-    // (0,1).
+    // I = {(0,0)}, the edge (-3,1)-(3,1): ends on the level set, f = sqrt 10; min f = 1 at (0,1).
     const InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
     const auto p = params(Q(3), Q(1, 2), Q(1));
     const Vector3r a = P3(Q(-3), Q(1)), b = P3(Q(3), Q(1));
@@ -181,15 +177,12 @@ TEST_CASE("grow-exact-dip-on-edge", "[grow_exact]")
     REQUIRE(cut);
     CHECK(same(cut->point, P3(Q(0), Q(1))));
     CHECK(cut->t == Q(1, 2));
-    // An inside end: the rule does not apply.
     CHECK(!dip_on_edge(I, P3(Q(0), Q(1)), b, Q(1), Q(10), p));
 }
 
 TEST_CASE("grow-exact-edge-bounds-agree-with-the-tests", "[grow_exact]")
 {
-    // On the edges between the points of a grid, around a point, a segment and a triangle: an edge
-    // that a bound settles fails the exact test, and the rules agree with the largest value of f on
-    // the edge and with its values at 17 points: a dip that is missed is low at none of them.
+    // Edges of a grid: what a bound settles fails the exact test, and the rules agree with f.
     const InputComplex I(
         std::vector<Vector3r>{
             P3(Q(0), Q(0)),
@@ -210,7 +203,7 @@ TEST_CASE("grow-exact-edge-bounds-agree-with-the-tests", "[grow_exact]")
             for (size_t j = i + 1; j < g.size(); ++j) {
                 const Rational fa = I.sq_dist(g[i]), fb = I.sq_dist(g[j]);
                 const bool high = edge_reaches(I, g[i], g[j], p.delta + p.max_tol).has_value();
-                bool low = false; // at one of the points
+                bool low = false;
                 for (int k = 0; k <= 16; ++k) {
                     const Vector3r x = g[i] + Q(k, 16) * (g[j] - g[i]);
                     low = low || f_le(I.sq_dist(x), p.delta - p.max_tol);
@@ -245,8 +238,7 @@ TEST_CASE("grow-exact-edge-bounds-agree-with-the-tests", "[grow_exact]")
 
 TEST_CASE("grow-exact-rule-that-cannot-cut-throws", "[grow_exact]")
 {
-    // f^2 passed for the ends says inside and beyond, but f < delta on the whole edge: the root
-    // rule applies by the ends and finds no point; it throws rather than cut elsewhere.
+    // The f^2 passed says inside and beyond, but f < delta on the whole edge: it throws, no cut.
     const InputComplex I(std::vector<Vector2r>{P2(Q(0), Q(0))}, {{0}});
     const auto p = params(Q(10), Q(1, 4), Q(1));
     CHECK_THROWS_AS(
@@ -258,8 +250,7 @@ TEST_CASE("grow-exact-rule-that-cannot-cut-throws", "[grow_exact]")
 
 TEST_CASE("grow-exact-rise-on-triangle-circumcenter", "[grow_exact]")
 {
-    // I = the points (0,0,0), (4,0,0), (2,4,0), T the same triangle: the edge maximum is sqrt 5,
-    // and f = 5/2 at the circumcenter (2, 3/2, 0).
+    // I = the corners of T: max f is sqrt 5 on the edges, 5/2 at the circumcenter (2, 3/2, 0).
     const std::vector<Vector3r> V{P3(Q(0), Q(0)), P3(Q(4), Q(0)), P3(Q(2), Q(4))};
     const InputComplex I(V, {{0}, {1}, {2}});
     CHECK(I.sq_dist(P3(Q(2), Q(3, 2))) == Q(25, 4));
@@ -300,8 +291,7 @@ TEST_CASE("grow-exact-rise-on-triangle-no-rational-point", "[grow_exact]")
 
 TEST_CASE("grow-exact-rise-on-triangle-strip", "[grow_exact]")
 {
-    // A segment of I parallel to the plane of T (its curve is a pair of parallel lines) and three
-    // points. Sampled on a fine grid: f < 1.54 on the edges, max f about 1.681 inside.
+    // A segment parallel to T and three points: f < 1.54 on the edges, max f ~ 1.681 inside.
     const std::vector<Vector3r> V{
         P3(Q(-10), Q(0), Q(1)),
         P3(Q(10), Q(0), Q(1)),
@@ -321,11 +311,8 @@ TEST_CASE("grow-exact-rise-on-triangle-strip", "[grow_exact]")
 
 TEST_CASE("grow-exact-rise-on-triangle-four-points", "[grow_exact]")
 {
-    // Two lines through the origin with directions (1,0,1) and (0,1,1): on z = 0 their curves are
-    // the ellipses x^2/2 + y^2 = c^2 and x^2 + y^2/2 = c^2, which meet in 4 points, two by two on
-    // one line x = const; T's legs are along x and y, so two common points have the same first
-    // coordinate and the coordinates must be sheared. A point caps the region. Sampled: f < 1.036
-    // on the edges, max f about 1.0501 inside.
+    // Two lines whose curves on z = 0 meet in 4 points, two with the same x: the coordinates must
+    // be sheared. f < 1.036 on the edges, max f about 1.0501 inside.
     const std::vector<Vector3r> V{
         P3(Q(-5), Q(0), Q(-5)),
         P3(Q(5), Q(0), Q(5)),
@@ -344,8 +331,7 @@ TEST_CASE("grow-exact-dip-on-triangle", "[grow_exact]")
     // I = the point (1,1,1); T = (0,0,0), (3,0,0), (0,3,0): min f = 1 at (1,1,0).
     const InputComplex I(std::vector<Vector3r>{P3(Q(1), Q(1), Q(1))}, {{0}});
     const Vector3r a = P3(Q(0), Q(0)), b = P3(Q(3), Q(0)), c = P3(Q(0), Q(3));
-    // Vertices: f^2 = 3, 6, 6; with delta = 2, tau = 1/2 they are not inside; the edges' smallest
-    // f is sqrt 2 (at (1,0,0) and (0,1,0)) and sqrt(3/2) on the edge x + y = 3.
+    // f^2 = 3, 6, 6 at the vertices; min f = sqrt 2 on the legs, sqrt(3/2) on the edge x + y = 3.
     const auto p = params(Q(2), Q(1, 2), Q(4, 5)); // bound 6/5: T only
     const auto r = dip_on_triangle(I, a, b, c, I.sq_dist(a), I.sq_dist(b), I.sq_dist(c), p);
     REQUIRE(r);
@@ -356,10 +342,8 @@ TEST_CASE("grow-exact-dip-on-triangle", "[grow_exact]")
 
 TEST_CASE("grow-exact-triangle-rules-agree-with-samples", "[grow_exact]")
 {
-    // On the triangles between the points of a grid, around a point, a segment, a triangle and a
-    // tetrahedron: where a rule applies to an edge the triangle is not tested, as the callers do;
-    // otherwise f at the points of a lattice on the triangle never contradicts the answer, the cut
-    // holds the bound of its rule, and the bounds of f hold f.
+    // Triangles of a grid, tested where no rule applies to an edge: f on a lattice agrees with the
+    // answer, the cut holds its bound, and the bounds of f hold f.
     const InputComplex I(
         std::vector<Vector3r>{
             P3(Q(0), Q(0)),
@@ -398,7 +382,7 @@ TEST_CASE("grow-exact-triangle-rules-agree-with-samples", "[grow_exact]")
                     const std::array<Vector3r, 3> t{{g[i], g[j], g[k]}};
                     const std::array<Rational, 3> f2{
                         {I.sq_dist(t[0]), I.sq_dist(t[1]), I.sq_dist(t[2])}};
-                    bool high = false, low = false; // at a point of the lattice
+                    bool high = false, low = false;
                     for (int r = 0; r <= n; ++r)
                         for (int s = 0; r + s <= n; ++s) {
                             Vector3r x;
@@ -437,8 +421,6 @@ TEST_CASE("grow-exact-triangle-rules-agree-with-samples", "[grow_exact]")
     CHECK(rises > 0);
     CHECK(dips > 0);
 }
-
-// ---- the size of a d-simplex against the guard l.
 
 // ---- The forbidden set's own level set (InputComplex::add_forbidden()).
 
@@ -483,8 +465,7 @@ TEST_CASE("grow-exact-forbidden-set", "[grow_exact]")
     REQUIRE(r.has_value());
     CHECK(side(I.sq_dist(r->point), p) == Side::OnLevelSet);
 
-    // max_tol < l: a triangle whose middle is nearer to a vertex of W than l - max_tol, its edges
-    // not.
+    // max_tol < l: a triangle whose middle, not its edges, is nearer than l - max_tol to W.
     const CutParams fine = params(Q(2), Q(1, 8), Q(1, 4));
     const std::vector<Vector3r> w3{P3(Q(0), Q(0), Q(1, 16)), P3(Q(0), Q(0), Q(9))};
     InputComplex K(std::vector<Vector3r>{P3(Q(0), Q(0), Q(-1))}, {{0}});
@@ -521,9 +502,8 @@ TEST_CASE("grow-exact-forbidden-set", "[grow_exact]")
     CHECK_FALSE(L.on_touching_part(lift(at[2])));
 }
 
-// The level set of the forbidden set W meets that of I_0 on the edge from their contact: where the
-// search for the root cut starts, 0.006 from W, f = 0.30023, above delta = 0.3 and within tau. The
-// cut is there.
+// Where the search for the root cut from a contact starts, l = 0.006 from W, f = 0.30023 is within
+// tau above delta = 0.3: the cut is there.
 TEST_CASE("grow-exact-root-from-contact-on-the-level-set", "[grow_exact]")
 {
     const CutParams p = params(Q(3, 10), Q(3, 1000), Q(3, 100));
@@ -551,6 +531,8 @@ TEST_CASE("grow-exact-root-from-contact-on-the-level-set", "[grow_exact]")
     }
 }
 
+// ---- the size of a d-simplex against the guard l.
+
 TEST_CASE("grow-exact-size", "[grow_exact]")
 {
     // The right triangle with legs 1: size 2 - sqrt 2 (about 0.586).
@@ -572,15 +554,13 @@ TEST_CASE("grow-exact-size", "[grow_exact]")
     CHECK(volume(T) == Q(1, 6));
     CHECK(size_sign(T, Q(4226, 10000)) > 0);
     CHECK(size_sign(T, Q(4227, 10000)) < 0);
-    // Off the origin, where the coordinates are no doubles and the edges are short next to them:
-    // the same signs, also next to equality.
+    // Off the origin, where the coordinates are no doubles: the same signs, also next to equality.
     const Rational o = Q(1000001, 3), tiny = Q(1, 1000000000000000);
     const std::array<Vector2r, 3> to{P2(o, o), P2(o + Q(4), o), P2(o, o + Q(3))};
     CHECK(size_sign(to, Q(2)) == 0);
     CHECK(size_sign(to, Q(2) + tiny * tiny) < 0);
     CHECK(size_sign(to, Q(2) - tiny * tiny) > 0);
-    // The tetrahedron (0, 2 e1, 2 e2, e3): volume 2/3, facets 2, 1, 1 and sqrt 6; the size is
-    // 4 / (4 + sqrt 6), about 0.62020410.
+    // (0, 2 e1, 2 e2, e3): volume 2/3, facets 2, 1, 1, sqrt 6; size 4 / (4 + sqrt 6) ~ 0.62020410.
     const std::array<Vector3r, 4> To{
         P3(o, o, o),
         P3(o + Q(2), o, o),
@@ -612,7 +592,6 @@ TEST_CASE("grow-exact-farthest-on-edge", "[grow_exact]")
     // a narrow peak that a point every 1/32 misses: at .51, half as wide as 1/64
     const auto peak = [](const double x) { return std::max(0., 1 - 128 * std::abs(x - .51)); };
     CHECK(farthest_on_edge(peak, 128, 1e-2).first >= .99);
-    // the largest at an end, and a constant
     CHECK(farthest_on_edge([](const double x) { return x; }, 1, 1e-3).second == 1.);
     CHECK(farthest_on_edge([](const double) { return 7.; }, 1, .1).first == 7.);
 }
@@ -620,19 +599,16 @@ TEST_CASE("grow-exact-farthest-on-edge", "[grow_exact]")
 TEST_CASE("grow-exact-acyclic", "[grow_exact]")
 {
     using X = std::array<std::vector<std::vector<size_t>>, 4>;
-    // The gap is one tet (0, 1, 2, 3). Face (1, 2, 3) with its edges and vertices is in O: vertex
-    // 0, the edges (0, 1), (0, 2), (0, 3), the faces (0, 1, 2), (0, 1, 3), (0, 2, 3) are not.
+    // The gap is the tet (0, 1, 2, 3); its face (1, 2, 3) with its faces is in O.
     X one{{{{}}, {{0}, {0}, {0}}, {{0, 1}, {0, 2}, {1, 2}}, {{0, 1, 2}}}};
     CHECK(acyclic(one));
     // Its four faces are in O: to claim it closes a void.
     X filled{{{}, {}, {}, {{}}}};
     CHECK(!acyclic(filled));
-    // Its edges (0, 1) and (2, 3) are in O, two parts that face each other: the other four edges,
-    // the faces and the tet are not. V - E + F - T = 0 - 4 + 4 - 1.
+    // Only its edges (0, 1) and (2, 3) are in O, two parts that face each other.
     X facing{{{}, {{}, {}, {}, {}}, {{0, 2}, {1, 3}, {0, 1}, {2, 3}}, {{0, 1, 2, 3}}}};
     CHECK(!acyclic(facing));
-    // An edge between two parts of O and a triangle whose edges are in O: V - E + F - T = 0, and
-    // two classes.
+    // An edge between two parts of O and a triangle with its edges in O: two classes that cancel.
     X cancel{{{}, {{}}, {{}}, {}}};
     CHECK(!acyclic(cancel));
 }

@@ -107,12 +107,13 @@ if (!r) {
 json_params = spec_engine.inject_defaults(json_params, spec);
 ```
 
-The spec is compiled in: `add_component` runs `jse_add_spec` on `<name>_spec.json`, which
-generates `<name>_spec.hpp`, declaring the accessor above, and a source file holding the JSON,
-both in `generated/<name>/` in the build directory. The [json-spec-engine](https://github.com/geometryprocessing/json-spec-engine)
-checks types, required keys and allowed values; with `strict` off, its default, it accepts keys
-no rule covers, and the component then never reads them. Only topological_offset sets
-`spec_engine.strict = true` and refuses them. tetwild, triwild and simwild do this step through
+The spec is compiled in: `add_component` runs `jse_add_spec` on `<name>_spec.json`, which generates
+`<name>_spec.hpp`, declaring the accessor above, and a source file holding the JSON, both in
+`generated/<name>/` in the build directory. The
+[json-spec-engine](https://github.com/geometryprocessing/json-spec-engine) checks types, required
+keys and allowed values; with `strict` off, its default, it accepts keys no rule covers, and the
+component then never reads them. Only topological_offset and topological_growth set
+`spec_engine.strict = true` and refuse them. tetwild, triwild and simwild do this step through
 `utils::verify_and_setup_logger`
 ([`src/wmtk/utils/DriverPrologue.hpp`](https://github.com/wildmeshing/wildmeshing-toolkit/blob/main/src/wmtk/utils/DriverPrologue.hpp)),
 which also opens `log_file`.
@@ -236,5 +237,5 @@ options of the spec (`input_dir` and `$schema` excepted), and the callers warn a
 - The bindings, on both overloads of `wm.<name>` and of `wm.wildmeshing`:
   ``tetwild has no option `eps_rell` (see help(wildmeshing.tetwild))``.
 
-The warning does not stop the run, and a direct C++ call does not warn. topological_offset, with
-its strict validation, then refuses the key.
+The warning does not stop the run, and a direct C++ call does not warn. topological_offset
+and topological_growth, with their strict validation, then refuse the key.

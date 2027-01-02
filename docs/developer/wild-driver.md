@@ -18,6 +18,7 @@ code runs it; the measurements behind the defaults are in the comments of
 | triwild | `TriWildMesh` | `TriOptimizerMesh` | `mesh_improvement(max_iterations)` |
 | simwild | `SimWildMesh` (3D), `SimWildMeshTri` (2D) | `TetOptimizerMesh`, `TriOptimizerMesh` | `mesh_improvement(max_iterations)`, for the operation `remeshing` |
 | topological_offset | `TopoOffsetTetMesh`, `TopoOffsetTriMesh` | `TetOptimizerMesh`, `TriOptimizerMesh` | its own turns of `local_operations()` while it places the offset front, then `mesh_improvement()` for the final quality pass |
+| topological_growth | `GrowthMesh3d`, `GrowthMesh2d` | `SimWildMesh`, `SimWildMeshTri` | the passes themselves, in its own rounds of growth and remeshing |
 
 The two bases are deliberately separate: the same algorithms on different primitives, with a
 different quality convention (a tet stores AMIPS cubed and the 3D loop reports its cube root; a
@@ -150,13 +151,13 @@ next split pass (`stuck_refine_force_split`), multiplies the sizing scalar of th
 (`stuck_refine_gradation`). After a refinement, the next `stuck_refine_cooldown` iterations do
 not refine.
 
-The floor is `stuck_refine_min_scalar` when that is positive. tetwild, triwild and simwild
-default it to -1, which means `min(1e-3, l_min / l)`: the target length can come down to `l_min`
-(eps, or eps / 2 in simwild). A fixed 1e-3 stops the target length far above eps when eps is
-small. Then cells around vertices the run may not merge, closer together than eps, can never
-be refined, and the run stalls. topological_offset and prismatic_mesh keep 1e-3: they have
-floors of their own. `utils::warn_if_sizing_at_floor()` logs once per run when a refinement
-lowers no vertex of its region because all of them are at the floor.
+The floor is `stuck_refine_min_scalar` when that is positive. tetwild, triwild, simwild and
+topological_growth default it to -1, which means `min(1e-3, l_min / l)`: the target length can come
+down to `l_min` (eps, eps / 2 in simwild, `min_edge_length` in topological_growth). A fixed 1e-3
+stops the target length far above eps when eps is small. Then cells around vertices the run may not
+merge, closer together than eps, can never be refined, and the run stalls. topological_offset and
+prismatic_mesh keep 1e-3: they have floors of their own. `utils::warn_if_sizing_at_floor()` logs
+once per run when a refinement lowers no vertex of its region because all of them are at the floor.
 
 **A sizing mesh.** With a [sizing mesh](../tutorials/workflows/sizing-mesh.md) (the components'
 `sizing_mesh`, a `SizingMesh` in
@@ -270,11 +271,11 @@ The headers list the rest, each with what it may and may not do.
 
 ## Changing the shared code
 
-A change to `TriOptimizerMesh` or `TetOptimizerMesh` changes four components at once, and
-tetwild and simwild also simplify their input with
-[`ShortestEdgeCollapse`](writing-an-operation.md). Run the unit tests of all four
-(`wmtk_test_tetwild`, `wmtk_test_triwild`, `wmtk_test_simwild`, `wmtk_test_topological_offset`)
-and the integration configs in a Release build ([testing](testing.md)). When simwild moved onto
-the bases, the rule was that tetwild's and triwild's output must not move where the copies
-disagreed, and simwild's could; [simwild: behaviours adopted from tetwild /
-triwild](../simwild-adopted-behaviours.md) records each place where it did.
+A change to `TriOptimizerMesh` or `TetOptimizerMesh` changes five components at once
+(topological_growth through simwild's meshes), and tetwild and simwild also simplify their input
+with [`ShortestEdgeCollapse`](writing-an-operation.md). Run the unit tests of all five
+(`wmtk_test_tetwild`, `wmtk_test_triwild`, `wmtk_test_simwild`, `wmtk_test_topological_offset`,
+`wmtk_test_topological_growth`) and the integration configs in a Release build
+([testing](testing.md)). When simwild moved onto the bases, the rule was that tetwild's and
+triwild's output must not move where the copies disagreed, and simwild's could; [simwild: behaviours
+adopted from tetwild / triwild](../simwild-adopted-behaviours.md) records each place where it did.

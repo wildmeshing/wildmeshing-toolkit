@@ -41,6 +41,7 @@ add_subdirectory("simwild/wmtk/components/simwild")
 add_subdirectory("c1_simplification/wmtk/components/c1_simplification")
 add_subdirectory("manifold_extraction/wmtk/components/manifold_extraction")
 add_subdirectory("topological_offset/wmtk/components/topological_offset")
+add_subdirectory("topological_growth/wmtk/components/topological_growth")
 add_subdirectory("prismatic_mesh/wmtk/components/prismatic_mesh")
 add_subdirectory("tracking/wmtk/components/tracking")
 

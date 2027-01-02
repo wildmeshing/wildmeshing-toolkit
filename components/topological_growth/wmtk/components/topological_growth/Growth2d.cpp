@@ -1,5 +1,4 @@
-// The growth loop on triangle meshes: the set-up, the rounds, the pass from I, the trials, the
-// max_tol cuts, the exit test and the sizing. The 3D twin is Growth3d.cpp.
+// The growth loop on triangle meshes. The 3D twin is Growth3d.cpp.
 #include "Growth2d.hpp"
 
 #include <igl/Timer.h>
@@ -11,8 +10,8 @@
 #include <limits>
 
 namespace {
-// A way round `private`: trial_end() writes back two private members of wmtk::TriMesh, which only
-// an explicit instantiation may name from outside.
+// trial_end() writes back two private members of wmtk::TriMesh, which only an explicit
+// instantiation may name from outside.
 auto connectivity_2d();
 template <auto V, auto T>
 struct Connectivity2d
@@ -26,14 +25,15 @@ template struct Connectivity2d<
 constexpr double inf = std::numeric_limits<double>::infinity();
 } // namespace
 
-namespace wmtk::components::topological_offset {
+namespace wmtk::components::topological_growth {
 
-Growth2d::Growth2d(TopoOffsetTriMesh& mesh)
+Growth2d::Growth2d(GrowthMesh2d& mesh)
     : m_mesh(mesh)
     , m_scaffold(mesh)
     , m_operation(mesh, m_scaffold)
-    , m_l(mesh.m_offset_params.t_ops_growth_termination_len)
+    , m_l(mesh.m_offset_params.min_edge_length)
 {
+    m_mesh.m_growth = &m_operation;
     m_scaffold.label_input();
     m_scaffold.add_input_envelope();
     m_scaffold.read_features();
@@ -56,17 +56,16 @@ void Growth2d::init_sizing()
 void Growth2d::run()
 {
     const Parameters& params = m_mesh.m_offset_params;
-    if (params.debug_output) write_frame(params.output_path + "_grow_mesh_start.vtu");
+    write_frame("start");
     m_scaffold.check_input();
     init_sizing();
     const std::vector<size_t> vs = m_scaffold.all_vids();
     logger().info(
-        "\t[grow] start: delta {:.6g}, tol {:.3g}, l {:.3g}, max_tol {:.3g}, front vertices "
-        "{}",
+        "\t[grow] start: delta {:.6g}, tol {:.3g}, l {:.3g}, max_tol {}, front vertices {}",
         m_operation.delta(),
         m_operation.tau(),
         m_l,
-        params.t_ops_grow_max_tol,
+        params.use_max_tol ? fmt::format("{:.3g}", params.max_tol) : "off",
         std::count_if(vs.begin(), vs.end(), [&](const size_t v) {
             return m_scaffold.on_front(v);
         }));
@@ -87,8 +86,8 @@ void Growth2d::run()
             log.front = m_front;
         }
         log.t_exit = timer.getElapsedTimeInSec();
-        log.folds = log.folds_after = m_mesh.count_folds(nullptr, true).folds;
-        if (params.debug_output) m_mesh.write_debug_frame(fmt::format("r{}_growth", m_round));
+        write_frame(fmt::format("r{}_growth", m_round));
+        log.folds = log.folds_after = m_mesh.count_folds();
         // After an undone pass from I in any case: the pass needs a finer start, and O is I.
         const bool remeshes = params.remeshing_during_optim || !m_redo_vs.empty();
         if (!m_stopped && !log.done && remeshes) {
@@ -96,9 +95,8 @@ void Growth2d::run()
             remesh();
             if (m_redo_vs.empty()) stall_test_remeshed();
             log.t_remesh = timer.getElapsedTimeInSec();
-            if (params.debug_output)
-                m_mesh.write_debug_frame(fmt::format("r{}_remeshing", m_round));
-            log.folds_after = m_mesh.count_folds(nullptr, true).folds;
+            write_frame(fmt::format("r{}_remeshing", m_round));
+            log.folds_after = m_mesh.count_folds();
         }
         log_round(m_round, log, 2);
         m_mesh.m_converged = log.done;
@@ -116,14 +114,13 @@ void Growth2d::run()
         std::min(m_round, params.max_rounds),
         total.getElapsedTimeInSec(),
         faults_left(m_front, left, m_operation.tau(), m_mesh.m_converged));
-    if (params.debug_output) write_frame(params.output_path + "_grow_mesh_end.vtu");
+    write_frame("end");
     warn_of_faults(m_front, left, tag_output(), 2);
     m_mesh.warn_if_offset_reaches_domain_boundary();
     if (!m_mesh.m_converged && params.throw_on_nonconvergence)
         log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow did not converge and throw_on_nonconvergence is set; see the "
+            "The offset did not converge and throw_on_nonconvergence is set; see the "
             "warnings above");
-    m_mesh.m_edge_split_mode = EdgeSplitMode::Midpoint;
     m_mesh.consolidate_mesh();
 }
 
@@ -138,7 +135,6 @@ void Growth2d::grow()
     if (m_redo_first) m_operation.cut_before_pass();
     copy_all();
     if (m_redo_first) first_pass();
-    // Not in round 1, also if it keeps the pass from I.
     if (m_redo_vs.empty() && m_round > 1) trials();
     max_tol_cuts();
 }
@@ -189,8 +185,8 @@ bool Growth2d::may_take(const size_t s)
     });
 }
 
-// See Growth3d::partial_takes(). A gap is a strip of triangles, each with vertices on both of its
-// sides: only the one at its closed end can be claimed, then the next one.
+// A gap nearer than l is a strip of triangles, each with vertices on both of its sides: only the
+// one at its closed end can be claimed, then the next one.
 bool Growth2d::partial_takes(const size_t s)
 {
     if (!m_scaffold.on_front(s) || m_operation.beyond(s) || !m_operation.off_level_set(s) ||
@@ -205,7 +201,7 @@ bool Growth2d::partial_takes(const size_t s)
         for (const size_t f2 : gap)
             for (const size_t v : m_scaffold.sorted_tri(f2)) at[v].push_back(f2);
     }
-    Queue vs, next; // next: those around the claims
+    Queue vs, next;
     for (const auto& [v, fs] : at) {
         m_queue3.erase(m_operation.key(v)); // it would find the gap as this leaves it
         if (m_scaffold.inO_v(v)) vs.insert(m_operation.key(v));
@@ -260,8 +256,6 @@ void Growth2d::empty_queue1()
     }
 }
 
-// A vertex may be taken from queue 2 more than once: after a gap cut it goes to queue 1, and back
-// while one is due there, so at most 1 + log2(longest edge at it / l) times.
 void Growth2d::grow_front()
 {
     empty_queue1();
@@ -301,8 +295,7 @@ void Growth2d::first_pass()
     std::vector<Vector2d> folds; // the fold vertices it made
     if (!m_stopped) {
         const std::vector<size_t> vs = m_scaffold.all_vids();
-        // A vertex that the pass made does not count: the undo removes it, and with it the place to
-        // refine.
+        // A vertex the pass made does not count: the undo removes it and its place to refine.
         for (const size_t v : vs)
             if (v < m_trial.first_vertex && m_operation.off_level_set(v) && !unreachable(v))
                 m_redo_vs.push_back(v);
@@ -396,7 +389,7 @@ bool Growth2d::was_on_front(const E2& e)
 
 bool Growth2d::trial_ok()
 {
-    std::vector<size_t> vs; // the vertices it may have changed
+    std::vector<size_t> vs;
     for (const size_t v : m_trial.changed)
         if (m_scaffold.is_live(v)) vs.push_back(v);
     const auto left = [&](const size_t v) {
@@ -413,8 +406,8 @@ bool Growth2d::trial_ok()
         left(size_t(m_trial.vertex)))
         return false;
     const std::vector<E2> es = m_scaffold.front_edges_at(vs);
-    // A cut of max_tol makes no front edge as far past max_tol as the one cut, and none from a
-    // vertex it had shorter than l: so only finitely many are kept, as f is 1-Lipschitz.
+    // A max_tol cut makes no front edge as far off as the one cut, and none from an old vertex
+    // shorter than l: so only finitely many are kept.
     for (const E2& e : es) {
         if (m_operation.distance_off_e(e) >= m_trial.distance_off && !was_on_front(e)) return false;
         if (m_trial.vertex < 0 && e[0] < m_trial.first_vertex && e[1] >= m_trial.first_vertex &&
@@ -520,8 +513,7 @@ void Growth2d::trials()
                 again = true;
                 continue;
             }
-            // The gap cut is kept in any case: it changes no label. It can put a vertex on a front
-            // edge.
+            // The gap cut is kept in any case: it changes no label.
             trial_begin(m_scaffold.fids_at(v), inf);
             keep_star(v);
             again = gap_cut(v) || again;
@@ -618,7 +610,6 @@ bool Growth2d::forbidden_in_gap(const size_t f)
 {
     if (m_scaffold.inO_f(f)) return false;
     if (!m_scaffold.allowed_f(f)) return true;
-    // with a forbidden set, the front has its level set to reach in a triangle with a beyond vertex
     const F3 q = m_mesh.oriented_tri_vids(f);
     if (m_operation.has_forbidden() &&
         std::any_of(q.begin(), q.end(), [&](const size_t v) { return m_operation.beyond(v); }))
@@ -708,7 +699,8 @@ bool Growth2d::leads_out(const size_t s, const size_t f)
     return true;
 }
 
-// See Growth3d::unreachable().
+// A forbidden region behind the front is a gap that O cannot fill, but it does not block the
+// allowed triangles beside it: only leads_out() tells.
 bool Growth2d::unreachable(const size_t v)
 {
     if (m_operation.beyond(v)) return false; // O can give up the triangles at it
@@ -719,8 +711,7 @@ bool Growth2d::unreachable(const size_t v)
         return false;
     if (std::any_of(fs.begin(), fs.end(), [&](const size_t f) { return leads_out(v, f); }))
         return false;
-    // An edge with a point beyond the level set: the mesh is too coarse to show it, and a finer one
-    // lets v reach it.
+    // An edge with a point beyond the level set: a finer mesh lets v reach it.
     for (const size_t f : fs)
         if (open_cell(f) && !forbidden_in_gap(f))
             for (const E2& e : m_scaffold.edges_of(m_scaffold.sorted_tri(f)))
@@ -765,7 +756,7 @@ void Growth2d::stall_test(Stall& s, const double worst)
     s.worst = worst;
 }
 
-// As in 3D.
+// Reads the worst triangle the remeshing leaves: one Growth just made may be gone after it.
 void Growth2d::stall_test_remeshed()
 {
     const double worst = worst_energy();
@@ -858,7 +849,7 @@ void Growth2d::grade_sizing(const std::set<size_t>& from)
     }
 }
 
-// As in 3D.
+// With several entries in a piece of O the nearest input decides; of two as near, the first.
 size_t Growth2d::tag_output()
 {
     std::vector<size_t> piece;
@@ -878,39 +869,33 @@ size_t Growth2d::tag_output()
         double least = inf;
         for (size_t k = 0; k < m_scaffold.group().size(); ++k) {
             if (!groups[piece[q[0]]].count(m_scaffold.group()[k])) continue;
-            const double d = m_mesh.side_distance(k, c);
+            const double d = m_mesh.m_inputs[k](grow_exact::lift(c));
             if (d < least) entries[f] = k;
             least = std::min(d, least);
         }
     }
     m_mesh.set_offset_tri_tags(entries);
-    m_mesh.release_covered_edge_tags();
     m_mesh.untrack_covered_boundaries();
     return n;
 }
 
-void TopoOffsetTriMesh::t_ops_grow()
+void GrowthMesh2d::grow()
 {
-    if (!m_band_exact)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the band integral is not built");
     Growth2d(*this).run();
 }
 
 bool Growth2d::operate(const size_t s)
 {
-    // A new simplex takes the permission of the one it lies in. But a forbidden edge with a beyond
-    // end does not count (permission_counts()), and the part of it that its root cut leaves on this
-    // side of the level set does, so a gap cut can be due now. Then s claims nothing yet:
-    // after_operation() queues it again, and it is taken for the gap cut.
+    // A root cut of a forbidden edge can make a gap cut due: the part left inside the level set
+    // counts (permission_counts()). Then after_operation() queues s again for the gap cut.
     if (m_operation.cut_star(s) && gap_cut_due(s).n > 0) return false;
     const bool claim = !m_operation.beyond(s);
     const std::vector<size_t> T = m_operation.cells_to_relabel(s, claim);
     return !T.empty() && m_scaffold.relabel(T, claim);
 }
 
-// A triangle inverted in its rounded positions only is no failure. After a failure the run stops at
-// once; the mesh is written if undoing the trial under way removes the triangle, else the check at
-// the end of the component throws.
+// A triangle inverted in its rounded positions only is no failure. After a failure the run stops;
+// if undoing the trial does not remove the triangle, the check at the end of the component throws.
 bool Growth2d::positively_oriented()
 {
     std::set<size_t> fs;
@@ -940,12 +925,14 @@ bool Growth2d::gap_cut(const size_t s)
     return m_scaffold.gap_cut(s, m_operation.beyond_in_star(s));
 }
 
-void Growth2d::write_frame(const std::string& path)
+void Growth2d::write_frame(const std::string& name)
 {
+    const Parameters& params = m_mesh.m_offset_params;
+    if (!params.debug_output) return;
     const std::vector<size_t> vs = m_scaffold.all_vids();
     Eigen::VectorXd f(vs.size());
     for (size_t i = 0; i < vs.size(); ++i) f[i] = m_operation.dist(vs[i]);
-    m_scaffold.write_frame(path, f);
+    m_scaffold.write_frame(params.output_path + "_grow_mesh_" + name + ".vtu", f);
 }
 
 std::set<size_t> Growth2d::reachable_folds(const std::vector<size_t>& vs)
@@ -979,4 +966,4 @@ FoldCounts Growth2d::folds_left()
     return n;
 }
 
-} // namespace wmtk::components::topological_offset
+} // namespace wmtk::components::topological_growth

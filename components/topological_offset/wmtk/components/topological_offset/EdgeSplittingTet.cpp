@@ -202,18 +202,6 @@ bool TopoOffsetTetMesh::marching_split_edge_before(const Tuple& t)
             cache.split_fraction = Rational(0.5);
             ++m_marching_midpoint_splits;
         }
-    } else if (m_edge_split_mode == EdgeSplitMode::TSplit) {
-        // Growth's split: at the fraction m_t_split holds, from the end it names. As 2D's.
-        const TSplitPlacement& placement = m_t_split.local();
-        const size_t from = placement.from;
-        if (from != cache.v1_id && from != cache.v2_id) {
-            log_and_throw_error("t_split: vertex {} is no end of the edge split", from);
-        }
-        const size_t to = from == cache.v1_id ? cache.v2_id : cache.v1_id;
-        const Vector3d& pf = VA[from].m_posf;
-        p_new = pf + placement.fraction.to_double() * (VA[to].m_posf - pf);
-        cache.split_from = from;
-        cache.split_fraction = placement.fraction;
     } else {
         log_and_throw_error("Invalid edge split mode.");
     }
@@ -378,7 +366,6 @@ bool TopoOffsetTetMesh::marching_split_edge_after(const Tuple& t)
 
     // vertex attribute
     m_vertex_extra[v_id] = cache.new_v_extra;
-    if (m_edge_split_mode == EdgeSplitMode::TSplit) m_t_split.local().new_vertex = v_id;
     // At the double point marching_split_edge_before() computed if it inverts no child, else at
     // the exact point of the edge it stands for, un-rounded (place_split_vertex_at()): an end
     // handed on in V_rational can make the double one invert a child. Until 2026-11-25 the split
@@ -503,16 +490,6 @@ bool TopoOffsetTetMesh::marching_split_edge_after(const Tuple& t)
             m_feature_edge_attribute[tuple_from_edge({{v2_id, v_id}}).eid(*this)] =
                 cache.split_edge_tags;
         }
-    }
-
-    // Growth: the state the engine's rules read, as the engine's split writes it: the new vertex on
-    // the input complex iff its label is 1, and each new tet's stored quality; and the new vertex's
-    // entry of offsets, that of the simplex it is on.
-    if (m_offset_params.t_ops_grow) {
-        m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
-        m_vertex_extra[v_id].offset =
-            m_vertex_extra[v_id].label != 0 ? m_vertex_extra[v1_id].offset : -1;
-        for (const Tuple& l : locs) set_cell_quality(l.tid(*this), get_quality(l));
     }
 
     return true;
@@ -728,15 +705,6 @@ bool TopoOffsetTetMesh::split_face_after(const Tuple& t)
         }
     }
 
-    // Growth: as marching_split_edge_after().
-    if (m_offset_params.t_ops_grow) {
-        m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
-        m_vertex_extra[v_id].offset =
-            m_vertex_extra[v_id].label != 0 ? m_vertex_extra[v1_id].offset : -1;
-        for (const Tuple& l : get_one_ring_tets_for_vertex(t.switch_vertex(*this))) {
-            set_cell_quality(l.tid(*this), get_quality(l));
-        }
-    }
     return true;
 }
 
@@ -851,13 +819,6 @@ bool TopoOffsetTetMesh::split_tet_after(const Tuple& t)
         }
     }
 
-    // Growth: as marching_split_edge_after().
-    if (m_offset_params.t_ops_grow) {
-        m_vertex_extra[v_id].m_is_on_input = m_vertex_extra[v_id].label == 1;
-        for (const Tuple& l : get_one_ring_tets_for_vertex(t.switch_vertex(*this))) {
-            set_cell_quality(l.tid(*this), get_quality(l));
-        }
-    }
     return true;
 }
 

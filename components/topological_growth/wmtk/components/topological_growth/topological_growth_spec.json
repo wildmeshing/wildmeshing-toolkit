@@ -1,0 +1,410 @@
+[
+  {
+    "pointer": "/",
+    "type": "object",
+    "required": [
+      "application",
+      "input",
+      "offsets"
+    ],
+    "optional": [
+      "output",
+      "input_dir",
+      "envelope",
+      "forbidden",
+      "self_contact",
+      "front_conv",
+      "front_conv_rel",
+      "use_max_tol",
+      "max_tol",
+      "max_tol_rel",
+      "min_edge_length",
+      "min_edge_length_rel",
+      "max_rounds",
+      "remeshing_during_optim",
+      "stop_energy",
+      "length",
+      "length_rel",
+      "sizing_gradation",
+      "envelope_size",
+      "envelope_size_rel",
+      "zero_width_envelope",
+      "order2_envelope_ratio",
+      "feature_envelope_ratio",
+      "foldover_angle",
+      "smoothing_mode",
+      "w_amips",
+      "project_line_search_steps",
+      "project_line_search_nested_steps",
+      "split_high_valence_threshold",
+      "stuck_refine_stall_eps",
+      "stuck_refine_cooldown",
+      "stuck_refine_num_worst",
+      "stuck_refine_rings",
+      "stuck_refine_factor",
+      "stuck_refine_min_scalar",
+      "stuck_refine_gradation",
+      "stuck_refine_force_split",
+      "num_threads",
+      "check_manifoldness",
+      "throw_on_nonconvergence",
+      "throw_on_fail",
+      "report",
+      "log_file",
+      "save_vtu",
+      "DEBUG_output",
+      "perform_sanity_checks"
+    ],
+    "doc": "Grows an offset from a selection of a tagged tet or triangle mesh to a target distance, and remeshes around it. Each round claims the cells around each front vertex up to the level set, or gives up those past it, each time only if the topology does not change; then splits, collapses, swaps and smoothing remesh around the front. The run ends when every front vertex is within front_conv of the level set where it can reach it, the front between them is within max_tol (only with use_max_tol) or the mesh there is at its smallest size, and no cell is above stop_energy; or after max_rounds. At the end it warns of front vertices off the level set, front edges and triangles past max_tol, folds, an offset cut off by the domain, and no offset at all."
+  },
+  {
+    "pointer": "/application",
+    "type": "string",
+    "options": [
+      "topological_growth"
+    ],
+    "doc": "Must be \"topological_growth\"."
+  },
+  {
+    "pointer": "/input",
+    "type": "string",
+    "doc": "Input mesh (.msh): a tet mesh (3D) or a triangle mesh (2D) that fills its bounding box, as tetwild, triwild and simwild write it. Its face tags (2D: edge tags), edge tags and point labels can be named in a selection, are held during the run and are written back."
+  },
+  {
+    "pointer": "/output",
+    "type": "string",
+    "default": "out",
+    "doc": "Output file name, without extension."
+  },
+  {
+    "pointer": "/input_dir",
+    "type": "string",
+    "default": "",
+    "doc": "Directory the input paths are relative to. Set by the application, not by the user."
+  },
+  {
+    "pointer": "/envelope",
+    "type": "string",
+    "default": "",
+    "doc": "The envelope mesh that came with a tagged input (tetwild, triwild and simwild return it): a mesh name on the memory route, a file path relative to input_dir on the file route. The held surfaces are held to it instead of to the faces received, and the result's envelope adds the band's boundary. Empty: the faces received."
+  },
+  {
+    "pointer": "/offsets",
+    "type": "list",
+    "doc": "The offsets to make in one run. They grow at the same time, from their own selections, and need one distance. Their parts stay apart as the parts of one offset do (self_contact), and where their inputs touch, a cell is of the nearest one. Example: [{\"selection\": \"tag_0\", \"target_distance\": 0.1}]."
+  },
+  {
+    "pointer": "/offsets/*",
+    "type": "object",
+    "required": [
+      "selection"
+    ],
+    "optional": [
+      "output_tags",
+      "target_distance",
+      "target_distance_rel"
+    ],
+    "doc": "One offset: what it grows from (selection), the tags its cells take (output_tags), and its distance (target_distance or target_distance_rel)."
+  },
+  {
+    "pointer": "/offsets/*/selection",
+    "type": "string",
+    "labels": "expression",
+    "doc": "What this offset grows from. Either a tag expression: 'tag_0' (a solid, or a sheet, curve or points if the name is a face tag, edge tag or point label), 'yellow | red', 'yellow & red' (the faces of yellow that bound red). Or the names of tracked features, as the log lists them, joined by ' ; ': \"region A\", \"surface A | B\" (3D), \"curve A | B\", \"point A\"."
+  },
+  {
+    "pointer": "/offsets/*/output_tags",
+    "type": "list",
+    "default": [
+      "newtag"
+    ],
+    "doc": "Tags the offset's cells take: [\"ambient\"] for the background, or body tags (a new name makes a new tag). Not both, not empty, and no overlay tag; a cell keeps the overlays it already carries."
+  },
+  {
+    "pointer": "/offsets/*/output_tags/*",
+    "type": "string",
+    "labels": "new",
+    "doc": "A tag."
+  },
+  {
+    "pointer": "/offsets/*/target_distance",
+    "type": "float",
+    "default": -1.0,
+    "doc": "Offset distance, in mesh units. <= 0: use target_distance_rel."
+  },
+  {
+    "pointer": "/offsets/*/target_distance_rel",
+    "type": "float",
+    "default": 0.01,
+    "doc": "Offset distance as a fraction of the bounding-box diagonal. Used when target_distance <= 0."
+  },
+  {
+    "pointer": "/forbidden",
+    "type": "list",
+    "default": [],
+    "doc": "The tracked features that no offset of the run may take or touch, by their names as the log lists them, e.g. [\"region tag_1\", \"surface ambient | tag_2\"]. Everything else is allowed. The front keeps the distance min_edge_length from them."
+  },
+  {
+    "pointer": "/forbidden/*",
+    "type": "string",
+    "doc": "The name of a tracked feature."
+  },
+  {
+    "pointer": "/self_contact",
+    "type": "bool",
+    "default": false,
+    "doc": "Whether two parts of the offsets may meet, of one offset or of two. false: they stay apart, with cells between them."
+  },
+  {
+    "pointer": "/front_conv",
+    "type": "float",
+    "default": -1.0,
+    "doc": "tau, the tolerance at the vertices of the front, in mesh units: a vertex is on the level set if its distance to the input is within tau of target_distance. Smaller than target_distance. <= 0: use front_conv_rel."
+  },
+  {
+    "pointer": "/front_conv_rel",
+    "type": "float",
+    "default": 0.01,
+    "doc": "tau as a fraction of target_distance. Used when front_conv <= 0."
+  },
+  {
+    "pointer": "/use_max_tol",
+    "type": "bool",
+    "default": false,
+    "doc": "Whether the front is also held to the level set between its vertices: a front edge or triangle with a point farther than max_tol from the level set is cut there. false: only the vertices of the front are held, within front_conv; max_tol and max_tol_rel are not read. Beside a forbidden feature the front is held between its vertices in both cases, within max(front_conv, min_edge_length)."
+  },
+  {
+    "pointer": "/max_tol",
+    "type": "float",
+    "default": -1.0,
+    "doc": "Read only with use_max_tol. The tolerance on the front between its vertices, in mesh units, larger than front_conv. A cut that makes a front edge shorter than min_edge_length, from a vertex that the front had before, is undone, so a max_tol below front_conv + min_edge_length may not be reached. <= 0: use max_tol_rel."
+  },
+  {
+    "pointer": "/max_tol_rel",
+    "type": "float",
+    "default": 0.1,
+    "doc": "Read only with use_max_tol. max_tol as a fraction of target_distance. Used when max_tol <= 0."
+  },
+  {
+    "pointer": "/min_edge_length",
+    "type": "float",
+    "default": -1.0,
+    "doc": "The smallest target length, in mesh units. Nothing below it is refined, and a cell smaller than it that keeps the offset from growing is left as it is. <= 0: use min_edge_length_rel."
+  },
+  {
+    "pointer": "/min_edge_length_rel",
+    "type": "float",
+    "default": 0.02,
+    "doc": "The smallest target length as a fraction of target_distance. Used when min_edge_length <= 0."
+  },
+  {
+    "pointer": "/max_rounds",
+    "default": 30,
+    "type": "int",
+    "doc": "Most rounds of the loop. Running out is a warning, not an error."
+  },
+  {
+    "pointer": "/remeshing_during_optim",
+    "type": "bool",
+    "default": true,
+    "doc": "Remesh around the offset after each round of growth. false: the offset grows once from the input and nothing is remeshed around it. Only where that growth is undone, splits and swaps make the mesh finer before it is made again. The run then does not ask for stop_energy, and it converges only if the front is within front_conv, and max_tol with use_max_tol, wherever it can reach the level set, whatever the smallest size."
+  },
+  {
+    "pointer": "/stop_energy",
+    "type": "float",
+    "default": -1,
+    "doc": "A run has converged only when no cell has an AMIPS energy above this (remeshing_during_optim false: not asked). Negative: no quality is asked for, and the offset can end with thin cells. Do not set it far below what the mesh can reach."
+  },
+  {
+    "pointer": "/length",
+    "type": "float",
+    "default": -1.0,
+    "doc": "Base target edge length, in mesh units. <= 0: use length_rel."
+  },
+  {
+    "pointer": "/length_rel",
+    "type": "float",
+    "default": 0.05,
+    "doc": "Base target edge length, as a fraction of the bounding-box diagonal; the sizing field scales it per vertex. Used when length <= 0."
+  },
+  {
+    "pointer": "/sizing_gradation",
+    "type": "float",
+    "default": 2.0,
+    "doc": "Neighbouring vertices' sizing values may differ by at most this factor; <= 1 = no gradation."
+  },
+  {
+    "pointer": "/envelope_size",
+    "type": "float",
+    "default": -1.0,
+    "doc": "Half-width of the envelope that holds the held surfaces, in mesh units. Must be below target_distance - front_conv, decided exactly. <= 0: use envelope_size_rel."
+  },
+  {
+    "pointer": "/envelope_size_rel",
+    "type": "float",
+    "default": 0.001,
+    "doc": "Half-width of the envelope that holds the held surfaces (region boundaries, the input, face tags), as a fraction of the bounding-box diagonal. Used when envelope_size <= 0; the same bound."
+  },
+  {
+    "pointer": "/zero_width_envelope",
+    "type": "bool",
+    "default": false,
+    "doc": "Hold the held surfaces, their rims and the curves where labels meet exactly, at width zero, instead of within envelope_size: a held vertex moves only within its surface or along its curve, an anchor not at all, each decided by exact predicates. A vertex whose double position is off the input keeps its exact position (reported, not an error). envelope_size and the ratios then size nothing held. Needs smoothing_mode projected. The front keeps its width (min_edge_length)."
+  },
+  {
+    "pointer": "/order2_envelope_ratio",
+    "type": "float",
+    "default": 1.0,
+    "doc": "Radius of the envelopes that hold the held surfaces' rims and the edges where labelled regions meet, and of the anchors where those curves end or three meet, as a fraction of envelope_size. 2D: the anchors only."
+  },
+  {
+    "pointer": "/feature_envelope_ratio",
+    "type": "float",
+    "default": 1.0,
+    "doc": "Radius of the envelopes that hold the input's curves (a curve offset's segments, edge tags) and of the anchors at their ends, at isolated points and at input points, as a fraction of envelope_size. 2D: the anchors only."
+  },
+  {
+    "pointer": "/foldover_angle",
+    "type": "float",
+    "default": 30.0,
+    "min": 0.0,
+    "max": 180.0,
+    "doc": "The angle in degrees that defines a fold of the front: an edge (2D: a vertex) whose two front faces point within this angle of opposite, at least one of them more than this angle from the direction in which the distance grows. The first growth from the input is undone, and the mesh made finer, where it leaves folds."
+  },
+  {
+    "pointer": "/smoothing_mode",
+    "type": "string",
+    "default": "projected",
+    "options": [
+      "projected",
+      "penalty"
+    ],
+    "doc": "How smoothing moves a vertex held on a surface. projected (default): smooth as if free, then project back onto the surface, taking the first projection that does not invert and lowers the worst element. penalty: minimise AMIPS plus a penalty on the distance to the surface (see w_amips); rests slightly off the surface."
+  },
+  {
+    "pointer": "/w_amips",
+    "type": "float",
+    "default": 0.0001,
+    "doc": "When smoothing a held vertex, the weight of the AMIPS term against the distance-to-surface term (which gets 1 - w_amips)."
+  },
+  {
+    "pointer": "/project_line_search_steps",
+    "type": "int",
+    "default": 12,
+    "doc": "Halvings tried by the projected smoothing's line search before it gives up on a vertex."
+  },
+  {
+    "pointer": "/project_line_search_nested_steps",
+    "type": "int",
+    "default": 0,
+    "doc": "After the projected line search gives up, bisect this many times between each candidate and its projection to still move the vertex toward the surface; 0 = off."
+  },
+  {
+    "pointer": "/split_high_valence_threshold",
+    "type": "int",
+    "default": 0,
+    "doc": "Above this many incident cells, a vertex accepts only one valence-raising split per pass, spreading refinement; 0 = off."
+  },
+  {
+    "pointer": "/stuck_refine_stall_eps",
+    "type": "float",
+    "default": 0.1,
+    "doc": "Where the worst element is above stop_energy, the sizing is refined around it when its energy falls by at most this fraction of what it still lies above stop_energy; 0 = only when it does not fall."
+  },
+  {
+    "pointer": "/stuck_refine_cooldown",
+    "type": "int",
+    "default": 1,
+    "doc": "Rounds to wait after such a refinement before the next."
+  },
+  {
+    "pointer": "/stuck_refine_num_worst",
+    "type": "int",
+    "default": 0,
+    "doc": "How many of the worst elements seed the refinement; 0 = every element whose energy is at least 100, or at least both stop_energy and a hundredth of the worst one."
+  },
+  {
+    "pointer": "/stuck_refine_rings",
+    "type": "int",
+    "default": 0,
+    "doc": "Rings grown around each seed before its sizing is lowered."
+  },
+  {
+    "pointer": "/stuck_refine_factor",
+    "type": "float",
+    "default": 0.5,
+    "doc": "Factor the refinement multiplies the seeds' sizing by."
+  },
+  {
+    "pointer": "/stuck_refine_min_scalar",
+    "type": "float",
+    "default": -1,
+    "doc": "Floor of the sizing the refinement can set. Negative: min(0.001, min_edge_length / target length), so that it can reach min_edge_length."
+  },
+  {
+    "pointer": "/stuck_refine_gradation",
+    "type": "float",
+    "default": 2.0,
+    "doc": "Neighbouring sizing values may differ by at most this factor after the refinement; <= 1 = no gradation."
+  },
+  {
+    "pointer": "/stuck_refine_force_split",
+    "type": "bool",
+    "default": true,
+    "doc": "Also split each seed's longest edge once."
+  },
+  {
+    "pointer": "/num_threads",
+    "type": "int",
+    "default": 0,
+    "doc": "Threads for the remeshing passes and, in 3D, for what the rest of the growth reads. 0 = single-threaded."
+  },
+  {
+    "pointer": "/check_manifoldness",
+    "type": "bool",
+    "default": true,
+    "doc": "Check that the front is a manifold surface: at the start (throws if not) and at the end (logs an error if not)."
+  },
+  {
+    "pointer": "/throw_on_nonconvergence",
+    "type": "bool",
+    "default": false,
+    "doc": "Throw when the run ends without convergence, instead of warning. Off: the offset is still written."
+  },
+  {
+    "pointer": "/throw_on_fail",
+    "type": "bool",
+    "default": false,
+    "doc": "Throw when some output vertices cannot be rounded to float64, instead of logging an error."
+  },
+  {
+    "pointer": "/report",
+    "type": "string",
+    "default": "",
+    "doc": "Write a JSON report of the result and the run (counts, time, convergence) to this file."
+  },
+  {
+    "pointer": "/log_file",
+    "type": "string",
+    "default": "",
+    "doc": "Also write the log to this file."
+  },
+  {
+    "pointer": "/save_vtu",
+    "type": "bool",
+    "default": false,
+    "doc": "Also write the result as .vtu, with the tags as fields, per-element AMIPS and, in 3D, per-vertex distance_over_target."
+  },
+  {
+    "pointer": "/DEBUG_output",
+    "type": "bool",
+    "default": false,
+    "doc": "Write the mesh with the offset and the forbidden features at the start, after the growth and the remeshing of each round, and at the end (<output>_grow_mesh_*.vtu), and the tracked features (<output>_grow_features.json). Changes no result."
+  },
+  {
+    "pointer": "/perform_sanity_checks",
+    "type": "bool",
+    "default": false,
+    "doc": "Check that no element of the input is inverted and, in 3D, that no pass of surface swaps changes the topology of the held surfaces. Slow; for debugging."
+  }
+]

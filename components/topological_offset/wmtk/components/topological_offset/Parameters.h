@@ -4,9 +4,6 @@
 #include <wmtk/Types.hpp>
 #include <wmtk/components/simwild/expression_parser/Expression.hpp>
 #include <wmtk/components/simwild/expression_parser/Parser.hpp>
-#include <wmtk/utils/Rational.hpp>
-
-#include <algorithm>
 
 using ExpressionPtr = wmtk::components::simwild::expression_parser::ExpressionPtr;
 
@@ -34,9 +31,6 @@ struct Parameters : public wmtk::OptimizerParameters
         /// the mesh's tags (topological_offset.cpp), which exist only once the mesh is read.
         std::string selection;
         ExpressionPtr expression;
-        /// Under Growth: the selection names tracked features ("region ...", "surface ...", "curve
-        /// ...", "point ...", joined by " ; "), not a tag expression (label_input_complex()).
-        bool feature_selection = false;
         /// The side of the selection's boundary the band grows on (the spec's `direction`): away
         /// from its cells, into them, or both.
         enum class Direction { Out, In, Both };
@@ -124,20 +118,6 @@ struct Parameters : public wmtk::OptimizerParameters
     /// (TopoOffsetTriMesh / TopoOffsetTetMesh::label_growth()). With optimize_offset false the
     /// grown band is the result. On by default since 2026-11-25 (Uday).
     bool label_growth = true;
-    /// Growth (EXPERIMENTAL_t_ops_grow, see the spec) in place of the march, label growth and the
-    /// optimization.
-    bool t_ops_grow = false;
-    /// Pairs of names, each with "forbid" or an empty string: what Growth may touch
-    /// (EXPERIMENTAL_t_ops_allow_contact, see the spec).
-    std::vector<std::array<std::string, 3>> t_ops_allow_contact;
-    /// The smallest target length of Growth, absolute, > 0: nothing below it is refined.
-    double t_ops_growth_termination_len = 0;
-    /// The tolerances of Growth, absolute: tau at the front vertices, max_tol on the front between
-    /// them (<= 0: init() sets 10 tau). init() refuses the run unless 0 < tau < max_tol.
-    double t_ops_grow_tau = 0;
-    double t_ops_grow_max_tol = -1;
-    // Whether Growth remeshes after each of its rounds (see the spec).
-    bool remeshing_during_optim = true;
     // Half-width of the envelope that holds the held surfaces (3D: every region boundary, the
     // input complex's included, and the domain wall; see the spec doc).
     // Absolute; if <= 0, computed from envelope_size_rel (relative to the bbox diagonal) by
@@ -428,29 +408,6 @@ struct Parameters : public wmtk::OptimizerParameters
         throw_on_unreachable_level_set = json_params["throw_on_unreachable_level_set"];
         optimize_offset = json_params["optimize_offset"];
         label_growth = json_params["label_growth"];
-        t_ops_allow_contact.clear();
-        for (const auto& pair : json_params["EXPERIMENTAL_t_ops_allow_contact"]) {
-            if (pair.size() != 2 && pair.size() != 3) {
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_allow_contact: each entry is two names and, optionally, "
-                    "\"forbid\"");
-            }
-            const std::string type = pair.size() == 3 ? pair[2].get<std::string>() : "";
-            if (pair.size() == 3 && type != "forbid") {
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_allow_contact: the third name '{}' is not 'forbid'",
-                    type);
-            }
-            t_ops_allow_contact.push_back(
-                {{pair[0].get<std::string>(), pair[1].get<std::string>(), type}});
-        }
-        t_ops_grow = json_params["EXPERIMENTAL_t_ops_grow"];
-        t_ops_growth_termination_len = json_params["EXPERIMENTAL_t_ops_growth_termination_len"];
-        t_ops_grow_tau = json_params["EXPERIMENTAL_t_ops_grow_tau"];
-        t_ops_grow_max_tol = json_params["EXPERIMENTAL_t_ops_grow_max_tol"];
-        remeshing_during_optim = json_params["remeshing_during_optim"];
-        if (!remeshing_during_optim && !t_ops_grow)
-            log_and_throw_error("remeshing_during_optim false needs EXPERIMENTAL_t_ops_grow");
         envelope_size = json_params["envelope_size"];
         envelope_size_rel = json_params["envelope_size_rel"];
         per_input_envelopes = json_params["per_input_envelopes"];
@@ -519,11 +476,6 @@ struct Parameters : public wmtk::OptimizerParameters
         lr = json_params["length_rel"];
         l = json_params["length"];
         stop_energy = json_params["stop_energy"];
-        // Growth asks for no quality of the cells: a collapse or a move of its remeshing never
-        // makes the worst cell around it worse, and a swap makes it better. 1e30 asks for
-        // none; 1e6 would, as Growth itself makes cells above it that the remeshing of the same
-        // round removes. The old loop scales its energy by it.
-        if (stop_energy < 0) stop_energy = t_ops_grow ? 1e30 : 100.;
         num_smoothing_passes = json_params["num_smoothing_passes"];
         interleaved_smoothing = json_params["interleaved_smoothing"];
         interleaved_smoothing_passes = json_params["interleaved_smoothing_passes"];
@@ -639,84 +591,6 @@ struct Parameters : public wmtk::OptimizerParameters
             envelope_size = envelope_size_rel * diag_l;
         }
 
-        // The parameters of Growth, decided exactly: every double is the rational number it stores.
-        // env, the largest distance a tracked surface, curve or point may move, must stay below
-        // target_distance - tau.
-        if (t_ops_grow) {
-            for (size_t k = 0; k < offsets.size(); ++k) {
-                if (direction(k) != Offset::Direction::Out)
-                    log_and_throw_error(
-                        "EXPERIMENTAL_t_ops_grow: offsets[{}] has a direction, which Growth does "
-                        "not read; select the features of the region's boundary (in 3D "
-                        "\"surface A | B\", in 2D \"curve A | B\") and forbid the regions not to "
-                        "grow into (EXPERIMENTAL_t_ops_allow_contact)",
-                        k);
-                if (offsets[k].target_distance != offsets[0].target_distance)
-                    log_and_throw_error(
-                        "EXPERIMENTAL_t_ops_grow: offsets[0] and offsets[{}] have different "
-                        "distances ({} and {}); the growth loop takes one",
-                        k,
-                        offsets[0].target_distance,
-                        offsets[k].target_distance);
-            }
-            if (!protected_tags.empty())
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: protected_tags ('{}') is not read by Growth; forbid "
-                    "the features of those tags instead, e.g. [output tag, \"region A\", "
-                    "\"forbid\"] in EXPERIMENTAL_t_ops_allow_contact",
-                    protected_tags);
-            if (!per_input_envelopes)
-                log_and_throw_error("EXPERIMENTAL_t_ops_grow needs per_input_envelopes");
-            // The sizing is relative to the target length. With 0, or with a length whose square is
-            // 0 in doubles, the first remeshing never ended.
-            if (!(this->l > 0 && splitting_l2 > 0))
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: needs a target length > 0, not {} (length, or "
-                    "length_rel times the bounding box diagonal {})",
-                    this->l,
-                    diag_l);
-            if (num_threads < 0)
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: needs num_threads >= 0, not {}",
-                    num_threads);
-            // With tau = 0, the default, almost no vertex is on the level set, and runs did not
-            // end. Refuses a NaN and an infinity too.
-            if (!(t_ops_grow_tau > 0 && t_ops_grow_tau < offsets[0].target_distance))
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: needs 0 < EXPERIMENTAL_t_ops_grow_tau < "
-                    "target_distance ({}), not {}",
-                    offsets[0].target_distance,
-                    t_ops_grow_tau);
-            // A multiple of tau, not of target_distance, so that it is above tau for every tau.
-            // With tau a hundredth of the distance it is a tenth of the distance.
-            if (t_ops_grow_max_tol <= 0) t_ops_grow_max_tol = 10 * t_ops_grow_tau;
-            const double held =
-                envelope_size * std::max({1.0, order2_envelope_ratio, feature_envelope_ratio});
-            const Rational tau(t_ops_grow_tau), max_tol(t_ops_grow_max_tol), env(held),
-                l(t_ops_growth_termination_len), zero(0);
-            if (!(max_tol > tau))
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: needs max_tol > tau "
-                    "(EXPERIMENTAL_t_ops_grow_tau {}, _max_tol {})",
-                    t_ops_grow_tau,
-                    t_ops_grow_max_tol);
-            if (!(l > zero))
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: needs the guard l > 0 "
-                    "(EXPERIMENTAL_t_ops_growth_termination_len {})",
-                    t_ops_growth_termination_len);
-            // The engine's l_min, not min_edge_length below: the stall refinement reaches l too,
-            // however long the target length is (stuck_refine_floor()).
-            l_min = t_ops_growth_termination_len;
-            if (!(env >= zero && env < Rational(offsets[0].target_distance) - tau))
-                log_and_throw_error(
-                    "EXPERIMENTAL_t_ops_grow: needs 0 <= env < delta - tau (env {}, "
-                    "target_distance {}, EXPERIMENTAL_t_ops_grow_tau {})",
-                    held,
-                    offsets[0].target_distance,
-                    t_ops_grow_tau);
-        }
-
         // The convergence epsilon, absolute or relative; relative to target_distance (resolved
         // above), the offset it measures.
         // Several entries of offsets: each piece's bar is front_conv_rel of its own distance. An
@@ -764,9 +638,8 @@ struct Parameters : public wmtk::OptimizerParameters
         // became chords across a hairpin's bend inside a 0.09-wide gap of the offset, and the run
         // stuck there for 80 turns; at envelope_size 0.035 it converged in 18. The two are
         // compared up to the rounding of the products that resolve them (a config giving them
-        // equal must not be refused by an ulp). Growth does not read front_conv; its own bound on
-        // the envelope is above.
-        if (!t_ops_grow && envelope_size > front_conv * (1. + 1e-12)) {
+        // equal must not be refused by an ulp).
+        if (envelope_size > front_conv * (1. + 1e-12)) {
             log_and_throw_error(
                 "envelope_size {} ({} x the bounding box diagonal {}) is wider than the bar "
                 "front_conv {} ({} x target_distance {}): the input complex and the other held "

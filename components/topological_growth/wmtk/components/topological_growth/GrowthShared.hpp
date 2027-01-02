@@ -1,7 +1,6 @@
 // What the growth loops on triangle meshes (Growth2d.hpp) and tet meshes (Growth3d.hpp) share.
 #pragma once
 
-#include "LabelChangeTest.hpp"
 #include "Parameters.h"
 #include "TrackedFeatures.hpp"
 
@@ -19,31 +18,84 @@
 #include <utility>
 #include <vector>
 
-namespace wmtk::components::topological_offset {
+namespace wmtk::components::topological_growth {
 
-using label_change::detail::sorted;
+template <size_t N>
+std::array<size_t, N> sorted(std::array<size_t, N> a)
+{
+    std::sort(a.begin(), a.end());
+    return a;
+}
 
-// The fixed numbers of the method; those of the exact tests are in GrowthExact.cpp. "tau" is the
-// tolerance at a vertex, "l" the smallest target length.
+using CellTag = std::set<int64_t>;
 
-/// The passes from I that are undone at most; each halves the sizing where it failed, so 12 take it
-/// from 4096 l to l. The pass after them is kept with its faults, with a warning.
+/// Labels: 1 on I, 2 on the rest of O (the band), 0 outside. Closed: a face of a simplex of O is in
+/// O, and I wins. Every engine operation restores the closure with this (close_labels()).
+inline int closed_label(const int a, const int b)
+{
+    if (a == 1 || b == 1) return 1;
+    if (a == 2 || b == 2) return 2;
+    return 0;
+}
+
+/// Sorts by simplex and merges the labels of one simplex with closed_label().
+template <typename Simplex>
+void combine(std::vector<std::pair<Simplex, int>>& labels)
+{
+    std::sort(labels.begin(), labels.end());
+    size_t n = 0;
+    for (const auto& [x, label] : labels) {
+        if (n > 0 && labels[n - 1].first == x)
+            labels[n - 1].second = closed_label(labels[n - 1].second, label);
+        else
+            labels[n++] = {x, label};
+    }
+    labels.resize(n);
+}
+
+template <typename Simplex>
+int label_of(const std::vector<std::pair<Simplex, int>>& labels, const Simplex& x)
+{
+    const auto it =
+        std::lower_bound(labels.begin(), labels.end(), x, [](const auto& a, const Simplex& b) {
+            return a.first < b;
+        });
+    return it != labels.end() && it->first == x ? it->second : 0;
+}
+
+/// The simplex of the same dimension that simplex x lay in before the split of `split` made vertex
+/// v, both sorted: v stands for the one vertex of `split` that x lacks. None if x lacks several.
+template <size_t N>
+std::optional<std::array<size_t, N>>
+before_split(std::array<size_t, N> x, const size_t v, const std::vector<size_t>& split)
+{
+    const auto at = std::find(x.begin(), x.end(), v);
+    if (at == x.end()) return x;
+    size_t n = 0, lacks = v;
+    for (const size_t u : split) {
+        if (std::find(x.begin(), x.end(), u) != x.end()) continue;
+        ++n;
+        lacks = u;
+    }
+    if (n != 1) return std::nullopt;
+    *at = lacks;
+    return sorted(x);
+}
+
+// The fixed numbers of the method; those of the exact tests are in GrowthExact.cpp.
+
+/// The passes from I undone at most: each halves the sizing where it failed, 12 take 4096 l to l.
 constexpr size_t max_undone_passes = 12;
-/// The sweeps of max_tol cuts in a round. They end by themselves, when one lowers the number of
-/// front simplices past max_tol no more; this only bounds the round.
+/// Bounds the sweeps of max_tol cuts in a round, which end by themselves.
 constexpr int max_sweeps = 100;
-/// The vertices taken from queue 1 in a round, per vertex of the mesh, those of undone trials too.
-/// A round ends by itself, but for one open case (Growth3d::cut_star()), where only this number
-/// ends it. Past it a round takes no more, with a warning, and goes on to the exit test.
+/// Bounds the vertices taken from queue 1 in a round, per mesh vertex, undone trials included. Only
+/// this ends a round in one open case (GrowthOperation3d::cut_star()); past it, a warning.
 constexpr size_t max_taken_per_vertex = 100;
-/// The accuracy, in units of tau, of the farthest point of an edge: small against tau. The point is
-/// read in doubles; it places a rise cut, orders the max_tol cuts, and trial_ok() compares it.
+/// The accuracy, in units of tau, of the farthest point of an edge, which is read in doubles.
 constexpr double farthest_point_accuracy = .1;
-/// The largest |f - delta| of a triangle past max_tol is read in doubles at its 45 points
-/// (i, j, k) / 8, i + j + k = 8, an estimate from below. trial_ok() compares it; whether a rule
-/// cuts the triangle is decided exactly.
+/// |f - delta| of a triangle is read in doubles at its points (i, j, k) / 8: a lower estimate.
 constexpr int triangle_grid = 8;
-/// The accuracy, in units of tau, of the crossing of the two level sets in a triangle, in doubles.
+/// In units of tau, in doubles.
 constexpr double crossing_accuracy = 1e-3;
 /// No vertex is made nearer than this to a vertex at a crossing of the two level sets, whose
 /// tolerances are tau and l / 2: a vertex that near is on both.
@@ -51,16 +103,13 @@ inline double crossing_spacing(const double tau, const double l)
 {
     return .5 * std::min(tau, .5 * l);
 }
-/// A gap cut splits an edge at the middle: each halves the simplices in the gap, so gap cuts end,
-/// at l.
+/// A gap cut splits an edge at the middle, halving the simplices in the gap, so gap cuts end at l.
 constexpr double gap_cut_at = .5;
-/// A trial at a vertex may leave another one off the level set, if that one is nearer to it by
-/// this, in units of tau. So a chain of trials, each caused by the one before, ends.
+/// A trial may leave another vertex off the level set only if that one is nearer to it by this, in
+/// units of tau, so a chain of trials ends.
 constexpr double min_trial_gain = 1.;
 /// Above 1 by more than the rounding, so that no edge is split for its length at the start sizing.
 constexpr double not_split_margin = 1.000001;
-/// The sizing is halved at a place where the front is off, as the offset without Growth and the
-/// engine do.
 constexpr double sizing_factor = .5;
 
 /// The points of rise and give-up cuts, by the cubes of side l that hold them.
@@ -83,10 +132,8 @@ private:
     std::map<Cube, std::vector<Vector3d>> m_cubes;
 };
 
-/// An edge by its sorted vertices.
 using E2 = std::array<size_t, 2>;
-/// The number of simplices of St(s) that fail the pre-condition, and the edges their gap cut splits:
-/// (s, w) and `opposite`.
+/// n: the simplices of St(s) that fail the pre-condition. Their gap cut splits (s, w), `opposite`.
 struct GapCut
 {
     size_t n = 0;
@@ -94,7 +141,6 @@ struct GapCut
     std::set<E2> opposite;
 };
 
-/// The trial under way.
 struct Trial
 {
     bool on = false; // growth takes the trial's own vertices only, but see takes_all
@@ -111,12 +157,10 @@ struct Trial
 /// How a trial ends: by trial_ok(), kept in any case, or undone in any case.
 enum class TrialEnd { Test, Keep, Undo };
 
-/// Whether O can claim the open cells of a gap at once: yes, not without a change of topology, or
-/// not as one of them is forbidden or has a forbidden face.
+/// Whether O can claim a gap's open cells at once, not without a change of topology, or not at all.
 enum class GapKind { Fillable, ChangesTopology, Forbidden };
 
-/// The engine's stall refinement: the largest energy above stop_energy when it was last read, and
-/// the readings that the refinement still waits.
+/// The stall refinement: the largest energy above stop_energy at the last reading, and the wait.
 struct Stall
 {
     double worst = 0.;
@@ -129,8 +173,7 @@ struct FrontCounts
     size_t vertices = 0;
     size_t off = 0; // off the level set, those left out not counted
     double farthest_off = 0; // the largest |f - delta| of those
-    /// Front vertices off the level set too that the exit test leaves out, and the largest
-    /// |f - delta| of those.
+    /// Vertices off the level set that the exit test leaves out, and their largest |f - delta|.
     struct LeftOut
     {
         size_t n = 0;
@@ -138,8 +181,8 @@ struct FrontCounts
     };
     LeftOut touching; // O would touch itself at them
     LeftOut at_forbidden; // at a gap with a forbidden part
-    /// No allowed cell off O is at them: the front lies on a forbidden region there, or on the
-    /// boundary of the domain. Those of I are not counted: I is the front where O has one side only.
+    /// No allowed cell off O is at them: the front lies on a forbidden region or the domain's
+    /// boundary. I's are not counted: I is the front where O has one side only.
     LeftOut no_cell;
     LeftOut of_input; // vertices of I with an allowed cell off O at them, for any of the reasons
     size_t left_out() const { return touching.n + at_forbidden.n + no_cell.n + of_input.n; }
@@ -148,13 +191,11 @@ struct FrontCounts
 /// The folds left on the front at the end of a run: edges in 3D, vertices in 2D.
 struct FoldCounts
 {
-    /// All front simplices at it are surfaces of the input mesh, of I or of another body: the front
-    /// lies on them, and the fold is the input's own.
+    /// All front simplices at it are surfaces of the input mesh: the fold is the input's own.
     size_t on_input = 0;
     size_t at_forbidden = 0; // the others that reachable_folds() leaves out
     size_t others = 0; // those that reachable_folds() counts
 };
-/// What a round did, for its line in the log.
 struct RoundLog
 {
     FrontCounts front; // after Growth; not read after an undone pass from I
@@ -164,12 +205,10 @@ struct RoundLog
     double t_grow = 0, t_exit = 0, t_remesh = 0; // seconds
 };
 void log_round(int round, const RoundLog& r, int dim);
-/// The faults of the front for the last line of a run, those that the exit test accepts too: the
-/// vertices off the level set, those left out, and the folds.
+/// The last line of a run: the vertices off the level set, those left out, and the folds.
 std::string
 faults_left(const FrontCounts& front, const FoldCounts& folds, double tau, bool converged);
-/// Warns of every fault left on the front but the folds of the input and the vertices off the level
-/// set, of which the last line warns, and if no cell was claimed.
+/// Warns of the faults left that the last line does not give, and if no cell was claimed.
 void warn_of_faults(const FrontCounts& front, const FoldCounts& folds, size_t claimed, int dim);
 
 /// Copies entry i of the mesh's `live` to `kept`, or back.
@@ -186,19 +225,35 @@ void copy_entry(Live& live, Kept& kept, const size_t i, const bool back)
 /// Per entry of offsets the first entry of its group; entries whose inputs touch are one group.
 /// `shared`: per vertex on the inputs of several entries, those (m_shared_vertex_entries).
 std::vector<size_t> entry_groups(size_t n, const std::map<size_t, std::vector<size_t>>& shared);
-/// EXPERIMENTAL_t_ops_allow_contact, for the whole run: whether O may touch itself, a pair of output
-/// tags; throws if only some of the entries of offsets, and of their pairs, are listed so.
-bool may_touch_itself(const Parameters& p);
-/// EXPERIMENTAL_t_ops_allow_contact, for the whole run: the features that an entry [t, name,
-/// "forbid"], t an output tag, forbids; throws if two entries of offsets do not list the same.
-/// Warns of what neither of the two reads.
-std::set<std::string> read_forbidden(
-    const Parameters& p,
-    const std::map<std::string, int64_t>& tag_name_to_id);
+/// Per entry of offsets, its output tags for simwild::add_tags(); adds those the mesh lacks.
+template <class Mesh>
+std::vector<std::set<int64_t>> output_tag_ids(Mesh& mesh, const Parameters& p)
+{
+    std::vector<std::set<int64_t>> ids;
+    for (const Parameters::Offset& o : p.offsets) {
+        ids.push_back(mesh.string_set_to_cell_tag(o.output_tags));
+        for (const int64_t t : ids.back())
+            if (mesh.m_overlay_tag_ids.count(t))
+                log_and_throw_error(
+                    "offsets[{}]: output_tags {} name the overlay {}; the offset keeps the "
+                    "overlays "
+                    "of the cells it covers, so name the background (ambient) or bodies",
+                    ids.size() - 1,
+                    o.output_tags,
+                    mesh.m_tag_id_to_name.at(t));
+        if (ids.back().count(simwild::kAmbient) && ids.back().size() > 1)
+            log_and_throw_error(
+                "offsets[{}]: output_tags {} name ambient beside a body tag; the background "
+                "carries no tag but overlays",
+                ids.size() - 1,
+                o.output_tags);
+    }
+    return ids;
+}
+
 /// The tracked features that a selection names, joined by " ; ".
 std::set<std::string> names_in_selection(const std::string& selection);
 
-/// Throws, for the config key `key`, on a name that no feature has.
 void check_feature_names(
     const std::string& key,
     const TrackedFeatures& tf,
@@ -218,8 +273,7 @@ void write_growth_frame(
     const Eigen::MatrixXd& V,
     const Eigen::VectorXd& f,
     const std::vector<FrameCell>& cells);
-/// Writes the tracked features, by their number in the frames, as json: name, dimension, numbers of
-/// vertices, edges, faces and tets, and whether the feature is forbidden.
+/// Writes the tracked features as json, by their number in the frames.
 void write_features(
     const std::string& path,
     const TrackedFeatures& tf,
@@ -228,17 +282,14 @@ void write_features(
 
 namespace grow_exact {
 
-/// The sign of size - l. The size of a d-simplex is 2 d |sigma| over the sum of the (d-1)-volumes of
-/// its facets, |sigma| its volume.
+/// The sign of size - l; a d-simplex's size is 2 d |sigma| over the sum of its facets' volumes.
 int size_sign(const std::array<Vector2r, 3>& tri, const Rational& l);
 int size_sign(const std::array<Vector3r, 4>& tet, const Rational& l);
 
-/// Whether the homology over Z2 of a set of simplices is 0, relative to the simplices left out:
-/// x[d], its d-simplices, each with the places in x[d - 1] of its facets that are in the set (not
-/// sorted; reduced in place). The boundary matrices are reduced from the top dimension down; the
-/// homology is 0 iff every simplex is then in a pair.
+/// Whether the Z2 homology of a set of simplices, relative to those left out, is 0. x[d]: the
+/// d-simplices, each with the places in x[d - 1] of its facets in the set; reduced in place.
 bool acyclic(std::array<std::vector<std::vector<size_t>>, 4>& x);
 
 } // namespace grow_exact
 
-} // namespace wmtk::components::topological_offset
+} // namespace wmtk::components::topological_growth

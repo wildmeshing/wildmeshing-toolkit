@@ -1,5 +1,4 @@
-// The growth loop on tet meshes: the set-up, the rounds, the pass from I, the trials, the max_tol
-// cuts, the exit test and the sizing. The 2D twin is Growth2d.cpp.
+// The growth loop on tet meshes. The 2D twin is Growth2d.cpp.
 #include "Growth3d.hpp"
 
 #include <igl/Timer.h>
@@ -11,8 +10,8 @@
 #include <limits>
 
 namespace {
-// A way round `private`: trial_end() writes back two private members of wmtk::TetMesh, which only
-// an explicit instantiation may name from outside.
+// trial_end() writes back two private members of wmtk::TetMesh, which only an explicit
+// instantiation may name from outside.
 auto connectivity_3d();
 template <auto V, auto T>
 struct Connectivity3d
@@ -26,14 +25,15 @@ template struct Connectivity3d<
 constexpr double inf = std::numeric_limits<double>::infinity();
 } // namespace
 
-namespace wmtk::components::topological_offset {
+namespace wmtk::components::topological_growth {
 
-Growth3d::Growth3d(TopoOffsetTetMesh& mesh)
+Growth3d::Growth3d(GrowthMesh3d& mesh)
     : m_mesh(mesh)
     , m_scaffold(mesh)
     , m_operation(mesh, m_scaffold)
-    , m_l(mesh.m_offset_params.t_ops_growth_termination_len)
+    , m_l(mesh.m_offset_params.min_edge_length)
 {
+    m_mesh.m_growth = &m_operation;
     m_scaffold.label_input();
     m_scaffold.add_input_envelope();
     m_scaffold.read_features();
@@ -56,17 +56,16 @@ void Growth3d::init_sizing()
 void Growth3d::run()
 {
     const Parameters& params = m_mesh.m_offset_params;
-    if (params.debug_output) write_frame(params.output_path + "_grow_mesh_start.vtu");
+    write_frame("start");
     m_scaffold.check_input();
     init_sizing();
     const std::vector<size_t> vs = m_scaffold.all_vids();
     logger().info(
-        "\t[grow] start (3D): delta {:.6g}, tol {:.3g}, l {:.3g}, max_tol {:.3g}, front vertices "
-        "{}",
+        "\t[grow] start (3D): delta {:.6g}, tol {:.3g}, l {:.3g}, max_tol {}, front vertices {}",
         m_operation.delta(),
         m_operation.tau(),
         m_l,
-        params.t_ops_grow_max_tol,
+        params.use_max_tol ? fmt::format("{:.3g}", params.max_tol) : "off",
         std::count_if(vs.begin(), vs.end(), [&](const size_t v) {
             return m_scaffold.on_front(v);
         }));
@@ -87,8 +86,8 @@ void Growth3d::run()
             log.front = m_front;
         }
         log.t_exit = timer.getElapsedTimeInSec();
-        log.folds = log.folds_after = m_mesh.count_folds(nullptr, true).folds;
-        if (params.debug_output) m_mesh.write_debug_frame(fmt::format("r{}_growth", m_round));
+        write_frame(fmt::format("r{}_growth", m_round));
+        log.folds = log.folds_after = m_mesh.count_folds();
         // After an undone pass from I in any case: the pass needs a finer start, and O is I.
         const bool remeshes = params.remeshing_during_optim || !m_redo_vs.empty();
         if (!m_stopped && !log.done && remeshes) {
@@ -96,9 +95,8 @@ void Growth3d::run()
             remesh();
             if (m_redo_vs.empty()) stall_test_remeshed();
             log.t_remesh = timer.getElapsedTimeInSec();
-            if (params.debug_output)
-                m_mesh.write_debug_frame(fmt::format("r{}_remeshing", m_round));
-            log.folds_after = m_mesh.count_folds(nullptr, true).folds;
+            write_frame(fmt::format("r{}_remeshing", m_round));
+            log.folds_after = m_mesh.count_folds();
         }
         log_round(m_round, log, 3);
         m_mesh.m_converged = log.done;
@@ -116,15 +114,18 @@ void Growth3d::run()
         std::min(m_round, params.max_rounds),
         total.getElapsedTimeInSec(),
         faults_left(m_front, left, m_operation.tau(), m_mesh.m_converged));
-    if (params.debug_output) write_frame(params.output_path + "_grow_mesh_end.vtu");
+    write_frame("end");
     warn_of_faults(m_front, left, tag_output(), 3);
     m_mesh.warn_if_offset_reaches_domain_boundary();
     if (!m_mesh.m_converged && params.throw_on_nonconvergence)
         log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow did not converge and throw_on_nonconvergence is set; see the "
+            "The offset did not converge and throw_on_nonconvergence is set; see the "
             "warnings above");
-    m_mesh.m_edge_split_mode = EdgeSplitMode::Midpoint;
     m_mesh.consolidate_mesh();
+    m_mesh.m_distance_over_target.assign(m_mesh.vert_capacity(), 0.);
+    for (const size_t v : m_scaffold.all_vids())
+        m_mesh.m_distance_over_target[v] =
+            distance_to_inputs(m_mesh.m_inputs, m_scaffold.position(v)) / m_operation.delta();
 }
 
 void Growth3d::grow()
@@ -139,7 +140,6 @@ void Growth3d::grow()
     if (m_redo_first) m_operation.cut_before_pass();
     copy_all();
     if (m_redo_first) first_pass();
-    // Not in round 1, also if it keeps the pass from I.
     if (m_redo_vs.empty() && m_round > 1) trials();
     max_tol_cuts();
 }
@@ -203,15 +203,8 @@ bool Growth3d::may_take(const size_t s)
     return false;
 }
 
-// Two parts of the front nearer than l to each other: every tet between them touches both, so the
-// pre-condition allows no vertex off the level set to claim it, and a gap cut asks for a tet of
-// size l. Only where the two parts meet can O enter the gap, tet by tet, and there all four
-// vertices of a tet may be on the level set, which asks for no claim. A vertex claims here as
-// everywhere, only while the pre-condition holds in its whole star. In a tooth of a jaw model, at
-// 10 tau, 267 front vertices up to 53 tau inside stayed at such a gap of 288 tets. Each claim keeps
-// O's topology, so O can still fill what is left of the gap. After a claim only the vertices around
-// it are asked again: asking all of them, two runs of a small model spent over 40 minutes in one
-// round, 90 % of it here.
+// Where two parts of the front are nearer than l, no vertex can claim the gap as a whole: O enters
+// it tet by tet from where the parts meet. Only the vertices around a claim are asked again.
 bool Growth3d::partial_takes(const size_t s)
 {
     if (!m_scaffold.on_front(s) || m_operation.beyond(s) || !m_operation.off_level_set(s) ||
@@ -226,7 +219,7 @@ bool Growth3d::partial_takes(const size_t s)
         for (const size_t t2 : gap)
             for (const size_t v : m_scaffold.sorted_tet(t2)) at[v].push_back(t2);
     }
-    Queue vs, next; // next: those around the claims
+    Queue vs, next;
     for (const auto& [v, ts] : at) {
         m_queue3.erase(m_operation.key(v)); // it would find the gap as this leaves it
         if (m_scaffold.inO_v(v)) vs.insert(m_operation.key(v));
@@ -291,8 +284,6 @@ void Growth3d::empty_queue1()
     }
 }
 
-// A vertex may be taken from queue 2 more than once: after a gap cut it goes to queue 1, and back
-// while one is due there, so at most 1 + log2(longest edge at it / l) times.
 void Growth3d::grow_front()
 {
     empty_queue1();
@@ -342,8 +333,7 @@ void Growth3d::first_pass()
     std::vector<Vector3d> folds; // the midpoints of the fold edges it made
     if (!m_stopped) {
         const std::vector<size_t> vs = m_scaffold.all_vids();
-        // A vertex that the pass made does not count: the undo removes it, and with it the place to
-        // refine.
+        // A vertex the pass made does not count: the undo removes it and its place to refine.
         for (const size_t v : vs)
             if (v < m_trial.first_vertex && m_operation.off_level_set(v) && !unreachable(v))
                 m_redo_vs.push_back(v);
@@ -387,6 +377,7 @@ void Growth3d::copy_cell(const size_t t, const bool back)
 {
     copy_entry(cell_connectivity(), m_before.t, t, back);
     copy_entry(m_mesh.m_tet_attribute.m_attributes, m_before.ta, t, back);
+    copy_entry(m_mesh.m_tet_extra.m_attributes, m_before.tx, t, back);
     for (size_t i = 0; i < 4; ++i) {
         copy_entry(m_mesh.m_face_attribute.m_attributes, m_before.fa, 4 * t + i, back);
         copy_entry(m_mesh.m_face_extra.m_attributes, m_before.fx, 4 * t + i, back);
@@ -418,7 +409,7 @@ void Growth3d::copy_all()
         if (m_operation.off_level_set(v)) m_off_before.insert(v);
     copy_vertex(vs.back(), false); // makes room for all
     copy_cell(ts.back(), false);
-    const size_t chunk = TopoOffsetTetMesh::kDiagnosticChunk;
+    const size_t chunk = GrowthMesh3d::kDiagnosticChunk;
     m_mesh.diagnostic_parallel_for(vs.size(), chunk, [&](const size_t begin, const size_t end) {
         for (size_t i = begin; i < end; ++i) copy_vertex(vs[i], false);
     });
@@ -453,14 +444,14 @@ bool Growth3d::was_on_front(const std::array<size_t, N>& x)
         if (std::all_of(x.begin(), x.end(), [&](const size_t v) {
                 return std::find(q.begin(), q.end(), v) != q.end();
             }))
-            (m_before.ta[t].label != 0 ? in : out) = true;
+            (m_before.tx[t].label != 0 ? in : out) = true;
     }
     return in && out;
 }
 
 bool Growth3d::trial_ok()
 {
-    std::vector<size_t> vs; // the vertices it may have changed
+    std::vector<size_t> vs;
     for (const size_t v : m_trial.changed)
         if (m_scaffold.is_live(v)) vs.push_back(v);
     const auto left = [&](const size_t v) {
@@ -478,8 +469,8 @@ bool Growth3d::trial_ok()
         return false;
     const auto [es, fs] = m_scaffold.front_simplices(vs);
     m_operation.read_ahead(es, fs, true);
-    // A cut of max_tol makes no front simplex as far past max_tol as the one cut, and no edge from
-    // a front vertex it had shorter than l: so only finitely many are kept, as f is 1-Lipschitz.
+    // A max_tol cut makes no front simplex as far off as the one cut, and no edge from an old front
+    // vertex shorter than l: so only finitely many are kept.
     for (const E2& e : es) {
         if (m_operation.distance_off_e(e) >= m_trial.distance_off && !was_on_front(e)) return false;
         if (m_trial.vertex < 0 && e[0] < m_trial.first_vertex && e[1] >= m_trial.first_vertex &&
@@ -501,13 +492,8 @@ void Growth3d::grow_trial()
     while (!m_stopped && cut_at_new_folds()) grow_front();
 }
 
-// Two long front edges from one vertex, almost in line, both past max_tol: the cut of either alone
-// folds the front at the other. In the aeropress model at 10 tau two such edges, 0.03 tau apart
-// where both are 17 tau inside, stayed uncut in every round, and the vertices that the remeshing
-// then made on them stayed off the level set: 4,303 of them after 17 rounds. Only edges that the
-// front had before the trial: with its own too, a trial of the first round made 83 cuts and more.
-// In 2D no two cuts wait for each other so: at a front vertex both turn its two front edges towards
-// each other, or both away.
+// Two front edges from one vertex, almost in line, both past max_tol: the cut of either alone folds
+// the front at the other, so the trial cuts at the folds it made. 2D has no such pair.
 bool Growth3d::cut_at_new_folds()
 {
     for (size_t v = m_trial.first_vertex; v < m_mesh.vert_capacity(); ++v)
@@ -632,8 +618,7 @@ void Growth3d::trials()
                 again = true;
                 continue;
             }
-            // The gap cut is kept in any case: it changes no label. It can put a vertex on a front
-            // edge.
+            // The gap cut is kept in any case: it changes no label.
             trial_begin(m_scaffold.tids_at(v), inf);
             keep_star(v);
             again = gap_cut(v) || again;
@@ -709,7 +694,7 @@ bool Growth3d::max_tol_sweep()
         return a != b ? a > b : x < y;
     };
     std::sort(es.begin(), es.end(), farther);
-    // An edge waits for a farther one of a front triangle at it; the front in 2D has no triangles.
+    // An edge waits for a farther one of a front triangle at it.
     const auto waits = [&](const E2& e) {
         for (const F3& f : m_scaffold.faces_at_edge(e[0], e[1])) {
             if (!m_scaffold.front_face(f)) continue;
@@ -760,7 +745,6 @@ bool Growth3d::forbidden_in_gap(const size_t t)
 {
     if (m_scaffold.inO_t(t)) return false;
     if (!m_scaffold.allowed_t(t)) return true;
-    // with a forbidden set, the front has its level set to reach in a tet with a beyond vertex
     const T4 q = m_mesh.oriented_tet_vids(t);
     if (m_operation.has_forbidden() &&
         std::any_of(q.begin(), q.end(), [&](const size_t v) { return m_operation.beyond(v); }))
@@ -837,10 +821,8 @@ bool Growth3d::leads_out(const size_t s, const size_t t)
     return true;
 }
 
-// The tets of a forbidden region behind the front are at a gap that O cannot fill, but they do not
-// block the allowed ones beside them: only leads_out() tells. Without it 35 front vertices on the
-// surface of such a region, in a piece of a jaw model, stayed up to 9.7 tau inside the level set
-// and the run ended as converged.
+// A forbidden region behind the front is a gap that O cannot fill, but it does not block the
+// allowed tets beside it: only leads_out() tells.
 bool Growth3d::unreachable(const size_t v)
 {
     if (m_operation.beyond(v)) return false; // O can give up the tets at it
@@ -851,8 +833,7 @@ bool Growth3d::unreachable(const size_t v)
         return false;
     if (std::any_of(ts.begin(), ts.end(), [&](const size_t t) { return leads_out(v, t); }))
         return false;
-    // An edge with a point beyond the level set: the mesh is too coarse to show it, and a finer one
-    // lets v reach it.
+    // An edge with a point beyond the level set: a finer mesh lets v reach it.
     for (const size_t t : ts)
         if (open_cell(t) && !forbidden_in_gap(t))
             for (const E2& e : m_scaffold.edges_of_tet(m_scaffold.sorted_tet(t)))
@@ -866,7 +847,7 @@ double Growth3d::worst_energy()
     const std::vector<size_t> ts = m_scaffold.all_tids();
     m_mesh.diagnostic_parallel_for(
         ts.size(),
-        TopoOffsetTetMesh::kDiagnosticChunk,
+        GrowthMesh3d::kDiagnosticChunk,
         [&](const size_t begin, const size_t end) {
             for (size_t i = begin; i < end; ++i)
                 m_mesh.m_tet_attribute[ts[i]].m_quality =
@@ -903,12 +884,8 @@ void Growth3d::stall_test(Stall& s, const double worst)
     s.worst = worst;
 }
 
-// The stall test reads the worst tet that the remeshing leaves: one that Growth just made may be
-// gone after it and says nothing of a stall, nor does any before the pass from I is kept. If the
-// remeshing leaves none above stop_energy, the next exit_test() reads the worst one that Growth
-// makes: on a piece of a jaw model Growth made three such tets in every round, the remeshing
-// removed them, and nothing was refined in 60 rounds; with it the run converged after 16. The
-// readings of the two meshes are not compared with each other.
+// Reads the worst tet the remeshing leaves: one Growth just made may be gone after it. If none is
+// above stop_energy, exit_test() reads Growth's. The two meshes' readings are never compared.
 void Growth3d::stall_test_remeshed()
 {
     const double worst = worst_energy();
@@ -1004,9 +981,8 @@ void Growth3d::grade_sizing(const std::set<size_t>& from)
     }
 }
 
-// band_cell_entry() reads the entry from a tet's own vertices on I; after the cuts and the
-// remeshing most tets of O have none. With several entries in a piece of O, as their inputs touch,
-// the nearest input decides; of two as near the first entry.
+// With several entries in a piece of O, as their inputs touch, the nearest input decides; of two as
+// near the first entry.
 size_t Growth3d::tag_output()
 {
     std::vector<size_t> piece;
@@ -1026,7 +1002,7 @@ size_t Growth3d::tag_output()
         double least = inf;
         for (size_t k = 0; k < m_scaffold.group().size(); ++k) {
             if (!groups[piece[q[0]]].count(m_scaffold.group()[k])) continue;
-            const double d = m_mesh.side_distance(k, c);
+            const double d = m_mesh.m_inputs[k](c);
             if (d < least) entries[t] = k;
             least = std::min(d, least);
         }
@@ -1036,16 +1012,14 @@ size_t Growth3d::tag_output()
     return n;
 }
 
-void TopoOffsetTetMesh::t_ops_grow()
+void GrowthMesh3d::grow()
 {
-    if (!m_band_exact)
-        log_and_throw_error("EXPERIMENTAL_t_ops_grow: the band integral is not built");
     Growth3d(*this).run();
 }
 
 bool Growth3d::operate(const size_t s)
 {
-    // As in 2D, a root cut of a forbidden edge can make a gap cut due.
+    // A root cut of a forbidden edge can make a gap cut due.
     if (m_operation.cut_star(s) && gap_cut_due(s).n > 0) {
         taken(s).at = 0; // it is taken again
         return false;
@@ -1058,9 +1032,8 @@ bool Growth3d::operate(const size_t s)
     return !T.empty() && m_scaffold.relabel(T, claim);
 }
 
-// A tet inverted in its rounded positions only is no failure. After a failure the run stops at
-// once; the mesh is written if undoing the trial under way removes the tet, else the check at the
-// end of the component throws.
+// A tet inverted in its rounded positions only is no failure. After a failure the run stops; if
+// undoing the trial does not remove the tet, the check at the end of the component throws.
 bool Growth3d::positively_oriented()
 {
     std::set<size_t> ts;
@@ -1092,12 +1065,14 @@ bool Growth3d::gap_cut(const size_t s)
     return m_scaffold.gap_cut(s, m_operation.beyond_in_star(s));
 }
 
-void Growth3d::write_frame(const std::string& path)
+void Growth3d::write_frame(const std::string& name)
 {
+    const Parameters& params = m_mesh.m_offset_params;
+    if (!params.debug_output) return;
     const std::vector<size_t> vs = m_scaffold.all_vids();
     Eigen::VectorXd f(vs.size());
     for (size_t i = 0; i < vs.size(); ++i) f[i] = m_operation.dist(vs[i]);
-    m_scaffold.write_frame(path, f);
+    m_scaffold.write_frame(params.output_path + "_grow_mesh_" + name + ".vtu", f);
 }
 
 std::pair<std::vector<E2>, std::vector<Growth3d::F3>> Growth3d::front()
@@ -1142,4 +1117,4 @@ FoldCounts Growth3d::folds_left()
     return n;
 }
 
-} // namespace wmtk::components::topological_offset
+} // namespace wmtk::components::topological_growth

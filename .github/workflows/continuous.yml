@@ -191,7 +191,7 @@ jobs:
     env:
       WMTK_ORIENTATION_TESTS: >-
         wmtk_tests wmtk_component_io_tests wmtk_test_tetwild wmtk_test_triwild wmtk_test_simwild
-        wmtk_test_topological_offset
+        wmtk_test_topological_offset wmtk_test_topological_growth
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6

@@ -225,24 +225,20 @@ bool TopoOffsetTetMesh::vertex_is_on_surface(const size_t vid) const
     // no tracked face (the box rule holds it): the substructure queries walk the tracked faces
     // this admits a vertex to (TetMesh::compute_vertex_order() throws for a vertex it admits that
     // has none). Until 2026-11-05 the wall was tracked and counted here, through
-    // vertex_is_on_region(). While Growth remeshes the wall counts, as in face_is_on_surface().
-    return m_vertex_extra.at(vid).m_is_on_region || m_vertex_extra.at(vid).m_is_on_offset ||
-           (growth_remeshes() && !m_vertex_attribute.at(vid).on_bbox_faces.empty());
+    // vertex_is_on_region().
+    return m_vertex_extra.at(vid).m_is_on_region || m_vertex_extra.at(vid).m_is_on_offset;
 }
 
 bool TopoOffsetTetMesh::face_is_on_surface(const size_t fid) const
 {
-    // While Growth remeshes the wall counts, as it does in triwild: O may end on it, and no
-    // collapse may close O or the rest of the domain up against it.
-    return m_face_attribute.at(fid).m_is_surface_fs ||
-           (growth_remeshes() && m_face_attribute.at(fid).m_is_bbox_fs >= 0);
+    return m_face_attribute.at(fid).m_is_surface_fs;
 }
 
 void TopoOffsetTetMesh::label_offset_boundary()
 {
-    // Runs once at the top of the optimization, and in every remeshing of Growth -- as in 2D. It
-    // only upgrades the offset surface to its own class: region and input faces keep class 0 and
-    // are envelope-checked by the shared operations exactly as in tetwild and simwild.
+    // Runs once at the top of the optimization, never again -- as in 2D. It only upgrades the
+    // offset surface to its own class: region and input faces keep class 0 and are
+    // envelope-checked by the shared operations exactly as in tetwild and simwild.
 
     // Cell quality, which the shared operations read and keep up to date from here on.
     for (const Tuple& t : get_tets()) {
@@ -918,36 +914,8 @@ bool TopoOffsetTetMesh::swap_before_surface(
     if (fid_abc == static_cast<size_t>(-1) || fid_abd == static_cast<size_t>(-1)) {
         return swap_reject(SwapReject::app_fid_missing);
     }
-    // Growth: a flip of the front, where faces of O (or of I alone) lie beside tets outside O,
-    // gives the tet of its four vertices to O or takes it away. Only Growth claims and gives up, so
-    // no swap changes the front.
-    if (m_offset_params.t_ops_grow && m_face_extra[fid_abc].label != 0 &&
-        std::any_of(tids.begin(), tids.end(), [&](const size_t t) {
-            return m_tet_attribute[t].label == 0;
-        })) {
-        return swap_reject(SwapReject::surface_not_allowed);
-    }
     if (m_face_attribute[fid_abc].m_surface_class != m_face_attribute[fid_abd].m_surface_class) {
         return swap_reject(SwapReject::app_class_mismatch);
-    }
-    // Growth: the other two triangles on the four vertices must be in a tracked complex exactly
-    // when the replaced ones are. In a 3-2 the two, (a,c,d) and (b,c,d), are faces of the cell
-    // (a,b,c,d) it removes. One on the domain wall has no cell beyond it, so it would leave the
-    // region of the removed cell, which the replaced triangles are in, and the engine would write
-    // the surface's marks over the wall's (m_is_bbox_fs), which is no tracked face. Refused.
-    if (m_offset_params.t_ops_grow && tids.size() == 3) {
-        // nor a flip of I's faces onto an edge I already has, which would close a loop of I
-        if (m_face_extra[fid_abc].label == 1 &&
-            m_edge_attribute[tuple_from_edge(std::array<size_t, 2>{{c, d}}).eid(*this)].label ==
-                1) {
-            return swap_reject(SwapReject::flip_cd_nonmanifold);
-        }
-        for (const size_t x : {a, b}) {
-            const size_t fid = std::get<1>(tuple_from_face(std::array<size_t, 3>{{x, c, d}}));
-            if (m_face_attribute[fid].m_is_bbox_fs >= 0) {
-                return swap_reject(SwapReject::app_mask_mismatch);
-            }
-        }
     }
     // A flip across a junction would detach the new diagonal from one of the boundaries the old
     // faces lay on: a region-class flip is refused unless both faces separate the same two tag
@@ -1816,14 +1784,6 @@ void TopoOffsetTetMesh::collapse_after_vertex(const size_t v1_id, const size_t v
 
     if (m_vertex_extra.at(v1_id).m_is_on_offset) ++iter_cnt_collapse_offset_removed;
 
-    // m_face_extra: the merged faces around the edge (collapse_rules_and_state()), as the base
-    // writes m_face_attribute just after this returns. A face it cannot find makes the base refuse.
-    for (const auto& [fe, l] : m_face_extra_collapse.local()) {
-        if (const auto found = try_tuple_from_face({{v2_id, l[0], l[1]}}); found.has_value()) {
-            m_face_extra[std::get<1>(found.value())] = fe;
-        }
-    }
-
     // The base ORs its own m_is_on_surface, which is the union of the two; these say which.
     // m_is_on_input is written by close_labels() below, from the label.
     // The offset half is NOT an OR: it is re-derived from the labels, for v2 and for the link of
@@ -1853,6 +1813,13 @@ void TopoOffsetTetMesh::collapse_after_vertex(const size_t v1_id, const size_t v
         m_vertex_extra[w].m_is_on_region = vertex_has_region_face(w);
     }
 
+    // m_face_extra: the merged faces around the edge (collapse_rules_and_state()), as the base
+    // writes m_face_attribute just after this returns. A face it cannot find makes the base refuse.
+    for (const auto& [fe, l] : m_face_extra_collapse.local()) {
+        if (const auto found = try_tuple_from_face({{v2_id, l[0], l[1]}}); found.has_value()) {
+            m_face_extra[std::get<1>(found.value())] = fe;
+        }
+    }
     // The edge label (collapse_rules_and_state()), then the closure over v2's ring -- which is
     // where v2 gets v1's label when v1 carried more.
     const std::vector<size_t> ring2 = get_one_ring_tids_for_vertex(v2_id);
@@ -1873,7 +1840,6 @@ void TopoOffsetTetMesh::split_after_vertex(const size_t v_id, const bool is_edge
     if (is_edge_open_boundary) {
         m_vertex_attribute[v_id].m_order = 2;
     }
-    if (m_offset_params.t_ops_grow) refresh_offset_membership(v_id);
 
     // Diagnostic, see the header. Every cell incident to the midpoint was created by this split,
     // so a MAX_ENERGY cell here is one this split manufactured; a split is never refused on
@@ -4541,7 +4507,8 @@ bool TopoOffsetTetMesh::offset_face_normal_out_of_band(const Tuple& f, Vector3d&
 {
     // See the declaration. Ported unchanged from the fold work (wmtk-pinned-split, 2026-10-24).
     const auto o = f.switch_tetrahedron(*this);
-    const size_t t0 = f.tid(*this), t1 = o ? o->tid(*this) : t0;
+    if (!o) return false;
+    const size_t t0 = f.tid(*this), t1 = o->tid(*this);
     const size_t tb = cell_is_offset_band(t0) ? t0 : cell_is_offset_band(t1) ? t1 : size_t(-1);
     if (tb == size_t(-1)) return false;
     const std::array<size_t, 3> fv = get_face_vids(f);
@@ -4558,8 +4525,7 @@ bool TopoOffsetTetMesh::offset_face_normal_out_of_band(const Tuple& f, Vector3d&
 }
 
 TopoOffsetTetMesh::FoldCount TopoOffsetTetMesh::count_folds(
-    std::vector<std::array<size_t, 3>>* fold_faces,
-    const bool domain_boundary) const
+    std::vector<std::array<size_t, 3>>* fold_faces) const
 {
     // Each live offset face once, its normal out of the band; then the edges with exactly two,
     // sorted by fold_test(). The normals and the field angles are the ones the fold work's count
@@ -4568,7 +4534,6 @@ TopoOffsetTetMesh::FoldCount TopoOffsetTetMesh::count_folds(
         by_edge;
     for (const Tuple& f : get_faces()) {
         if (!face_is_offset_surface_live(f)) continue;
-        if (!domain_boundary && !f.switch_tetrahedron(*this)) continue;
         Vector3d n;
         if (!offset_face_normal_out_of_band(f, n)) continue;
         const std::array<size_t, 3> fv = get_face_vids(f);
@@ -4602,67 +4567,6 @@ TopoOffsetTetMesh::FoldCount TopoOffsetTetMesh::count_folds(
         }
     }
     return c;
-}
-
-bool TopoOffsetTetMesh::edge_is_fold(const size_t a, const size_t b) const
-{
-    std::vector<std::pair<std::array<size_t, 3>, Vector3d>> fs; // the offset faces, their normals
-    for_each_live_offset_face_at(a, [&](const std::array<size_t, 3>& f, const size_t tid) {
-        Vector3d n;
-        if (std::find(f.begin(), f.end(), b) != f.end() &&
-            front_face_out_normal_in(f[0], f[1], f[2], tid, n)) {
-            fs.push_back({f, n});
-        }
-        return false;
-    });
-    const auto field_angle = [&](const int k) {
-        const auto& [f, n] = fs[size_t(k)];
-        return front_face_angle_to_field(f[0], f[1], f[2], n);
-    };
-    return fs.size() == 2 && fold_test(
-                                 fs[0].second.normalized(),
-                                 fs[1].second.normalized(),
-                                 field_angle,
-                                 m_offset_params.foldover_angle) == FoldTest::fold;
-}
-
-std::vector<std::array<size_t, 2>> TopoOffsetTetMesh::folds_around(
-    const std::vector<size_t>& vs) const
-{
-    std::vector<std::array<size_t, 2>> edges;
-    for (const std::array<size_t, 3>& f : tracked_faces_around(vs, false)) {
-        for (const auto& [i, j] : {std::pair{0, 1}, {0, 2}, {1, 2}})
-            edges.push_back({{f[i], f[j]}});
-    }
-    wmtk::vector_unique(edges);
-    std::erase_if(edges, [&](const auto& e) { return !edge_is_fold(e[0], e[1]); });
-    return edges;
-}
-
-void TopoOffsetTetMesh::tracked_surface_before(const std::vector<size_t>& vs, const bool all)
-{
-    if (!m_offset_params.t_ops_grow) return TetOptimizerMesh::tracked_surface_before(vs, all);
-    if (all) return;
-    auto& folds = m_folds_before.local();
-    folds = folds_around(vs);
-    for (std::array<size_t, 2>& e : folds) { // vs of a collapse: the removed vertex, the kept one
-        std::replace(e.begin(), e.end(), vs.front(), vs.back());
-        std::sort(e.begin(), e.end());
-    }
-}
-
-bool TopoOffsetTetMesh::tracked_surface_after(const std::vector<size_t>& vs, const bool all)
-{
-    if (!m_offset_params.t_ops_grow) return TetOptimizerMesh::tracked_surface_after(vs, all);
-    if (all) return true;
-    const auto& before = m_folds_before.local();
-    const auto folds = folds_around(vs);
-    if (std::all_of(folds.begin(), folds.end(), [&](const auto& e) {
-            return std::find(before.begin(), before.end(), e) != before.end();
-        }))
-        return true;
-    ++m_surface_fold_refusals;
-    return false;
 }
 
 bool TopoOffsetTetMesh::edge_is_offset_surface_live(const size_t a, const size_t b) const
@@ -4784,24 +4688,7 @@ bool TopoOffsetTetMesh::vertex_has_live_offset_face(const size_t vid) const
 
 void TopoOffsetTetMesh::refresh_offset_membership(const size_t vid)
 {
-    if (!m_offset_params.t_ops_grow) {
-        m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_face(vid);
-        return;
-    }
-    // Growth tracks the front while it remeshes alone, by label_offset_boundary()'s test. The
-    // labels are read through const access: a non-const read records the entry, and a refused
-    // operation writes it back (AttributeCollection::rollback()). A face or tet at vid can have
-    // corners that the operation has not locked, where vid is on the link of a collapsed edge or a
-    // corner of a swap, so two threads could write back one tet's tag, a std::set, and free it
-    // twice. t81363 (Thingi10K) on 16 threads aborted with "double free or corruption".
-    const auto faces = growth_remeshes() ? faces_at_vertex(vid) : std::vector<VertexFace>();
-    const auto& FX = std::as_const(m_face_extra);
-    const auto& TA = std::as_const(m_tet_attribute);
-    m_vertex_extra[vid].m_is_on_offset =
-        std::any_of(faces.begin(), faces.end(), [&](const VertexFace& f) {
-            return FX[f.fid].label == 2 && f.tets.size() == 2 &&
-                   TA[f.tets[0]].label != TA[f.tets[1]].label;
-        });
+    m_vertex_extra[vid].m_is_on_offset = vertex_has_live_offset_face(vid);
 }
 
 bool TopoOffsetTetMesh::vertex_has_region_face(const size_t vid) const
@@ -5002,7 +4889,6 @@ double TopoOffsetTetMesh::front_face_angle_to_field(
     if (prim < 0) return nan;
     Vector3d g;
     env.primitive_distance(prim, x, &g);
-    if (m_t_ops_grow_toward_forbidden) m_t_ops_grow_toward_forbidden(x, g);
     if (!(g.norm() > 0.)) return nan;
     // atan2 of the cross and dot products: accurate at every angle, unlike acos near 0 and 180.
     return std::atan2(n.cross(g).norm(), n.dot(g)) * 180. / M_PI;
@@ -5111,7 +4997,7 @@ void TopoOffsetTetMesh::build_offset_envelope()
     // surface's too (its own key, offset_envelope, went on 2026-10-20).
     // the remesh pass alone holds the front in its own envelope
     // (m_construction_envelope_eps, 0 at every other time): remesh_pass_after_growth_envelope
-    // after label growth, half the traced distance before it or without it, l under Growth.
+    // after label growth, half the traced distance before it or without it.
     const bool construction_envelope = m_construction_envelope_eps > 0.;
     const double eps = construction_envelope ? m_construction_envelope_eps
                                              : std::max(m_offset_params.envelope_size, 1e-12);

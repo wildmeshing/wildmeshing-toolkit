@@ -1,6 +1,4 @@
-// The framework of the growth loop on tet meshes: the tracked features and their permission, the
-// simplices and their labels, and the test that O keeps its topology. The 2D twin is
-// GrowthScaffold2d.cpp.
+// Features, labels and the topology test of O on tet meshes. The 2D twin is GrowthScaffold2d.cpp.
 #include "GrowthScaffold3d.hpp"
 
 #include <wmtk/utils/VectorUtils.h>
@@ -14,22 +12,22 @@ namespace {
 constexpr double inf = std::numeric_limits<double>::infinity();
 } // namespace
 
-namespace wmtk::components::topological_offset {
+namespace wmtk::components::topological_growth {
 
-GrowthScaffold3d::GrowthScaffold3d(TopoOffsetTetMesh& mesh)
+GrowthScaffold3d::GrowthScaffold3d(GrowthMesh3d& mesh)
     : m_mesh(mesh)
-    , m_l_exact(mesh.m_offset_params.t_ops_growth_termination_len)
+    , m_l_exact(mesh.m_offset_params.min_edge_length)
     , m_group(entry_groups(mesh.m_offset_params.offsets.size(), mesh.m_shared_vertex_entries))
-    , m_self_touch(may_touch_itself(mesh.m_offset_params))
-    , m_forbid_names(read_forbidden(mesh.m_offset_params, mesh.m_tag_name_to_id))
+    , m_self_touch(mesh.m_offset_params.self_contact)
+    , m_forbid_names(mesh.m_offset_params.forbidden)
 {}
 
 void GrowthScaffold3d::read_features()
 {
     const Parameters& params = m_mesh.m_offset_params;
-    // This reads every feature, so a name in the config that no feature has is found here.
+    // Reads every feature first, so that a forbidden name no feature has is found.
     const auto counts = feature_counts();
-    check_feature_names("EXPERIMENTAL_t_ops_allow_contact", m_tfs, m_forbid_names);
+    check_feature_names("forbidden", m_tfs, m_forbid_names);
     if (params.debug_output)
         write_features(params.output_path + "_grow_features.json", m_tfs, m_forbid_names, counts);
 }
@@ -69,29 +67,26 @@ bool all_twice(const std::vector<T>& x)
 }
 } // namespace
 
-// The tracked features (TrackedFeatures.hpp), 2D's one dimension up: 0 a region, 1 a surface, 2 a
-// curve, 3 a point. A face reads 2D's curve key, an edge 2D's point key, a vertex that with one
-// more set. An edge is in a curve if it has edge tags, or lies on one face of a tracked surface (a
-// rim), on three or more, or on two of different surfaces; else in its surface or region.
-int TopoOffsetTetMesh::tracked_feature_t(TrackedFeatures& tf, const size_t tid)
+// The first entry of a key: 0 a region, 1 a surface, 2 a curve, 3 a point.
+int GrowthMesh3d::tracked_feature_t(TrackedFeatures& tf, const size_t tid)
 {
     const auto [it, unread] = tf.of_t.try_emplace(sorted<4>(oriented_tet_vids(tid)));
     if (!unread) return it->second;
-    const auto s = tf_cell_set(m_tet_attribute[tid].tag);
+    const auto s = tf_cell_set(region_of(tid));
     FKey key{0};
     put_set(key, s);
     return it->second =
                tf_id(tf, key, 3, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
 }
 
-int TopoOffsetTetMesh::tracked_feature_f(TrackedFeatures& tf, const std::array<size_t, 3>& f)
+int GrowthMesh3d::tracked_feature_f(TrackedFeatures& tf, const std::array<size_t, 3>& f)
 {
     const auto [it, unread] = tf.of_f.try_emplace(sorted<3>(f));
     if (!unread) return it->second;
     std::set<std::vector<int64_t>> sides;
-    size_t n = 0; // the tets at f
+    size_t n = 0;
     for (const size_t t : tets_of_face(f)) {
-        sides.insert(tf_cell_set(m_tet_attribute[t].tag));
+        sides.insert(tf_cell_set(region_of(t)));
         ++n;
     }
     if (n < 2) sides.insert({-1});
@@ -116,21 +111,21 @@ int TopoOffsetTetMesh::tracked_feature_f(TrackedFeatures& tf, const std::array<s
            });
 }
 
-bool TopoOffsetTetMesh::one_tag_set(const std::vector<size_t>& tids) const
+bool GrowthMesh3d::one_tag_set(const std::vector<size_t>& tids) const
 {
-    const CellTag& tag0 = m_tet_attribute[tids[0]].tag;
+    const CellTag& tag0 = m_tet_attribute[tids[0]].tags;
     return std::all_of(tids.begin(), tids.end(), [&](const size_t t) {
-        return m_tet_attribute[t].tag == tag0;
+        return m_tet_attribute[t].tags == tag0;
     });
 }
 
-bool TopoOffsetTetMesh::face_has_own_tag(const std::array<size_t, 3>& f) const
+bool GrowthMesh3d::face_has_own_tag(const std::array<size_t, 3>& f) const
 {
-    if (m_sheet_tag <= 0 && m_face_tag_bit.empty()) return false;
-    return !face_own_tags_held(std::get<1>(tuple_from_face(f))).empty();
+    return !m_face_tag_bit.empty() &&
+           has_face_tag(m_face_attribute[std::get<1>(tuple_from_face(f))].labels());
 }
 
-size_t TopoOffsetTetMesh::plain_tet_at_edge(const size_t a, const size_t b) const
+size_t GrowthMesh3d::plain_tet_at_edge(const size_t a, const size_t b) const
 {
     const std::vector<size_t> tids = get_incident_tids_for_edge(a, b);
     if (tids.empty() || !one_tag_set(tids)) return size_t(-1);
@@ -150,7 +145,7 @@ size_t TopoOffsetTetMesh::plain_tet_at_edge(const size_t a, const size_t b) cons
     return tids[0];
 }
 
-int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, const size_t b)
+int GrowthMesh3d::tracked_feature_e(TrackedFeatures& tf, const size_t a, const size_t b)
 {
     const auto [it, unread] = tf.of_e.try_emplace(sorted<2>({{a, b}}));
     if (!unread) return it->second;
@@ -165,7 +160,7 @@ int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
     std::set<std::vector<int64_t>> around;
     std::set<std::array<size_t, 3>> faces;
     for (const size_t t : get_incident_tids_for_edge(a, b)) {
-        around.insert(tf_cell_set(m_tet_attribute[t].tag));
+        around.insert(tf_cell_set(region_of(t)));
         for (const size_t c : oriented_tet_vids(t)) {
             if (c == a || c == b) continue;
             faces.insert(sorted<3>({{a, b, c}}));
@@ -184,7 +179,7 @@ int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
         } else {
             region = ff;
         }
-        // on the mesh boundary: a face with one tet
+        // -1: on the mesh boundary
         if (tets_of_face(f).size() < 2) around.insert({-1});
     }
     if (etags.empty() && n == 0 && region >= 0) return it->second = region;
@@ -207,7 +202,7 @@ int TopoOffsetTetMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
            });
 }
 
-size_t TopoOffsetTetMesh::plain_tet_at_vertex(const size_t v) const
+size_t GrowthMesh3d::plain_tet_at_vertex(const size_t v) const
 {
     const std::vector<size_t>& tids = get_one_ring_tids_for_vertex(v);
     for (const auto& [id, bit] : m_point_tag_bit)
@@ -235,7 +230,7 @@ size_t TopoOffsetTetMesh::plain_tet_at_vertex(const size_t v) const
     return tids[0];
 }
 
-int TopoOffsetTetMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
+int GrowthMesh3d::tracked_feature_v(TrackedFeatures& tf, const size_t v)
 {
     const auto [it, unread] = tf.of_v.try_emplace(v);
     if (!unread) return it->second;
@@ -247,8 +242,7 @@ int TopoOffsetTetMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
     }
     std::sort(pts.begin(), pts.end());
     std::set<std::vector<int64_t>> around;
-    for (const size_t t : get_one_ring_tids_for_vertex(v))
-        around.insert(tf_cell_set(m_tet_attribute[t].tag));
+    for (const size_t t : get_one_ring_tids_for_vertex(v)) around.insert(tf_cell_set(region_of(t)));
     std::set<int64_t> etags, ftags;
     std::set<int> curves, surfaces;
     int n = 0, region = -1;
@@ -267,7 +261,6 @@ int TopoOffsetTetMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
             region = fe;
         }
     }
-    // The tracked faces at v (their face tags, and v on the mesh boundary).
     for (const auto& [f, fid, ts] : faces_at_vertex(v)) {
         if (ts.size() < 2) around.insert({-1});
         if (tf.dims[size_t(tracked_feature_f(tf, f))] != 2) continue;
@@ -302,8 +295,8 @@ const Vector3d& GrowthScaffold3d::position(const size_t v)
     return m_mesh.m_vertex_attribute[v].m_posf;
 }
 
-// TetMesh::Tuple::eid(), the lowest tet at both ends times 6 plus the edge's local index there,
-// read by merging the ends' sorted tet lists: tuple_from_edge() builds the whole list first.
+// TetMesh::Tuple::eid(): the lowest tet at both ends times 6 plus the local edge, read by merging
+// the ends' sorted tet lists; tuple_from_edge() would build the whole list first.
 size_t GrowthScaffold3d::eid_of(const size_t a, const size_t b)
 {
     const std::vector<size_t>& ta = m_mesh.get_one_ring_tids_for_vertex(a);
@@ -429,7 +422,7 @@ bool GrowthScaffold3d::is_live(const size_t v)
 
 int& GrowthScaffold3d::label_t(const size_t t)
 {
-    return m_mesh.m_tet_attribute[t].label;
+    return m_mesh.m_tet_extra[t].label;
 }
 
 int& GrowthScaffold3d::label_f(const F3& f)
@@ -513,7 +506,7 @@ std::set<E2> GrowthScaffold3d::folds_among(const std::vector<E2>& es)
     std::vector<char> fold(es.size());
     m_mesh.diagnostic_parallel_for(
         es.size(),
-        TopoOffsetTetMesh::kDiagnosticChunk,
+        GrowthMesh3d::kDiagnosticChunk,
         [&](const size_t begin, const size_t end) {
             for (size_t i = begin; i < end; ++i) fold[i] = m_mesh.edge_is_fold(es[i][0], es[i][1]);
         });
@@ -590,8 +583,7 @@ bool GrowthScaffold3d::in_lower_input_v(const size_t v)
     });
 }
 
-// At an edge between two vertices of I_{<k} O's link is an arc, a circle or empty: else O could
-// touch itself along that edge.
+// The edges between two vertices of I_{<k} are checked: else O could touch itself along them.
 bool GrowthScaffold3d::links_ok(const std::vector<size_t>& T)
 {
     const auto in_O = [&](const size_t t) { return inO_t(t); };
@@ -633,8 +625,7 @@ bool GrowthScaffold3d::acyclic(
     return grow_exact::acyclic(x);
 }
 
-// A subcomplex of R^3 is contractible iff it has the homology of a point, that is homology 0
-// relative to one of its vertices.
+// A subcomplex of R^3 is contractible iff its homology relative to one of its vertices is 0.
 bool GrowthScaffold3d::meeting_set_ok(const std::vector<size_t>& T)
 {
     if (m_self_touch) return true;
@@ -657,8 +648,8 @@ bool GrowthScaffold3d::meeting_set_ok(const std::vector<size_t>& T)
     return v0 != size_t(-1) && acyclic(nv, ne, nf, {});
 }
 
-// O stays pure: a face, an edge or a vertex of a tet given up that is not in I goes when no tet of
-// O is left at it. The meeting set is read while T is off O.
+// O stays pure: a simplex not in I goes with the last tet of O at it. The meeting set is read
+// while T is off O.
 bool GrowthScaffold3d::relabel(const std::vector<size_t>& T, const bool claim)
 {
     if (claim && !meeting_set_ok(T)) return false;
@@ -714,16 +705,17 @@ void GrowthScaffold3d::label_input()
     m_mesh.m_shared_vertex_entries.clear(); // they are one group now
     for (const E2& e : all_edges()) to_1(m_mesh.m_edge_attribute[eid_of(e[0], e[1])].label);
     for (const F3& f : all_faces()) to_1(m_mesh.m_face_extra[fid_of(f)].label);
-    for (const size_t t : all_tids()) to_1(m_mesh.m_tet_attribute[t].label);
+    for (const size_t t : all_tids()) to_1(m_mesh.m_tet_extra[t].label);
 }
 
-// The engine keeps a tracked face within the envelopes of the start boundaries whose labels it
-// carries. So a face of I is kept near I if a label of its own is on no tracked face off I; between
-// two tets of I, f = 0 anyway. Any other (I an intersection or a difference of tags) gets the
-// label.
+// The engine keeps a tracked face in the envelopes of its labels. A face of I needs the new label
+// if each of them is also on a tracked face off I, and not if every tet at it is in I.
 void GrowthScaffold3d::add_input_envelope()
 {
-    const LabelId l_I = LabelId(m_mesh.m_input_envelopes.size());
+    const LabelId l_I = LabelId(
+        std::max(
+            m_mesh.m_input_envelopes.size(),
+            m_mesh.m_face_tag_names.size() + size_t(m_mesh.m_tags_count)));
     std::vector<char> off_I(l_I, 0); // per label: a tracked face off I carries it
     std::vector<size_t> on_I;
     std::vector<Eigen::Vector3i> triangles;
@@ -749,8 +741,10 @@ void GrowthScaffold3d::add_input_envelope()
     for (const size_t fid : open) m_mesh.m_face_attribute[fid].labels_mut().insert(l_I);
     std::vector<Vector3d> V(m_mesh.vert_capacity());
     for (size_t v = 0; v < V.size(); ++v) V[v] = position(v);
-    std::vector<std::shared_ptr<Envelope>> members;
-    for (size_t l = 0; l < l_I; ++l) members.push_back(m_mesh.m_input_envelopes.member(l));
+    // With one label the engine has no envelope per label, and the union is its envelope.
+    std::vector<std::shared_ptr<Envelope>> members(size_t(l_I), m_mesh.m_envelope);
+    for (size_t l = 0; l < m_mesh.m_input_envelopes.size(); ++l)
+        members[l] = m_mesh.m_input_envelopes.member(l);
     members.push_back(std::make_shared<Envelope>(/*exact=*/true));
     members.back()->init(V, triangles, m_mesh.m_envelope_eps);
     m_mesh.m_input_envelopes.set(std::move(members));
@@ -761,7 +755,7 @@ void GrowthScaffold3d::check_input()
     for (const size_t v : all_vids())
         if (m_mesh.vertex_is_on_domain_boundary(v) && in_lower_input_v(v))
             log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: vertex {} at ({:.6g}, {:.6g}, {:.6g}), of an edge or a "
+                "growth: vertex {} at ({:.6g}, {:.6g}, {:.6g}), of an edge or a "
                 "triangle of the input complex that is in none of its tetrahedra, lies on the "
                 "boundary of the domain; the outside of the domain is forbidden, and the rules are "
                 "not stated there",
@@ -813,48 +807,34 @@ std::vector<std::array<size_t, 4>> GrowthScaffold3d::feature_counts()
     return counts;
 }
 
-// The split hook places the new vertex as the engine's split does (place_split_vertex_at()). A
-// vertex made takes an id larger than every other: all that is kept by id relies on it.
+// The engine's split at m_edge_split_at. The new vertex's id is larger than every other: what is
+// kept by id relies on it.
 size_t GrowthScaffold3d::split_edge(const E2& e, const Rational& t)
 {
     const Tuple tuple = m_mesh.tuple_from_edge(e);
     const size_t m = m_mesh.vert_capacity();
     m_mesh.reserve_free_slots(m_mesh.cell_slot_bound(tuple), 1);
-    m_mesh.m_edge_split_mode = EdgeSplitMode::TSplit;
-    auto& split = m_mesh.m_t_split.local();
-    split.from = e[0];
-    split.fraction = t;
-    split.new_vertex = size_t(-1);
+    auto& at = m_mesh.m_edge_split_at.local();
+    at = {e[0], t};
     std::vector<Tuple> made;
-    if (!m_mesh.split_edge(tuple, made) || m_mesh.vert_capacity() != m + 1 || split.new_vertex != m)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed",
-            e[0],
-            e[1]);
+    const bool split = m_mesh.split_edge(tuple, made);
+    at.reset();
+    if (!split || m_mesh.vert_capacity() != m + 1)
+        log_and_throw_error("growth: the split of edge ({}, {}) failed", e[0], e[1]);
     std::vector<size_t> vs = link(m);
     vs.push_back(m);
     changed_at(vs);
-    m_mesh.m_edge_split_mode = EdgeSplitMode::Midpoint;
     return m;
 }
 
-// The engine keeps the edges' feature tags by edge id, which the split can change, so the old edges
-// keep theirs through the cache; a new edge lies inside the split, on no curve.
 size_t GrowthScaffold3d::split_face(const F3& f, const Vector3r& x)
 {
-    std::map<E2, FeatureEdgeAttributes> cache;
-    if (m_mesh.m_track_feature_edges) m_mesh.feature_edges_cache(tids_at_face(f), cache);
     const Tuple tuple = std::get<0>(m_mesh.tuple_from_face(f));
     const size_t m = m_mesh.vert_capacity();
     m_mesh.reserve_free_slots(m_mesh.cell_slot_bound(tuple), 1);
     std::vector<Tuple> made;
     if (!m_mesh.split_face(tuple, made) || m_mesh.vert_capacity() != m + 1)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: the split of face ({}, {}, {}) failed",
-            f[0],
-            f[1],
-            f[2]);
-    if (m_mesh.m_track_feature_edges) m_mesh.feature_edges_restore_region(made, cache);
+        log_and_throw_error("growth: the split of face ({}, {}, {}) failed", f[0], f[1], f[2]);
     const auto star = m_mesh.get_one_ring_tets_for_vertex(m_mesh.tuple_from_vertex(m));
     m_mesh.place_split_vertex(m, x, star);
     std::vector<size_t> vs = link(m);
@@ -958,26 +938,22 @@ bool GrowthScaffold3d::large(const size_t t)
     return it->second;
 }
 
-// It counts the allowed simplices of St(s) that are on an allowed tet, have a face forbidden
-// relative to s and are not smaller than l: a tet's size is the diameter of its inscribed ball; a
-// lower simplex is smaller than l if every tet at it is. For one with such a face through s, every
-// edge (s, w) of it is split; for any other, the edges (s, w) to that face, and its edges off s
-// that are allowed and have a forbidden end.
+// n counts the allowed simplices of St(s) on an allowed tet, not smaller than l, with a face
+// forbidden relative to s; a lower simplex is smaller than l if every tet at it is.
 GapCut GrowthScaffold3d::gap_cut_due(
     const size_t s,
     const std::optional<std::vector<size_t>>& beyond)
 {
     if (!may_need_gap_cut(s)) return {};
     const std::vector<size_t>& ts = m_mesh.get_one_ring_tids_for_vertex(s);
-    // The link of s, sorted: per vertex or edge x whether x and (s, x) are forbidden, and whether a
-    // tet at (s, x) is large. Each is in several tets at s, so it is read once.
+    // Per vertex or edge x of the link, read once: x and (s, x) forbidden, a tet at (s, x) large.
     struct InLink
     {
         bool x, sx, large;
     };
     struct LinkFace
     {
-        size_t t; // its tet
+        size_t t;
         F3 f;
         bool large;
     };
@@ -1102,4 +1078,4 @@ void GrowthScaffold3d::write_frame(const std::string& path, const Eigen::VectorX
     write_growth_frame(path, V, f, cells);
 }
 
-} // namespace wmtk::components::topological_offset
+} // namespace wmtk::components::topological_growth

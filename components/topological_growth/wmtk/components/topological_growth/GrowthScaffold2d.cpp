@@ -1,11 +1,11 @@
-// The framework of the growth loop on triangle meshes: the tracked features and their
-// permission, the simplices and their labels, and the test that O keeps its topology.
-// The 3D twin is GrowthScaffold3d.cpp.
+// Features, labels and the topology test of O on triangle meshes. The 3D twin is
+// GrowthScaffold3d.cpp.
 #include "GrowthScaffold2d.hpp"
 
 #include <wmtk/utils/VectorUtils.h>
 #include <wmtk/utils/Logger.hpp>
 #include <wmtk/utils/ManifoldCheck.hpp>
+#include <wmtk/utils/SurfaceTopology.hpp>
 
 #include <algorithm>
 #include <limits>
@@ -14,22 +14,22 @@ namespace {
 constexpr double inf = std::numeric_limits<double>::infinity();
 } // namespace
 
-namespace wmtk::components::topological_offset {
+namespace wmtk::components::topological_growth {
 
-GrowthScaffold2d::GrowthScaffold2d(TopoOffsetTriMesh& mesh)
+GrowthScaffold2d::GrowthScaffold2d(GrowthMesh2d& mesh)
     : m_mesh(mesh)
-    , m_l_exact(mesh.m_offset_params.t_ops_growth_termination_len)
+    , m_l_exact(mesh.m_offset_params.min_edge_length)
     , m_group(entry_groups(mesh.m_offset_params.offsets.size(), mesh.m_shared_vertex_entries))
-    , m_self_touch(may_touch_itself(mesh.m_offset_params))
-    , m_forbid_names(read_forbidden(mesh.m_offset_params, mesh.m_tag_name_to_id))
+    , m_self_touch(mesh.m_offset_params.self_contact)
+    , m_forbid_names(mesh.m_offset_params.forbidden)
 {}
 
 void GrowthScaffold2d::read_features()
 {
     const Parameters& params = m_mesh.m_offset_params;
-    // This reads every feature, so a name in the config that no feature has is found here.
+    // Reads every feature first, so that a forbidden name no feature has is found.
     const auto counts = feature_counts();
-    check_feature_names("EXPERIMENTAL_t_ops_allow_contact", m_tfs, m_forbid_names);
+    check_feature_names("forbidden", m_tfs, m_forbid_names);
     if (params.debug_output)
         write_features(params.output_path + "_grow_features.json", m_tfs, m_forbid_names, counts);
 }
@@ -41,28 +41,28 @@ void GrowthScaffold2d::forget_features()
     m_tfs.of_f.clear();
 }
 
-// The tracked features (TrackedFeatures.hpp): 0 a region, 1 a curve, 2 a point.
-int TopoOffsetTriMesh::tracked_feature_f(TrackedFeatures& tf, const size_t fid)
+// The first entry of a key: 0 a region, 1 a curve, 2 a point.
+int GrowthMesh2d::tracked_feature_f(TrackedFeatures& tf, const size_t fid)
 {
     const auto [it, unread] = tf.of_f.try_emplace(sorted<3>(oriented_tri_vids(fid)));
     if (!unread) return it->second;
-    const auto s = tf_cell_set(m_face_attribute[fid].tags);
+    const auto s = tf_cell_set(region_of(fid));
     FKey key{0};
     put_set(key, s);
     return it->second =
                tf_id(tf, key, 2, [&] { return "region " + tf_set_name(m_tag_id_to_name, s); });
 }
 
-int TopoOffsetTriMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, const size_t b)
+int GrowthMesh2d::tracked_feature_e(TrackedFeatures& tf, const size_t a, const size_t b)
 {
     const auto [it, unread] = tf.of_e.try_emplace(sorted<2>({{a, b}}));
     if (!unread) return it->second;
     std::set<std::vector<int64_t>> sides;
     const auto fids = get_incident_fids_for_edge(a, b);
-    for (const size_t fid : fids) sides.insert(tf_cell_set(m_face_attribute[fid].tags));
+    for (const size_t fid : fids) sides.insert(tf_cell_set(region_of(fid)));
     if (fids.size() < 2) sides.insert({-1});
     const std::vector<int64_t> tags =
-        tf_cell_set(edge_own_tags_held(get_tuple_from_edge(simplex::Edge(a, b))));
+        tf_cell_set(edge_own_tags_held(std::get<1>(tuple_from_edge({{a, b}}))));
     if (tags.empty() && sides.size() == 1) {
         const auto s = *sides.begin();
         FKey key{0};
@@ -82,7 +82,7 @@ int TopoOffsetTriMesh::tracked_feature_e(TrackedFeatures& tf, const size_t a, co
            });
 }
 
-int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
+int GrowthMesh2d::tracked_feature_v(TrackedFeatures& tf, const size_t v)
 {
     const auto [it, unread] = tf.of_v.try_emplace(v);
     if (!unread) return it->second;
@@ -99,12 +99,12 @@ int TopoOffsetTriMesh::tracked_feature_v(TrackedFeatures& tf, const size_t v)
         const size_t a = e.vid(*this), b = e.switch_vertex(*this).vid(*this);
         const int fe = tracked_feature_e(tf, a, b);
         const auto fids = get_incident_fids_for_edge(a, b);
-        for (const size_t fid : fids) around.insert(tf_cell_set(m_face_attribute[fid].tags));
+        for (const size_t fid : fids) around.insert(tf_cell_set(region_of(fid)));
         if (fids.size() < 2) around.insert({-1});
         if (tf.dims[size_t(fe)] == 1) {
             ++n;
             curves.insert(fe);
-            const CellTag own = edge_own_tags_held(e);
+            const CellTag own = edge_own_tags_held(e.eid(*this));
             etags.insert(own.begin(), own.end());
         } else {
             region = fe;
@@ -136,7 +136,7 @@ const Vector2d& GrowthScaffold2d::position(const size_t v)
 
 size_t GrowthScaffold2d::eid_of(const E2& e)
 {
-    return m_mesh.edge_id_from_simplex(simplex::Edge(e[0], e[1]));
+    return std::get<1>(m_mesh.tuple_from_edge(e));
 }
 
 GrowthScaffold2d::F3 GrowthScaffold2d::sorted_tri(const size_t f)
@@ -325,7 +325,7 @@ bool GrowthScaffold2d::links_ok(const std::vector<size_t>& T)
 bool GrowthScaffold2d::meeting_set_ok(const std::vector<size_t>& T)
 {
     if (m_self_touch) return true;
-    std::map<size_t, size_t> vs; // each vertex's number
+    std::map<size_t, size_t> vs;
     std::set<E2> es;
     for (const size_t f : T) {
         const F3 q = sorted_tri(f);
@@ -335,15 +335,16 @@ bool GrowthScaffold2d::meeting_set_ok(const std::vector<size_t>& T)
             if (inO_e(e)) es.insert(e);
     }
     if (vs.size() != es.size() + 1) return false;
-    label_change::detail::UnionFind parts(vs.size());
-    for (const E2& e : es) parts.join(vs.at(e[0]), vs.at(e[1]));
+    wmtk::utils::detail::DSU parts;
+    parts.init(vs.size());
+    for (const E2& e : es) parts.unite(vs.at(e[0]), vs.at(e[1]));
     for (size_t i = 1; i < vs.size(); ++i)
         if (parts.find(i) != parts.find(0)) return false;
     return true;
 }
 
-// O stays pure: an edge or a vertex of a triangle given up that is not in I goes when no triangle
-// of O is left at it. The meeting set is read while T is off O.
+// O stays pure: a simplex not in I goes with the last triangle of O at it. The meeting set is
+// read while T is off O.
 bool GrowthScaffold2d::relabel(const std::vector<size_t>& T, const bool claim)
 {
     if (claim && !meeting_set_ok(T)) return false;
@@ -382,24 +383,23 @@ void GrowthScaffold2d::label_input()
     for (const size_t f : all_fids()) to_1(m_mesh.m_face_extra[f].label);
 }
 
-// The engine keeps a tracked edge within the envelopes of the start boundaries whose labels it
-// carries. So an edge of I is kept near I if a label of its own is on no tracked edge off I;
-// between two triangles of I, f = 0 anyway. Any other (I an intersection or a difference of tags)
-// gets the label.
+// The engine keeps a tracked edge in the envelopes of its labels. An edge of I needs the new label
+// if each of them is also on a tracked edge off I, and not if every triangle at it is in I.
 void GrowthScaffold2d::add_input_envelope()
 {
-    const LabelId l_I = LabelId(m_mesh.m_tag_label_envelopes.size());
+    const LabelId l_I = LabelId(
+        std::max(
+            m_mesh.m_input_envelopes.size(),
+            m_mesh.m_edge_tag_names.size() + size_t(m_mesh.m_tags_count)));
     std::vector<char> off_I(l_I, 0); // per label: a tracked edge off I carries it
     std::vector<Eigen::Vector2i> edges;
-    std::vector<E2> open;
+    std::vector<size_t> open;
     for (const bool in_I : {false, true}) {
         for (const Tuple& t : m_mesh.get_edges()) {
             const E2 e{{t.vid(m_mesh), t.switch_vertex(m_mesh).vid(m_mesh)}};
             const size_t eid = t.eid(m_mesh);
-            if (!m_mesh.m_edge_attribute[eid].m_is_surface_fs || m_mesh.edge_is_offset(eid) ||
-                (label_e(e) == 1) != in_I)
-                continue;
-            const LabelIds ls = m_mesh.held_labels(m_mesh.m_edge_attribute[eid]);
+            if (!m_mesh.edge_is_region(eid) || (label_e(e) == 1) != in_I) continue;
+            const LabelIds& ls = m_mesh.m_edge_attribute[eid].labels();
             if (!in_I) {
                 for (const LabelId l : ls) off_I[l] = 1;
                 continue;
@@ -408,23 +408,20 @@ void GrowthScaffold2d::add_input_envelope()
             const auto fs = fids_at(e);
             if (std::all_of(ls.begin(), ls.end(), [&](const LabelId l) { return off_I[l]; }) &&
                 std::any_of(fs.begin(), fs.end(), [&](const size_t f) { return label_f(f) != 1; }))
-                open.push_back(e);
+                open.push_back(eid);
         }
     }
     if (open.empty()) return;
-    for (const E2& e : open) {
-        LabelIds ls = m_mesh.held_labels(m_mesh.m_edge_attribute[eid_of(e)]);
-        ls.insert(l_I);
-        m_mesh.set_held_labels(m_mesh.m_edge_attribute[eid_of(e)], ls);
-        for (const size_t v : e) m_mesh.m_vertex_extra[v].m_boundary_labels.insert(l_I);
-    }
+    for (const size_t eid : open) m_mesh.m_edge_attribute[eid].labels_mut().insert(l_I);
     std::vector<Vector2d> V(m_mesh.vert_capacity());
     for (size_t v = 0; v < V.size(); ++v) V[v] = position(v);
-    std::vector<std::shared_ptr<Envelope>> members;
-    for (size_t l = 0; l < l_I; ++l) members.push_back(m_mesh.m_tag_label_envelopes.member(l));
+    // With one label the engine has no envelope per label, and the union is its envelope.
+    std::vector<std::shared_ptr<Envelope>> members(size_t(l_I), m_mesh.m_envelope);
+    for (size_t l = 0; l < m_mesh.m_input_envelopes.size(); ++l)
+        members[l] = m_mesh.m_input_envelopes.member(l);
     members.push_back(std::make_shared<Envelope>(/*exact=*/true));
     members.back()->init(V, edges, m_mesh.m_envelope_eps);
-    m_mesh.m_tag_label_envelopes.set(std::move(members));
+    m_mesh.m_input_envelopes.set(std::move(members));
 }
 
 void GrowthScaffold2d::check_input()
@@ -432,7 +429,7 @@ void GrowthScaffold2d::check_input()
     for (const size_t v : all_vids())
         if (m_mesh.vertex_is_on_domain_boundary(v) && in_lower_input_v(v))
             log_and_throw_error(
-                "EXPERIMENTAL_t_ops_grow: vertex {} at ({:.6g}, {:.6g}), of an edge of the input "
+                "growth: vertex {} at ({:.6g}, {:.6g}), of an edge of the input "
                 "complex that is in none of its triangles, lies on the boundary of the domain; the "
                 "outside of the domain is forbidden, and the rules are not stated there",
                 v,
@@ -498,25 +495,25 @@ std::vector<std::array<size_t, 4>> GrowthScaffold2d::feature_counts()
     return counts;
 }
 
-// The split hook places the new vertex as the engine's split does (place_split_vertex_at()). A
-// vertex made takes an id larger than every other: all that is kept by id relies on it.
+// The engine's split at m_edge_split_at. The new vertex's id is larger than every other: what is
+// kept by id relies on it.
 size_t GrowthScaffold2d::split_edge(const E2& e, const Rational& t)
 {
-    const Tuple tuple = m_mesh.get_tuple_from_edge(simplex::Edge(e[0], e[1]));
+    // The ids the split gives depend on the tuple: the smaller end of e, the smaller triangle.
+    const std::vector<size_t> fs = fids_at(e);
+    const size_t f = *std::min_element(fs.begin(), fs.end(), [&](const size_t a, const size_t b) {
+        return sorted_tri(a) < sorted_tri(b);
+    });
+    const Tuple tuple = m_mesh.tuple_from_edge(std::min(e[0], e[1]), std::max(e[0], e[1]), f);
     const size_t m = m_mesh.vert_capacity();
     m_mesh.reserve_free_slots(m_mesh.cell_slot_bound(tuple), 1);
-    m_mesh.m_edge_split_mode = EdgeSplitMode::TSplit;
-    auto& split = m_mesh.m_t_split.local();
-    split.from = e[0];
-    split.fraction = t;
-    split.new_vertex = size_t(-1);
+    auto& at = m_mesh.m_edge_split_at.local();
+    at = {e[0], t};
     std::vector<Tuple> made;
-    if (!m_mesh.split_edge(tuple, made) || m_mesh.vert_capacity() != m + 1 || split.new_vertex != m)
-        log_and_throw_error(
-            "EXPERIMENTAL_t_ops_grow: the split of edge ({}, {}) failed",
-            e[0],
-            e[1]);
-    m_mesh.m_edge_split_mode = EdgeSplitMode::Midpoint;
+    const bool split = m_mesh.split_edge(tuple, made);
+    at.reset();
+    if (!split || m_mesh.vert_capacity() != m + 1)
+        log_and_throw_error("growth: the split of edge ({}, {}) failed", e[0], e[1]);
     return m;
 }
 
@@ -593,11 +590,8 @@ bool GrowthScaffold2d::large(const size_t f)
     return grow_exact::size_sign(x, m_l_exact) >= 0;
 }
 
-// It counts the allowed simplices of St(s) that are on an allowed triangle, have a face forbidden
-// relative to s and are not smaller than l: a triangle's size is the diameter of its inscribed
-// circle; an edge is smaller than l if every triangle at it is. For one with such a face through s,
-// every edge (s, w) of it is split; for any other, the edges (s, w) to that face, and its edge off
-// s if that is allowed and has a forbidden end.
+// n counts the allowed simplices of St(s) on an allowed triangle, not smaller than l, with a face
+// forbidden relative to s; an edge is smaller than l if every triangle at it is.
 GapCut GrowthScaffold2d::gap_cut_due(
     const size_t s,
     const std::optional<std::vector<size_t>>& beyond)
@@ -641,4 +635,4 @@ bool GrowthScaffold2d::gap_cut(const size_t s, const std::optional<std::vector<s
     return g.n > 0;
 }
 
-} // namespace wmtk::components::topological_offset
+} // namespace wmtk::components::topological_growth
